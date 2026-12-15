@@ -24,6 +24,30 @@ public class AndroidSettingsTests
     }
 
     [Fact]
+    public void BackgroundingMeetingLeavesCaptureToMicrophoneService()
+    {
+        var dir = Project();
+        foreach (var page in new[] { "MainActivity.cs", "UI/LiveFragment.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(dir, page));
+            var callbacks = Regex.Matches(source, @"(?ms)override void On(?:Pause|Stop)\(\).*?^    \}");
+            Assert.NotEmpty(callbacks);
+            foreach (Match callback in callbacks)
+                Assert.DoesNotMatch(@"Model\.(Stop|Pause)|MeetingForegroundService\.(Stop|Pause)|StopService\(", callback.Value);
+        }
+
+        var manifest = XDocument.Load(Path.Combine(dir, "AndroidManifest.xml"));
+        Assert.Contains(manifest.Descendants("uses-permission"),
+            p => (string?)p.Attribute(Android + "name") == "android.permission.WAKE_LOCK");
+        var service = manifest.Descendants("service").Single(s =>
+            ((string?)s.Attribute(Android + "name"))?.EndsWith(".MeetingForegroundService") == true);
+        Assert.Contains("microphone", service.Attribute(Android + "foregroundServiceType")!.Value.Split('|'));
+        var capture = File.ReadAllText(Path.Combine(dir, "Platform", "MeetingForegroundService.cs"));
+        Assert.Contains("StartForeground(NotificationId, notification, ForegroundService.TypeMicrophone)", capture);
+        Assert.Contains("NewWakeLock(WakeLockFlags.Partial,", capture);
+    }
+
+    [Fact]
     public void AndroidMeetingsHaveOneCaptureFlowAndNoRecordingOrSpeakerOptOut()
     {
         var dir = Project();
