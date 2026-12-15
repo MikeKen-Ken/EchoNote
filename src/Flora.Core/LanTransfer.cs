@@ -1,0 +1,265 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+
+namespace Flora;
+
+// QR holds the endpoint, certificate fingerprint and a one-use invitation. The permanent
+// credential travels only inside the pinned TLS session after desktop confirmation.
+public sealed partial record LanPeer(string Address, int Port, string Fingerprint, string Token)
+{
+    public string Encode() => $"EN1|{Address}|{Port}|{Fingerprint}|{Token}";
+    public static LanPeer Parse(string text)
+    {
+        var fields = text.Split('|');
+        if (fields.Length != 5 || fields[0] != "EN1" || !IPAddress.TryParse(fields[1], out var ip) ||
+            !Local(ip) || !int.TryParse(fields[2], out int port) || port is < 1024 or > 65535 ||
+            fields.Skip(3).Any(s => s.Length != 64 || !s.All(Uri.IsHexDigit))) throw new InvalidDataException();
+        return new(ip.ToString(), port, fields[3], fields[4]);
+    }
+
+    public static bool Local(IPAddress ip) => ip.GetAddressBytes() is
+        [10, _, _, _] or [192, 168, _, _] or [172, >= 16 and <= 31, _, _] or [127, 0, 0, 1];
+    internal static string Secret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    internal record Request(string Token, Guid Id, long Size, string Hash, DateTime Recorded, string? Revision = null, MediaHeader? Media = null);
+    internal record MediaHeader(string Name, long Bytes, string Digest);
+    internal record Response(long Offset, string? Key = null);
+
+    internal static async Task Write<T>(Stream stream, T value, CancellationToken ct)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+        var prefix = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(prefix, bytes.Length);
+        await stream.WriteAsync(prefix, ct);
+        await stream.WriteAsync(bytes, ct);
+    }
+
+    internal static async Task<T> Read<T>(Stream stream, CancellationToken ct)
+    {
+        byte[] prefix = new byte[4];
+        await stream.ReadExactlyAsync(prefix, ct);
+        int count = BinaryPrimitives.ReadInt32BigEndian(prefix);
+        if (count is < 1 or > 2048) throw new InvalidDataException();
+        byte[] data = new byte[count];
+        await stream.ReadExactlyAsync(data, ct);
+        return JsonSerializer.Deserialize<T>(data) ?? throw new InvalidDataException();
+    }
+
+    public async Task<LanPeer> PairAsync(CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(90));
+        using var client = new TcpClient();
+        using var tls = await Connect(client, deadline.Token).ConfigureAwait(false);
+        await Write(tls, new Request(Token, Guid.Empty, 0, "", default), deadline.Token).ConfigureAwait(false);
+        var answer = await Read<Response>(tls, deadline.Token).ConfigureAwait(false);
+        if (answer.Key is not { Length: 64 }) throw new InvalidDataException();
+        return this with { Token = answer.Key };
+    }
+
+    private async Task<SslStream> Connect(TcpClient client, CancellationToken ct)
+    {
+        var endpoint = IPAddress.Parse(Address);
+        if (!Local(endpoint)) throw new InvalidDataException();
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        handshake.CancelAfter(TimeSpan.FromSeconds(10));
+        await client.ConnectAsync(endpoint, Port, handshake.Token).ConfigureAwait(false);
+        var tls = new SslStream(client.GetStream(), false, (_, cert, _, _) =>
+            cert?.GetCertHashString(HashAlgorithmName.SHA256) == Fingerprint);
+        try
+        {
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "echonote.local" }, handshake.Token)
+                .ConfigureAwait(false);
+            return tls;
+        }
+        catch { tls.Dispose(); throw; }
+    }
+
+    public async Task SendAsync(string path, Guid id, DateTime recorded, IProgress<double>? progress, CancellationToken token)
+    {
+        if (id == Guid.Empty) throw new InvalidDataException();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromMinutes(30));
+        var ct = deadline.Token;
+        await using var file = File.OpenRead(path);
+        if (file.Length is <= 44 or > RecordingInbox.Limit) throw new InvalidDataException();
+        string hash = Convert.ToHexString(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+        using var client = new TcpClient();
+        using var tls = await Connect(client, ct).ConfigureAwait(false);
+        await Write(tls, new Request(Token, id, file.Length, hash, recorded.ToUniversalTime()), ct).ConfigureAwait(false);
+        var response = await Read<Response>(tls, ct).ConfigureAwait(false);
+        if (response.Offset < 0 || response.Offset > file.Length) throw new InvalidDataException();
+        file.Position = response.Offset;
+        var block = new byte[65536];
+        int n;
+        while ((n = await file.ReadAsync(block, ct).ConfigureAwait(false)) != 0)
+        {
+            await tls.WriteAsync(block.AsMemory(0, n), ct).ConfigureAwait(false);
+            progress?.Report((double)file.Position / file.Length);
+        }
+        var receipt = await Read<Response>(tls, ct).ConfigureAwait(false);
+        if (receipt.Offset != file.Length || receipt.Key != hash) throw new InvalidDataException();
+    }
+}
+
+public sealed partial class LanReceiver : IDisposable
+{
+    private readonly SessionStore? sessions;
+    private readonly RecordingInbox queue;
+    private readonly string folder;
+    private readonly TcpListener listener;
+    private readonly CancellationTokenSource stop = new();
+    private readonly X509Certificate2 certificate;
+    private Func<string, Task<bool>> confirm;
+    private readonly Func<string, bool> save;
+    private string? key;
+    private string? invitation;
+    private DateTime expires;
+    private readonly object gate = new();
+    public bool HasInvitation { get { lock (gate) return invitation != null && expires > DateTime.UtcNow; } }
+    public bool Paired { get { lock (gate) return key != null; } }
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+    public Task Completion { get; }
+
+    public static string CreateIdentity()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=echonote.local", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+        return Convert.ToBase64String(cert.Export(X509ContentType.Pfx));
+    }
+
+    public LanReceiver(IPAddress ip, int port, string identity, string? key, Func<string, Task<bool>> confirm,
+        Func<string, bool> save, RecordingInbox queue, string folder, SessionStore? sessions = null)
+    {
+        this.sessions = sessions;
+        if (!LanPeer.Local(ip)) throw new ArgumentException(nameof(ip));
+        this.queue = queue;
+        this.folder = folder;
+        this.confirm = confirm;
+        this.save = save;
+        this.key = key;
+        certificate = new X509Certificate2(Convert.FromBase64String(identity), (string?)null, OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+        listener = new TcpListener(ip, port);
+        try { listener.Start(4); }
+        catch { certificate.Dispose(); throw; }
+        Completion = Task.Run(Serve);
+    }
+
+    public LanPeer Invite()
+    {
+        lock (gate)
+        {
+            invitation = LanPeer.Secret();
+            expires = DateTime.UtcNow.AddMinutes(2);
+            return new(((IPEndPoint)listener.LocalEndpoint).Address.ToString(), Port,
+                certificate.GetCertHashString(HashAlgorithmName.SHA256), invitation);
+        }
+    }
+
+    private async Task Serve()
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    using var client = await listener.AcceptTcpClientAsync(stop.Token);
+                    if (!LanPeer.Local(((IPEndPoint)client.Client.RemoteEndPoint!).Address)) continue;
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                    using var tls = new SslStream(client.GetStream());
+                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate },
+                        deadline.Token);
+                    var req = await LanPeer.Read<LanPeer.Request>(tls, deadline.Token);
+                    if (req.Id == Guid.Empty)
+                    {
+                        lock (gate)
+                        {
+                            if (invitation == null || req.Token != invitation || expires < DateTime.UtcNow) continue;
+                            invitation = null;
+                        }
+                        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+                        if (!await confirm(client.Client.RemoteEndPoint!.ToString()!).WaitAsync(deadline.Token)) continue;
+                        var next = LanPeer.Secret();
+                        lock (gate)
+                        {
+                            if (stop.IsCancellationRequested || !save(next)) continue;
+                            key = next;
+                            confirm = _ => Task.FromResult(false);
+                        }
+                        await LanPeer.Write(tls, new LanPeer.Response(0, next), deadline.Token);
+                    }
+                    else
+                    {
+                        lock (gate) if (key == null || req.Token != key) continue;
+                        if (req.Size == -1)
+                        {
+                            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                            await SendResult(tls, req, deadline.Token);
+                            continue;
+                        }
+                        deadline.CancelAfter(TimeSpan.FromMinutes(30));
+                        if (req.Size == -2) await ReceiveMedia(tls, req, deadline.Token);
+                        else await Receive(tls, req, deadline.Token);
+                    }
+                }
+                catch (Exception e) when (!stop.IsCancellationRequested)
+                {
+                    Log.Debug($"inbox: connection closed ({e.GetType().Name})");
+                }
+            }
+        }
+        catch (Exception) when (stop.IsCancellationRequested) { }
+        finally { certificate.Dispose(); }
+    }
+
+    private async Task Receive(SslStream tls, LanPeer.Request req, CancellationToken ct)
+    {
+        if (req.Size is <= 44 or > RecordingInbox.Limit || req.Hash is not { Length: 64 } || !req.Hash.All(Uri.IsHexDigit)
+            || req.Recorded.Kind != DateTimeKind.Utc || req.Recorded.Year is < 2000 or > 2200) throw new InvalidDataException();
+        Directory.CreateDirectory(folder);
+        var part = Path.Combine(folder, req.Hash + ".wav");
+        if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < req.Size * 2 + 10485760) throw new IOException();
+        // Only the paired phone can write one resumable partial, never a caller-supplied path.
+        foreach (var old in Directory.EnumerateFiles(folder, "*.wav"))
+            if (Path.GetFileNameWithoutExtension(old) is { Length: 64 } name && name.All(Uri.IsHexDigit) && name != req.Hash)
+                File.Delete(old);
+        await using (var file = new FileStream(part, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 65536, true))
+        {
+            if (file.Length > req.Size) file.SetLength(0);
+            file.Position = file.Length;
+            await LanPeer.Write(tls, new LanPeer.Response(file.Length), ct);
+            var block = new byte[65536];
+            while (file.Position < req.Size)
+            {
+                int n = await tls.ReadAsync(block.AsMemory(0, (int)Math.Min(req.Size - file.Position, block.Length)), ct);
+                if (n == 0) throw new EndOfStreamException();
+                await file.WriteAsync(block.AsMemory(0, n), ct);
+            }
+            file.Flush(true);
+            file.Position = 0;
+            await file.ReadExactlyAsync(block.AsMemory(0, 12), ct);
+            if (!block.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !block.AsSpan(8, 4).SequenceEqual("WAVE"u8))
+            {
+                file.SetLength(0);
+                throw new InvalidDataException();
+            }
+        }
+        try { await queue.AddAsync(part, ct, req.Id, req.Recorded, req.Hash, req.Token); }
+        catch (InvalidDataException) { File.Delete(part); throw; }
+        File.Delete(part);
+        await LanPeer.Write(tls, new LanPeer.Response(req.Size, req.Hash), ct);
+    }
+
+    public void Dispose()
+    {
+        lock (gate) stop.Cancel();
+        listener.Stop();
+    }
+}

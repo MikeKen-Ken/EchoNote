@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsMeetingPage"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingVertical="4dp"
+    android:visibility="gone">
+
+  <!-- 开会时实时整理纪要 -->
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="10dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsLiveNotesTitle"
+          android:labelFor="@+id/settingsLiveNotesSwitch"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="开会时实时整理纪要"
+          android:textColor="@color/flora_ink"
+          android:textSize="14.5sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsLiveNotesSub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.25"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/settingsLiveNotesSwitch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
+  </LinearLayout>
+
+  <TextView
+      android:id="@+id/settingsNotesInterval"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:minHeight="48dp"
+      android:paddingHorizontal="16dp"
+      android:gravity="center_vertical"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:textColor="@color/flora_primary"
+      android:textSize="14sp" />
+
+  <TextView
+      android:id="@+id/settingsFocusInterval"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:minHeight="48dp"
+      android:paddingHorizontal="16dp"
+      android:gravity="center_vertical"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:textColor="@color/flora_primary"
+      android:textSize="14sp" />
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginHorizontal="16dp"
+      android:background="@color/flora_line" />
+
+  <!-- 纪要输出语言 -->
+  <LinearLayout
+      android:id="@+id/settingsRowNotesLang"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="12dp">
+
+    <TextView
+        android:id="@+id/settingsNotesLangTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:layout_weight="1"
+        android:text="纪要输出语言"
+        android:textColor="@color/flora_ink"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/settingsNotesLangValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:ellipsize="end"
+        android:maxWidth="130dp"
+        android:maxLines="1"
+        android:textColor="@color/flora_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_chevron_right" />
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginHorizontal="16dp"
+      android:background="@color/flora_line" />
+
+  <!-- 纪要模板中心 -->
+  <LinearLayout
+      android:id="@+id/settingsRowTemplates"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="12dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsTemplatesTitle"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="纪要模板中心"
+          android:textColor="@color/flora_ink"
+          android:textSize="15sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsTemplatesSub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:ellipsize="end"
+          android:maxLines="2"
+          android:textColor="@color/flora_muted"
+          android:textSize="12.5sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_chevron_right" />
+  </LinearLayout>
+</LinearLayout>

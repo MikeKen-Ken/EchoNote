@@ -1,0 +1,92 @@
+<Window x:Class="Flora.App.SubtitleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.App"
+        Title="{local:Loc Key='悬浮字幕'}" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
+        SizeToContent="Height" Width="900" FontFamily="Microsoft YaHei UI, Segoe UI">
+    <!-- Translation first and large, the original under it; a coloured edge says who is speaking. -->
+    <Border x:Name="Bar" Background="{DynamicResource SubtitleBg}" CornerRadius="16" Cursor="SizeAll" BorderBrush="{DynamicResource Primary}" BorderThickness="5,0,0,0">
+        <Grid>
+            <Grid Margin="18,12,14,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="3" Padding="6,1" Margin="0,0,8,0" Visibility="Collapsed" VerticalAlignment="Center">
+                            <TextBlock x:Name="SharedText" Text="{local:Loc Key='对方看不到'}" Foreground="{DynamicResource NightText}" FontSize="11"/>
+                        </Border>
+                        <Button x:Name="MicBtn" Style="{StaticResource NightIconBtn}" Click="Mic_Click" Margin="0,0,2,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="MicIcon" Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13"/>
+                        </Button>
+                        <Button x:Name="PauseBtn" Style="{StaticResource NightIconBtn}" Click="Pause_Click" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="PauseIcon" Text="&#xE769;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="PauseLabel" Text="{local:Loc Key='暂停'}" FontSize="11" Margin="4,0,0,1" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="OpacityBtn" Style="{StaticResource NightIconBtn}" Click="OpacityBtn_Click" Margin="0,0,2,0" VerticalAlignment="Center"
+                                ToolTip="{local:Loc Key='调整透明度和文字大小'}">
+                            <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12.5"/>
+                        </Button>
+                        <Popup x:Name="OpacityPopup" PlacementTarget="{Binding ElementName=OpacityBtn}" Placement="Top"
+                               StaysOpen="False" AllowsTransparency="True" HorizontalOffset="-80" VerticalOffset="-4" Opened="OpacityPopup_Opened">
+                            <Border Background="{DynamicResource NightPopupBg}" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="8" Padding="12,9" Width="200">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock x:Name="QuickOpacityValue" DockPanel.Dock="Right" Text="100%" Foreground="{DynamicResource NightText}" FontSize="12" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{local:Loc Key='不透明度'}" Foreground="{DynamicResource NightMuted}" FontSize="12"/>
+                                    </DockPanel>
+                                    <Slider x:Name="QuickOpacitySlider" Minimum="35" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                                            ValueChanged="QuickOpacity_Changed"/>
+                                    <!-- The subtitle size, here and in settings (the panel's text size is separate). -->
+                                    <DockPanel Margin="0,10,0,6">
+                                        <TextBlock x:Name="QuickFontValue" DockPanel.Dock="Right" Text="26" Foreground="{DynamicResource NightText}" FontSize="12" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{local:Loc Key='文字大小'}" Foreground="{DynamicResource NightMuted}" FontSize="12"/>
+                                    </DockPanel>
+                                    <Slider x:Name="QuickFontSlider" Minimum="16" Maximum="72" TickFrequency="2" IsSnapToTickEnabled="True"
+                                            ValueChanged="QuickFont_Changed"/>
+                                </StackPanel>
+                            </Border>
+                        </Popup>
+                        <Button x:Name="PanelBtn" Style="{StaticResource NightIconBtn}" Click="Panel_Click" Margin="0,0,8,0" VerticalAlignment="Center"
+                                ToolTip="{local:Loc Key='切换成实时面板：逐字稿和纪要'}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8A0;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="{local:Loc Key='面板'}" FontSize="11" Margin="5,0,0,1" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CloseBtn" Style="{StaticResource NightIconBtn}" ToolTip="{local:Loc Key='结束这场会议的收听'}" Click="Stop_Click" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE71A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="{local:Loc Key='结束'}" FontSize="11" Margin="5,0,0,1" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="WhoBadge" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="WhoDot" Width="7" Height="7" Fill="{DynamicResource OnAir}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock x:Name="WhoText" Text="{local:Loc Key='收听中'}" Foreground="{DynamicResource NightText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="StatusText" Text="" Foreground="{DynamicResource NightMuted}" FontSize="11.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+                <!-- Each stream keeps a fixed two lines and shows its end: new words push old lines out at
+                     the top, and the window never changes height while someone talks. -->
+                <Border x:Name="TranslationBox" Grid.Row="1" ClipToBounds="True">
+                    <TextBlock x:Name="TranslationText" Foreground="{DynamicResource InkStrong}" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"
+                               VerticalAlignment="Bottom" LineStackingStrategy="BlockLineHeight"/>
+                </Border>
+                <Border x:Name="SourceBox" Grid.Row="2" ClipToBounds="True" Margin="0,4,0,0">
+                    <TextBlock x:Name="SourceText" Foreground="{DynamicResource NightMuted}" FontSize="15" TextWrapping="Wrap"
+                               VerticalAlignment="Bottom" LineStackingStrategy="BlockLineHeight"/>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

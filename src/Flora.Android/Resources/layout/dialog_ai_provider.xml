@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+            xmlns:app="http://schemas.android.com/apk/res-auto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fillViewport="true">
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical"
+      android:paddingHorizontal="20dp"
+      android:paddingTop="10dp"
+      android:paddingBottom="6dp">
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/providerPresetLayout"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="平台"
+        app:boxCornerRadiusBottomEnd="10dp"
+        app:boxCornerRadiusBottomStart="10dp"
+        app:boxCornerRadiusTopEnd="10dp"
+        app:boxCornerRadiusTopStart="10dp"
+        app:endIconDrawable="@drawable/ic_chevron_down"
+        app:endIconMode="custom">
+
+      <com.google.android.material.textfield.TextInputEditText
+          android:id="@+id/providerPresetInput"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:clickable="true"
+          android:cursorVisible="false"
+          android:focusable="false"
+          android:inputType="none"
+          android:textColor="@color/flora_ink" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <TextView
+        android:id="@+id/providerPresetHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:lineSpacingMultiplier="1.25"
+        android:textColor="@color/flora_muted"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/providerNameLayout"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="名称"
+        app:boxCornerRadiusBottomEnd="10dp"
+        app:boxCornerRadiusBottomStart="10dp"
+        app:boxCornerRadiusTopEnd="10dp"
+        app:boxCornerRadiusTopStart="10dp">
+
+      <com.google.android.material.textfield.TextInputEditText
+          android:id="@+id/providerNameInput"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:inputType="text"
+          android:maxLength="60"
+          android:singleLine="true"
+          android:textColor="@color/flora_ink" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/providerUrlLayout"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="Base URL"
+        app:boxCornerRadiusBottomEnd="10dp"
+        app:boxCornerRadiusBottomStart="10dp"
+        app:boxCornerRadiusTopEnd="10dp"
+        app:boxCornerRadiusTopStart="10dp">
+
+      <com.google.android.material.textfield.TextInputEditText
+          android:id="@+id/providerUrlInput"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:inputType="textUri"
+          android:singleLine="true"
+          android:textColor="@color/flora_ink" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/providerModelLayout"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="模型"
+        app:boxCornerRadiusBottomEnd="10dp"
+        app:boxCornerRadiusBottomStart="10dp"
+        app:boxCornerRadiusTopEnd="10dp"
+        app:boxCornerRadiusTopStart="10dp">
+
+      <com.google.android.material.textfield.MaterialAutoCompleteTextView
+          android:id="@+id/providerModelInput"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:inputType="textNoSuggestions"
+          android:singleLine="true"
+          android:textColor="@color/flora_ink" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+      <TextView
+          android:id="@+id/providerModelHint"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:lineSpacingMultiplier="1.2"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+
+      <com.google.android.material.button.MaterialButton
+          android:id="@+id/providerFetchModelsBtn"
+          style="@style/Widget.Material3.Button.TextButton"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:minHeight="36dp"
+          android:text="获取模型列表"
+          android:textColor="@color/flora_primary"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/providerKeyLayout"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:hint="API Key"
+        app:boxCornerRadiusBottomEnd="10dp"
+        app:boxCornerRadiusBottomStart="10dp"
+        app:boxCornerRadiusTopEnd="10dp"
+        app:boxCornerRadiusTopStart="10dp"
+        app:endIconMode="password_toggle">
+
+      <com.google.android.material.textfield.TextInputEditText
+          android:id="@+id/providerKeyInput"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:importantForAutofill="no"
+          android:inputType="textPassword"
+          android:singleLine="true"
+          android:textColor="@color/flora_ink" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <TextView
+        android:id="@+id/providerKeyHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:lineSpacingMultiplier="1.2"
+        android:textColor="@color/flora_muted"
+        android:textSize="12sp" />
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+      <com.google.android.material.button.MaterialButton
+          android:id="@+id/providerClearKeyBtn"
+          style="@style/Widget.Material3.Button.TextButton"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:minHeight="36dp"
+          android:text="清除 Key"
+          android:textColor="@color/flora_warn"
+          android:textSize="12sp"
+          android:visibility="gone" />
+
+      <com.google.android.material.button.MaterialButton
+          android:id="@+id/providerGetKeyBtn"
+          style="@style/Widget.Material3.Button.TextButton"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:minHeight="36dp"
+          android:text="去申请 key ↗"
+          android:textColor="@color/flora_primary"
+          android:textSize="12sp"
+          android:visibility="gone" />
+
+      <androidx.constraintlayout.helper.widget.Flow
+          style="@style/FloraActionFlow"
+          app:constraint_referenced_ids="providerClearKeyBtn,providerGetKeyBtn" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <LinearLayout
+        android:id="@+id/providerActiveRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+      <TextView
+          android:id="@+id/providerActiveLabel"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginEnd="12dp"
+          android:layout_weight="1"
+          android:text="设为当前使用"
+          android:textColor="@color/flora_ink"
+          android:textSize="14sp"
+          android:textStyle="bold" />
+
+      <com.google.android.material.materialswitch.MaterialSwitch
+          android:id="@+id/providerActiveSwitch"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/providerPrivacyNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:lineSpacingMultiplier="1.25"
+        android:textColor="@color/flora_faint"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/providerDialogStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:lineSpacingMultiplier="1.25"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+  </LinearLayout>
+
+</ScrollView>

@@ -1,0 +1,162 @@
+<UserControl x:Class="Flora.App.FollowupView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Flora.App"
+    Visibility="Collapsed" Background="{DynamicResource Ground}">
+    <UserControl.Resources>
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,6,0,3"/>
+        </Style>
+        <Style x:Key="Copy" TargetType="local:SelectableText">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel Margin="16">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <Button x:Name="Back" DockPanel.Dock="Right" Content="{local:Loc Key='返回对话'}" Style="{StaticResource Btn}" Click="Back_Click"/>
+            <Button x:Name="Refresh" DockPanel.Dock="Right" Margin="0,0,6,0" Content="{local:Loc Key='刷新'}" Style="{StaticResource GhostBtn}" Click="Refresh_Click"/>
+            <TextBlock Text="{local:Loc Key='重点与跟进'}" FontWeight="SemiBold" FontSize="19" Foreground="{DynamicResource Ink}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Top">
+            <ComboBox x:Name="ModePick" Width="158" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="Mode_Changed"
+                      AutomationProperties.Name="{local:Loc Key='重点与跟进'}">
+                <ComboBoxItem Content="{local:Loc Key='收藏的重点'}"/>
+                <ComboBoxItem Content="{local:Loc Key='承诺跟进'}"/>
+                <ComboBoxItem Content="{local:Loc Key='需求变化'}"/>
+                <ComboBoxItem Content="{local:Loc Key='全部重点'}"/>
+            </ComboBox>
+            <ComboBox x:Name="ScopePick" Width="132" Margin="0,0,8,0" DisplayMemberPath="Label" SelectionChanged="Scope_Changed"
+                      AutomationProperties.Name="{local:Loc Key='分组'}"/>
+            <Grid>
+                <TextBox x:Name="Query" Style="{StaticResource Field}" Padding="8,5" VerticalContentAlignment="Center"
+                         AutomationProperties.Name="{local:Loc Key='搜索'}" TextChanged="Query_Changed"/>
+                <TextBlock Text="{local:Loc Key='搜索'}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"
+                           IsHitTestVisible="False" Margin="10,0" TextTrimming="CharacterEllipsis">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=Query}" Value="">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Top" x:Name="Help" Style="{StaticResource Caption}"/>
+        <Button x:Name="Undo" Style="{StaticResource GhostBtn}" DockPanel.Dock="Top" HorizontalAlignment="Left"
+                Visibility="Collapsed" Content="{local:Loc Key='撤销取消收藏'}" Click="Undo_Click" Padding="5,2"/>
+        <TextBlock DockPanel.Dock="Top" x:Name="Status" TextWrapping="Wrap" Foreground="{DynamicResource WarnText}"
+                   Visibility="Collapsed" FontSize="12" Margin="0,3,0,4"/>
+        <Grid x:Name="Workspace" Margin="0,6,0,0" SizeChanged="Workspace_SizeChanged">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+            <Border x:Name="ResultsPanel" Style="{StaticResource Panel}" Padding="2">
+                <Grid>
+                    <ListBox x:Name="Results" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="Result_Changed"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="RowBorder" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"
+                                                    Padding="4,2" Margin="2" CornerRadius="5">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource FieldBg}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                                    <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource PrimarySoftBorder}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                    <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource Primary}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="6,7">
+                                    <TextBlock Text="{Binding Title}" Foreground="{DynamicResource Ink}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Source}" Foreground="{DynamicResource Muted}" FontSize="12"
+                                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="Empty" TextWrapping="Wrap" Margin="12" Foreground="{DynamicResource Muted}"
+                               VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                </Grid>
+            </Border>
+            <Border x:Name="DetailPanel" Style="{StaticResource Panel}" Padding="0">
+                <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" Padding="14,10,14,14">
+                    <StackPanel x:Name="ContentArea" Visibility="Collapsed">
+                        <TextBlock x:Name="Category" Foreground="{DynamicResource Primary}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                        <local:SelectableText x:Name="FullText" Style="{StaticResource Copy}" Margin="0,5,0,0"/>
+                        <TextBlock x:Name="SourceLabel" Style="{StaticResource Caption}"/>
+                        <WrapPanel>
+                            <Button x:Name="OpenSource" Style="{StaticResource Btn}" Click="Open_Click" Margin="0,3,6,3"/>
+                            <Button x:Name="Unsave" Style="{StaticResource GhostBtn}" Content="{local:Loc Key='取消收藏'}" Click="Unsave_Click" Margin="0,3,0,3"/>
+                        </WrapPanel>
+                        <StackPanel x:Name="PriorBlock">
+                            <TextBlock Text="{local:Loc Key='此前原话'}" Foreground="{DynamicResource Primary}" Margin="0,12,0,3" FontWeight="SemiBold"/>
+                            <local:SelectableText x:Name="PriorText" Style="{StaticResource Copy}"/>
+                            <TextBlock x:Name="PriorSource" Style="{StaticResource Caption}"/>
+                            <Button x:Name="OpenPrior" Content="{local:Loc Key='查看此前原话'}" Style="{StaticResource Btn}"
+                                    HorizontalAlignment="Left" Click="Open_Click" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="Conflict" Visibility="Collapsed" Style="{StaticResource Caption}" Foreground="{DynamicResource WarnText}"
+                                   Text="{local:Loc Key='同一时间有多句相同的原话。请先核对逐字稿，避免跟错人。'}"/>
+                        <StackPanel x:Name="Editor">
+                            <TextBlock Style="{StaticResource Caption}" Text="{local:Loc Key='跟进事项'}"/>
+                            <TextBox x:Name="Subject" AutomationProperties.Name="{local:Loc Key='跟进事项'}" Style="{StaticResource Field}" TextWrapping="Wrap" MaxLength="600"
+                                     MaxHeight="110" VerticalScrollBarVisibility="Auto" TextChanged="Edited"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="{local:Loc Key='负责人'}" Style="{StaticResource Caption}"/>
+                                    <TextBox x:Name="Person" AutomationProperties.Name="{local:Loc Key='负责人'}" Style="{StaticResource Field}" MaxLength="80" TextChanged="Edited"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{local:Loc Key='期限'}" Style="{StaticResource Caption}"/>
+                                    <TextBox x:Name="Deadline" AutomationProperties.Name="{local:Loc Key='期限'}" Style="{StaticResource Field}" MaxLength="100" TextChanged="Edited"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Caption}" Text="{local:Loc Key='状态'}"/>
+                            <ComboBox x:Name="Progress" AutomationProperties.Name="{local:Loc Key='状态'}" SelectionChanged="Edited">
+                                <ComboBoxItem Content="{local:Loc Key='待处理'}"/>
+                                <ComboBoxItem Content="{local:Loc Key='已变更'}"/>
+                                <ComboBoxItem Content="{local:Loc Key='已完成'}"/>
+                            </ComboBox>
+                            <TextBlock Style="{StaticResource Caption}" Text="{local:Loc Key='核对后保存到本机「研究与复盘」。负责人和期限可留空。'}"/>
+                            <WrapPanel>
+                                <Button x:Name="Confirm" Margin="0,4,6,0" Style="{StaticResource PrimaryBtn}" Click="Confirm_Click"/>
+                                <Button x:Name="CancelEdit" Margin="0,4,0,0" Style="{StaticResource GhostBtn}"
+                                        Content="{local:Loc Key='放弃修改'}" Click="Cancel_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </DockPanel>
+</UserControl>

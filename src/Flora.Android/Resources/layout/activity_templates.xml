@@ -1,0 +1,566 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+             xmlns:app="http://schemas.android.com/apk/res-auto"
+             android:id="@+id/templatesRoot"
+             android:layout_width="match_parent"
+             android:layout_height="match_parent"
+             android:background="@color/flora_ground">
+
+  <!-- List Mode: Built-in + Custom Templates -->
+  <LinearLayout
+      android:id="@+id/templatesListPane"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/templatesListTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/flora_surface"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="8dp">
+
+      <ImageButton
+          android:id="@+id/templatesBackBtn"
+          android:layout_width="44dp"
+          android:layout_height="44dp"
+          android:background="?attr/selectableItemBackgroundBorderless"
+          android:contentDescription="返回"
+          android:scaleType="centerInside"
+          android:src="@drawable/ic_arrow_back" />
+
+      <TextView
+          android:id="@+id/templatesTitleText"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="2dp"
+          android:layout_marginEnd="8dp"
+          android:layout_weight="1"
+          android:ellipsize="end"
+          android:maxLines="1"
+          android:text="模板中心"
+          android:textColor="@color/flora_ink"
+          android:textSize="18sp"
+          android:textStyle="bold" />
+
+      <com.google.android.material.button.MaterialButton
+          android:id="@+id/templatesNewBtn"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:insetTop="0dp"
+          android:insetBottom="0dp"
+          android:maxLines="1"
+          android:minWidth="0dp"
+          android:minHeight="36dp"
+          android:paddingHorizontal="12dp"
+          android:text="＋ 新建模板"
+          android:textColor="@color/flora_surface"
+          android:textSize="12.5sp"
+          android:textStyle="bold"
+          app:backgroundTint="@color/flora_primary"
+          app:cornerRadius="10dp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/flora_line" />
+
+    <ScrollView
+        android:id="@+id/templatesListScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+      <LinearLayout
+          android:id="@+id/templatesListContainer"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="vertical"
+          android:paddingHorizontal="16dp"
+          android:paddingTop="14dp"
+          android:paddingBottom="24dp" />
+    </ScrollView>
+  </LinearLayout>
+
+  <!-- Editor Mode: Create / Edit Custom Template -->
+  <LinearLayout
+      android:id="@+id/templatesEditorPane"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:orientation="vertical"
+      android:visibility="gone">
+
+    <LinearLayout
+        android:id="@+id/templatesEditorTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/flora_surface"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="8dp">
+
+      <ImageButton
+          android:id="@+id/templatesEditorBackBtn"
+          android:layout_width="44dp"
+          android:layout_height="44dp"
+          android:background="?attr/selectableItemBackgroundBorderless"
+          android:contentDescription="返回"
+          android:scaleType="centerInside"
+          android:src="@drawable/ic_arrow_back" />
+
+      <TextView
+          android:id="@+id/templatesEditorTitleText"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="2dp"
+          android:layout_marginEnd="8dp"
+          android:layout_weight="1"
+          android:ellipsize="end"
+          android:maxLines="1"
+          android:text="编辑模板"
+          android:textColor="@color/flora_ink"
+          android:textSize="18sp"
+          android:textStyle="bold" />
+
+      <com.google.android.material.button.MaterialButton
+          android:id="@+id/templatesSaveBtn"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:insetTop="0dp"
+          android:insetBottom="0dp"
+          android:maxLines="1"
+          android:minWidth="0dp"
+          android:minHeight="36dp"
+          android:paddingHorizontal="14dp"
+          android:text="保存"
+          android:textColor="@color/flora_surface"
+          android:textSize="13sp"
+          android:textStyle="bold"
+          app:backgroundTint="@color/flora_primary"
+          app:cornerRadius="10dp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/flora_line" />
+
+    <ScrollView
+        android:id="@+id/templatesEditorScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+      <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="vertical"
+          android:paddingHorizontal="16dp"
+          android:paddingTop="14dp"
+          android:paddingBottom="28dp">
+
+        <!-- Existing Custom Template Actions -->
+        <LinearLayout
+            android:id="@+id/templatesEditorActionsBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+          <com.google.android.material.button.MaterialButton
+              android:id="@+id/templatesEditorDefaultBtn"
+              style="@style/Widget.Material3.Button.OutlinedButton"
+              android:layout_width="0dp"
+              android:layout_height="wrap_content"
+              android:layout_weight="1"
+              android:insetTop="0dp"
+              android:insetBottom="0dp"
+              android:maxLines="1"
+              android:minHeight="38dp"
+              android:paddingHorizontal="10dp"
+              android:text="设为默认"
+              android:textColor="@color/flora_primary"
+              android:textSize="12.5sp"
+              app:cornerRadius="10dp"
+              app:strokeColor="@color/flora_line" />
+
+          <com.google.android.material.button.MaterialButton
+              android:id="@+id/templatesEditorCopyBtn"
+              style="@style/Widget.Material3.Button.OutlinedButton"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:layout_marginStart="8dp"
+              android:insetTop="0dp"
+              android:insetBottom="0dp"
+              android:maxLines="1"
+              android:minWidth="0dp"
+              android:minHeight="38dp"
+              android:paddingHorizontal="12dp"
+              android:text="复制一份"
+              android:textColor="@color/flora_ink"
+              android:textSize="12.5sp"
+              app:cornerRadius="10dp"
+              app:strokeColor="@color/flora_line" />
+
+          <com.google.android.material.button.MaterialButton
+              android:id="@+id/templatesEditorDeleteBtn"
+              style="@style/Widget.Material3.Button.OutlinedButton"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:layout_marginStart="8dp"
+              android:insetTop="0dp"
+              android:insetBottom="0dp"
+              android:maxLines="1"
+              android:minWidth="0dp"
+              android:minHeight="38dp"
+              android:paddingHorizontal="12dp"
+              android:text="删除"
+              android:textColor="@color/flora_danger"
+              android:textSize="12.5sp"
+              app:cornerRadius="10dp"
+              app:strokeColor="@color/flora_danger_border" />
+        </LinearLayout>
+
+        <!-- Card 1: Name, Description, Focus -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/flora_surface"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/flora_line"
+            app:strokeWidth="1dp">
+
+          <LinearLayout
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:orientation="vertical"
+              android:padding="16dp">
+
+            <TextView
+                android:id="@+id/templatesAboutHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="说明"
+                android:textColor="@color/flora_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/templatesNameLayout"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:hint="模板名称"
+                app:boxCornerRadiusBottomEnd="10dp"
+                app:boxCornerRadiusBottomStart="10dp"
+                app:boxCornerRadiusTopEnd="10dp"
+                app:boxCornerRadiusTopStart="10dp">
+
+              <com.google.android.material.textfield.TextInputEditText
+                  android:id="@+id/templatesNameInput"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:inputType="text"
+                  android:maxLength="60"
+                  android:singleLine="true"
+                  android:textColor="@color/flora_ink" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/templatesDescLayout"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:hint="适用场景"
+                app:boxCornerRadiusBottomEnd="10dp"
+                app:boxCornerRadiusBottomStart="10dp"
+                app:boxCornerRadiusTopEnd="10dp"
+                app:boxCornerRadiusTopStart="10dp">
+
+              <com.google.android.material.textfield.TextInputEditText
+                  android:id="@+id/templatesDescInput"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:gravity="top|start"
+                  android:inputType="textMultiLine"
+                  android:maxLines="4"
+                  android:minLines="2"
+                  android:textColor="@color/flora_ink" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/templatesFocusLayout"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:hint="关注重点"
+                app:boxCornerRadiusBottomEnd="10dp"
+                app:boxCornerRadiusBottomStart="10dp"
+                app:boxCornerRadiusTopEnd="10dp"
+                app:boxCornerRadiusTopStart="10dp">
+
+              <com.google.android.material.textfield.TextInputEditText
+                  android:id="@+id/templatesFocusInput"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:gravity="top|start"
+                  android:inputType="textMultiLine"
+                  android:maxLines="5"
+                  android:minLines="2"
+                  android:textColor="@color/flora_ink" />
+            </com.google.android.material.textfield.TextInputLayout>
+          </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 2: Fixed Options (Topics, Fishbone, Terms) -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            app:cardBackgroundColor="@color/flora_surface"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/flora_line"
+            app:strokeWidth="1dp">
+
+          <LinearLayout
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:orientation="vertical"
+              android:padding="16dp">
+
+            <TextView
+                android:id="@+id/templatesFixedHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="固定部分"
+                android:textColor="@color/flora_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/templatesFixedDesc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="概要总是会写；以下部分可以选。"
+                android:textColor="@color/flora_muted"
+                android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+              <LinearLayout
+                  android:layout_width="0dp"
+                  android:layout_height="wrap_content"
+                  android:layout_marginEnd="12dp"
+                  android:layout_weight="1"
+                  android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/templatesTopicsTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="议题时间线"
+                    android:textColor="@color/flora_ink"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/templatesTopicsSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:lineSpacingMultiplier="1.25"
+                    android:text="按时间列出议题和要点，每条标出在会上的真实时间"
+                    android:textColor="@color/flora_muted"
+                    android:textSize="12.5sp" />
+              </LinearLayout>
+
+              <com.google.android.material.materialswitch.MaterialSwitch
+                  android:id="@+id/templatesTopicsSwitch"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="12dp"
+                android:background="@color/flora_line" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+              <LinearLayout
+                  android:layout_width="0dp"
+                  android:layout_height="wrap_content"
+                  android:layout_marginEnd="12dp"
+                  android:layout_weight="1"
+                  android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/templatesFishboneTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="原因分析"
+                    android:textColor="@color/flora_ink"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/templatesFishboneSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:lineSpacingMultiplier="1.25"
+                    android:text="讨论原因时整理成问题和几条原因"
+                    android:textColor="@color/flora_muted"
+                    android:textSize="12.5sp" />
+              </LinearLayout>
+
+              <com.google.android.material.materialswitch.MaterialSwitch
+                  android:id="@+id/templatesFishboneSwitch"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="12dp"
+                android:background="@color/flora_line" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+              <LinearLayout
+                  android:layout_width="0dp"
+                  android:layout_height="wrap_content"
+                  android:layout_marginEnd="12dp"
+                  android:layout_weight="1"
+                  android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/templatesTermsTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="人名与术语"
+                    android:textColor="@color/flora_ink"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/templatesTermsSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:lineSpacingMultiplier="1.25"
+                    android:text="纠正识别错的人名，解释陌生术语"
+                    android:textColor="@color/flora_muted"
+                    android:textSize="12.5sp" />
+              </LinearLayout>
+
+              <com.google.android.material.materialswitch.MaterialSwitch
+                  android:id="@+id/templatesTermsSwitch"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content" />
+            </LinearLayout>
+          </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 3: Sections Management -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            app:cardBackgroundColor="@color/flora_surface"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/flora_line"
+            app:strokeWidth="1dp">
+
+          <LinearLayout
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:orientation="vertical"
+              android:padding="16dp">
+
+            <TextView
+                android:id="@+id/templatesSectionsHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="纪要包含 · 0 个部分"
+                android:textColor="@color/flora_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/templatesSectionsContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/templatesAddSectionBtn"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="42dp"
+                android:text="＋ 添加一个部分"
+                android:textColor="@color/flora_primary"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/flora_primary" />
+          </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <TextView
+            android:id="@+id/templatesTimeRuleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:lineSpacingMultiplier="1.35"
+            android:paddingHorizontal="2dp"
+            android:textColor="@color/flora_muted"
+            android:textSize="12sp" />
+      </LinearLayout>
+    </ScrollView>
+  </LinearLayout>
+
+</FrameLayout>

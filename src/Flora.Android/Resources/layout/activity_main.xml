@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:id="@+id/rootLayout"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/flora_ground"
+              android:orientation="vertical">
+
+  <LinearLayout
+      android:id="@+id/topBar"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      android:gravity="center_vertical"
+      android:minHeight="56dp"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="10dp">
+
+    <ImageView
+        android:id="@+id/brandIcon"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_flora_mark" />
+
+    <TextView
+        android:id="@+id/toolbarTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="拾声"
+        android:textColor="@color/flora_ink"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/themeQuickBtn"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:background="@drawable/bg_ready_icon_tile"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:text="◐"
+        android:textColor="@color/flora_ink"
+        android:textSize="15sp" />
+  </LinearLayout>
+
+  <View
+      android:id="@+id/topBarDivider"
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:background="@color/flora_line" />
+
+  <FrameLayout
+      android:id="@+id/tabContainer"
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1" />
+
+  <View
+      android:id="@+id/bottomNavDivider"
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:background="@color/flora_line" />
+
+  <com.google.android.material.bottomnavigation.BottomNavigationView
+      android:id="@+id/bottomNav"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      app:elevation="0dp"
+      app:itemActiveIndicatorStyle="@style/Widget.Flora.BottomNavIndicator"
+      app:itemIconTint="@color/nav_item_color"
+      app:itemTextColor="@color/nav_item_color"
+      app:labelVisibilityMode="labeled"
+      app:menu="@menu/bottom_nav_menu" />
+
+</LinearLayout>

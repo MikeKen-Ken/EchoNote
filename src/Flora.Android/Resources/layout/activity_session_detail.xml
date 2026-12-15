@@ -1,0 +1,554 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:id="@+id/detailRoot"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/flora_ground"
+              android:orientation="vertical">
+
+  <!-- Top App Bar -->
+  <LinearLayout
+      android:id="@+id/detailTopBar"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      android:gravity="center_vertical"
+      android:minHeight="56dp"
+      android:orientation="horizontal"
+      android:paddingStart="6dp"
+      android:paddingTop="8dp"
+      android:paddingEnd="14dp"
+      android:paddingBottom="8dp">
+
+    <ImageButton
+        android:id="@+id/detailBackBtn"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="返回"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_arrow_back" />
+
+    <LinearLayout
+        android:id="@+id/detailTitleContainer"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:layout_weight="1"
+        android:clickable="true"
+        android:focusable="true"
+        android:foreground="?attr/selectableItemBackground"
+        android:orientation="vertical"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="4dp">
+
+      <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:gravity="center_vertical"
+          android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/detailTitleText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/flora_ink"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="✎"
+            android:textColor="@color/flora_faint"
+            android:textSize="13sp" />
+      </LinearLayout>
+
+      <TextView
+          android:id="@+id/detailMetaText"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:ellipsize="end"
+          android:maxLines="1"
+          android:textColor="@color/flora_faint"
+          android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/detailDeleteMeetingBtn"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_delete" />
+  </LinearLayout>
+
+  <!-- Keep long titles and translated actions readable on narrow screens. -->
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:paddingStart="10dp"
+      android:paddingEnd="16dp"
+      android:paddingBottom="6dp"
+      android:background="@color/flora_surface"
+      android:orientation="horizontal">
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/detailAskBtn"
+        style="@style/Widget.Material3.Button.TonalButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minWidth="0dp"
+        android:minHeight="36dp"
+        android:paddingHorizontal="10dp"
+        android:text="AI 追问"
+        android:textColor="@color/flora_primary"
+        android:textSize="12.5sp"
+        android:textStyle="bold"
+        app:backgroundTint="@color/flora_primary_soft"
+        app:cornerRadius="10dp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/detailExportBtn"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minWidth="0dp"
+        android:minHeight="36dp"
+        android:paddingHorizontal="12dp"
+        android:text="导出 ▾"
+        android:textColor="@color/flora_ink"
+        android:textSize="13sp"
+        app:cornerRadius="10dp"
+        app:strokeColor="@color/flora_line" />
+  </LinearLayout>
+
+  <!-- Header Controls: Speakers, Template + Generate Notes, Segmented Tabs -->
+  <LinearLayout
+      android:id="@+id/detailControlsBar"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/detailSpeakerScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+      <LinearLayout
+          android:id="@+id/detailSpeakerRow"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:gravity="center_vertical"
+          android:orientation="horizontal" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/detailNotesToolsBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
+
+      <LinearLayout
+          android:id="@+id/detailTemplatePicker"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:clickable="true"
+          android:focusable="true"
+          android:foreground="?attr/selectableItemBackground"
+          android:gravity="center_vertical"
+          android:minHeight="38dp"
+          android:orientation="horizontal"
+          android:paddingHorizontal="12dp"
+          android:paddingVertical="7dp">
+
+        <TextView
+            android:id="@+id/detailTemplatePrefix"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:text="模板"
+            android:textColor="@color/flora_faint"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/detailTemplateValue"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/flora_ink"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="▾"
+            android:textColor="@color/flora_muted"
+            android:textSize="12sp" />
+      </LinearLayout>
+
+      <com.google.android.material.button.MaterialButton
+          android:id="@+id/detailGenerateBtn"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="10dp"
+          android:insetTop="0dp"
+          android:insetBottom="0dp"
+          android:minHeight="38dp"
+          android:paddingHorizontal="14dp"
+          android:text="生成纪要"
+          android:textColor="@color/flora_surface"
+          android:textSize="13sp"
+          android:textStyle="bold"
+          app:backgroundTint="@color/flora_primary"
+          app:cornerRadius="10dp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="10dp">
+
+      <LinearLayout
+          android:id="@+id/detailTabGroup"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="horizontal"
+          android:padding="3dp">
+
+        <TextView
+            android:id="@+id/detailTabNotes"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingVertical="8dp"
+            android:text="纪要"
+            android:textColor="@color/flora_primary"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/detailTabLines"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingVertical="8dp"
+            android:text="逐字稿"
+            android:textColor="@color/flora_muted"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>
+  </LinearLayout>
+
+  <!-- Notes generation progress / failure banner -->
+  <LinearLayout
+      android:id="@+id/detailProgressStrip"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_primary_soft"
+      android:orientation="vertical"
+      android:visibility="gone">
+
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/detailNotesProgress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:indeterminate="true"
+        app:indicatorColor="@color/flora_primary"
+        app:trackColor="@color/flora_primary_soft"
+        app:trackCornerRadius="0dp"
+        app:trackThickness="3dp" />
+
+    <TextView
+        android:id="@+id/detailNotesStatusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp"
+        android:textColor="@color/flora_primary"
+        android:textSize="12.5sp"
+        android:textStyle="bold" />
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:background="@color/flora_line" />
+
+  <!-- Search match navigation bar -->
+  <LinearLayout
+      android:id="@+id/detailSearchBar"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingStart="16dp"
+      android:paddingTop="6dp"
+      android:paddingEnd="8dp"
+      android:paddingBottom="6dp"
+      android:visibility="gone">
+
+    <TextView
+        android:id="@+id/detailSearchQueryText"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/flora_ink"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/detailSearchCountText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="8dp"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/flora_muted"
+        android:textSize="12.5sp" />
+
+    <ImageButton
+        android:id="@+id/detailSearchPrevBtn"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="上一个匹配"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_chevron_up" />
+
+    <ImageButton
+        android:id="@+id/detailSearchNextBtn"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="下一个匹配"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_chevron_down" />
+
+    <ImageButton
+        android:id="@+id/detailSearchClearBtn"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="清除搜索"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_close" />
+  </LinearLayout>
+
+  <View
+      android:id="@+id/detailSearchDivider"
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:background="@color/flora_line"
+      android:visibility="gone" />
+
+  <!-- Main Content: Notes vs Transcript -->
+  <FrameLayout
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1">
+
+    <ScrollView
+        android:id="@+id/detailNotesScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+      <LinearLayout
+          android:id="@+id/detailNotesContainer"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:orientation="vertical"
+          android:paddingHorizontal="16dp"
+          android:paddingTop="14dp"
+          android:paddingBottom="24dp" />
+    </ScrollView>
+
+    <LinearLayout
+        android:id="@+id/detailLinesPane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/flora_surface"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+      <!-- Quick actions: resume ended meeting & manually insert gap-fill transcript -->
+      <LinearLayout
+          android:id="@+id/detailLinesActionBar"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:background="@color/flora_ground"
+          android:gravity="center_vertical"
+          android:orientation="horizontal"
+          android:paddingHorizontal="14dp"
+          android:paddingVertical="8dp"
+          android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/detailResumeBtn"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="32dp"
+            android:paddingHorizontal="12dp"
+            android:text="继续会议"
+            android:textColor="@color/flora_on_air"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/flora_on_air_soft"
+            app:cornerRadius="16dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/detailInsertLinesBtn"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="32dp"
+            android:paddingHorizontal="12dp"
+            android:text="＋ 补录内容"
+            android:textColor="@color/flora_primary"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/flora_primary_soft"
+            app:cornerRadius="16dp" />
+      </LinearLayout>
+
+      <!-- Optional local audio replay bar (shown only when audio file exists locally) -->
+      <LinearLayout
+          android:id="@+id/detailAudioBar"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:background="@color/flora_ground"
+          android:gravity="center_vertical"
+          android:orientation="horizontal"
+          android:paddingHorizontal="14dp"
+          android:paddingVertical="8dp"
+          android:visibility="gone">
+
+        <TextView
+            android:id="@+id/detailAudioPlayBtn"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="▶"
+            android:textColor="@color/flora_surface"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:id="@+id/detailAudioSeekBar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="8dp"
+            android:layout_weight="1"
+            android:max="1000" />
+
+        <TextView
+            android:id="@+id/detailAudioTimeText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:text="00:00 / 00:00"
+            android:textColor="@color/flora_muted"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/detailAudioDeleteBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="4dp"
+            android:text="✕"
+            android:textColor="@color/flora_muted"
+            android:textSize="13sp" />
+      </LinearLayout>
+
+      <View
+          android:id="@+id/detailAudioDivider"
+          android:layout_width="match_parent"
+          android:layout_height="1dp"
+          android:background="@color/flora_line"
+          android:visibility="gone" />
+
+      <FrameLayout
+          android:layout_width="match_parent"
+          android:layout_height="0dp"
+          android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/detailLinesRecycler"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="24dp"
+            android:scrollbars="vertical" />
+
+        <TextView
+            android:id="@+id/detailLinesEmptyText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:lineSpacingMultiplier="1.35"
+            android:padding="24dp"
+            android:textColor="@color/flora_muted"
+            android:textSize="14sp"
+            android:visibility="gone" />
+      </FrameLayout>
+    </LinearLayout>
+  </FrameLayout>
+
+</LinearLayout>

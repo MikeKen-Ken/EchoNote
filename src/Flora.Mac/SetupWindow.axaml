@@ -1,0 +1,165 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.Mac"
+        x:Class="Flora.Mac.SetupWindow"
+        Title="{local:Loc 开始使用}" Width="740" Height="600" CanResize="False" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}">
+    <!-- The Windows app's SetupWindow.xaml, with a step for the Mac's permissions. -->
+    <Grid ColumnDefinitions="220,*">
+        <!-- Left: brand and the steps -->
+        <Border Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="24,36,20,24">
+                <StackPanel DockPanel.Dock="Top">
+                    <Image x:Name="Logo" Width="40" Height="40" HorizontalAlignment="Left"/>
+                    <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,14,0,0"/>
+                    <TextBlock Text="{local:Loc 听懂每一场跨语言会议}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,4,0,28"/>
+                </StackPanel>
+                <StackPanel x:Name="Steps"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Right: one step at a time -->
+        <DockPanel Grid.Column="1" Margin="36,36,32,24">
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+                <Button x:Name="NextBtn" DockPanel.Dock="Right" Classes="primary" Content="{local:Loc 下一步}" Padding="22,7" Click="Next_Click"/>
+                <Button x:Name="BackBtn" DockPanel.Dock="Right" Classes="ghost" Content="{local:Loc 上一步}" Margin="0,0,8,0" Click="Back_Click"/>
+                <TextBlock x:Name="DoneHint" Classes="helper" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Grid>
+                <!-- 1: the recognizer -->
+                <ScrollViewer x:Name="Page0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,0,10,0">
+                        <TextBlock Text="{local:Loc '第 1 步 · 准备识别模型'}" Classes="overline"/>
+                        <TextBlock Text="{local:Loc 选择语音识别方式}" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="ModelSummary" Classes="helper" FontSize="13" Margin="0,6,0,0"/>
+                        <StackPanel x:Name="SetupModelList" Margin="0,12,0,0"/>
+                        <TextBlock x:Name="SetupLocalHint" Classes="helper" FontSize="11.5" Margin="0,2,0,0"
+                                   Text="{local:Loc '推荐：日常中/英/日/韩/粤会议请优先用 SenseVoice（标点全、速度最快）；遇到俄语、德语、法语等小语种时再切到 Whisper。'}"/>
+                        <StackPanel x:Name="SetupLocalDownloadPanel">
+                            <ProgressBar x:Name="ModelProgress" Height="8" Margin="0,12,0,0" Maximum="1" Foreground="{DynamicResource Primary}" Background="{DynamicResource PrimarySoft}"/>
+                            <DockPanel Margin="0,10,0,0">
+                                <Button x:Name="ModelBtn" DockPanel.Dock="Right" Classes="primary" Content="{local:Loc 下载}" Click="Model_Click"/>
+                                <TextBlock x:Name="ModelText" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <Border x:Name="SetupRemotePanel" IsVisible="False" Background="{DynamicResource Ground}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,8,0,0">
+                            <StackPanel Spacing="8">
+                                <TextBlock Classes="helper" Margin="0"
+                                           Text="{local:Loc '启用远程识别后，本机仅运行轻量语音检测（几乎不占 CPU），语音片段将发往所选服务商完成转写；请注意隐私与接口费用。'}"/>
+                                <DockPanel>
+                                    <ComboBox x:Name="SetupRemoteProviderBox" DockPanel.Dock="Right" Width="250" SelectionChanged="SetupRemoteProvider_Changed"/>
+                                    <TextBlock Text="{local:Loc 远程服务商}" VerticalAlignment="Center" FontSize="13"/>
+                                </DockPanel>
+                                <DockPanel>
+                                    <ComboBox x:Name="SetupRemoteProtocolBox" DockPanel.Dock="Right" Width="250" SelectionChanged="SetupRemoteProtocol_Changed"/>
+                                    <TextBlock Text="{local:Loc 接口协议}" VerticalAlignment="Center" FontSize="13"/>
+                                </DockPanel>
+                                <DockPanel>
+                                    <TextBox x:Name="SetupRemoteUrlBox" DockPanel.Dock="Right" Width="250"/>
+                                    <TextBlock Text="{local:Loc 接口地址}" VerticalAlignment="Center" FontSize="13"/>
+                                </DockPanel>
+                                <DockPanel>
+                                    <TextBox x:Name="SetupRemoteKeyBox" DockPanel.Dock="Right" Width="250" PasswordChar="•" TextChanged="SetupRemoteKey_Changed"/>
+                                    <TextBlock Text="{local:Loc 'API Key'}" VerticalAlignment="Center" FontSize="13"/>
+                                </DockPanel>
+                                <StackPanel x:Name="SetupRemoteModelRow" Spacing="6">
+                                    <DockPanel>
+                                        <ComboBox x:Name="SetupRemoteModelBox" DockPanel.Dock="Right" Width="250" SelectionChanged="SetupRemoteModel_Changed"/>
+                                        <TextBlock Text="{local:Loc 模型名称}" VerticalAlignment="Center" FontSize="13"/>
+                                    </DockPanel>
+                                    <DockPanel x:Name="SetupRemoteCustomModelRow" IsVisible="False">
+                                        <TextBox x:Name="SetupRemoteCustomModelBox" DockPanel.Dock="Right" Width="250"/>
+                                        <TextBlock Text="{local:Loc '自定义模型 ID'}" VerticalAlignment="Center" FontSize="13"/>
+                                    </DockPanel>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                    <Button x:Name="SetupRemoteTestBtn" Content="{local:Loc 测试连接}" Click="SetupRemoteTest_Click"/>
+                                    <Button x:Name="SetupRemoteSaveBtn" Classes="primary" Content="{local:Loc 保存并启用}" Click="SetupRemoteSave_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="SetupRemoteStatus" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+                <!-- 2: the Mac's permissions -->
+                <StackPanel x:Name="Page1" IsVisible="False">
+                    <TextBlock Text="{local:Loc '第 2 步 · 授权'}" Classes="overline"/>
+                    <TextBlock Text="{local:Loc 允许拾声听到会议}" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock Classes="helper" FontSize="13" Margin="0,8,0,0"
+                               Text="{local:Loc 'macOS 会分别询问这两项。拾声只在你开始会议后收听，声音在本机识别，不会上传录音。'}"/>
+                    <Border Classes="panel" Background="{DynamicResource Ground}" BorderThickness="0" Margin="0,22,0,0">
+                        <StackPanel Spacing="16">
+                            <DockPanel>
+                                <Button x:Name="SystemAudioBtn" DockPanel.Dock="Right" Classes="primary" Click="SystemAudio_Click"/>
+                                <StackPanel>
+                                    <TextBlock Text="{local:Loc 录制系统声音}" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="SystemAudioText" Classes="helper" FontSize="12"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <Rectangle Height="1" Fill="{DynamicResource Line}"/>
+                            <DockPanel>
+                                <Button x:Name="MicPermBtn" DockPanel.Dock="Right" Classes="primary" Click="MicPerm_Click"/>
+                                <StackPanel>
+                                    <TextBlock Text="{local:Loc 麦克风}" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="MicPermText" Classes="helper" FontSize="12"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <!-- 3: a try -->
+                <StackPanel x:Name="Page2" IsVisible="False">
+                    <TextBlock Text="{local:Loc '第 3 步 · 试听'}" Classes="overline"/>
+                    <TextBlock Text="{local:Loc 放一段外语视频试试}" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock Classes="helper" FontSize="13" Margin="0,8,0,0"
+                               Text="{local:Loc 点「开始收听」，然后在电脑上播放任意外语视频或会议录音，译文会实时出现在下面。}"/>
+                    <Border Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18,14" Margin="0,20,0,0" MinHeight="96">
+                        <StackPanel>
+                            <TextBlock x:Name="TryDst" Foreground="{DynamicResource InkStrong}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Text="{local:Loc 等待声音…}"/>
+                            <TextBlock x:Name="TrySrc" Foreground="{DynamicResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name="TryBtn" Classes="primary" Content="{local:Loc 开始收听}" HorizontalAlignment="Left" Margin="0,14,0,0" Click="Try_Click"/>
+                </StackPanel>
+                <!-- 4: an AI service -->
+                <StackPanel x:Name="Page3" IsVisible="False">
+                    <TextBlock Text="{local:Loc '第 4 步 · AI 服务（可跳过）'}" Classes="overline"/>
+                    <TextBlock Text="{local:Loc 接入一个大模型}" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock Classes="helper" FontSize="13" Margin="0,8,0,0"
+                               Text="{local:Loc '接入后，开会时会自动整理纪要、识别发言人姓名，人名术语也翻得更准。不接也能正常看字幕。之后可以在设置里添加更多服务、改 Base URL 或换模型。'}"/>
+                    <DockPanel Margin="0,20,0,0">
+                        <ComboBox x:Name="SetupPreset" DockPanel.Dock="Right" Width="300" MaxDropDownHeight="360" SelectionChanged="SetupPreset_Changed"/>
+                        <TextBlock Text="{local:Loc 平台}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,10,0,0">
+                        <TextBox x:Name="KeyBox" DockPanel.Dock="Right" Width="300" PasswordChar="•"/>
+                        <TextBlock Text="API key" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,10,0,0">
+                        <Button x:Name="KeyBtn" DockPanel.Dock="Right" Classes="primary" Content="{local:Loc 保存并验证}" Margin="8,0,0,0" Click="Key_Click"/>
+                        <Button DockPanel.Dock="Right" Classes="ghost" Content="{local:Loc '去申请 key ↗'}" Click="GetKey_Click"/>
+                        <TextBlock x:Name="KeyText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                </StackPanel>
+                <!-- 5: 同声传译 -->
+                <StackPanel x:Name="Page4" IsVisible="False">
+                    <TextBlock Text="{local:Loc '第 5 步 · 同声传译（可跳过）'}" Classes="overline"/>
+                    <TextBlock Text="{local:Loc 让对方听懂你说的话}" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock Classes="helper" FontSize="13" Margin="0,8,0,0"
+                               Text="{local:Loc '按住右 Option 说话，松开后自动译成对方的语言，通过虚拟麦克风播报进会议。打开后拾声会把系统麦克风切到虚拟麦克风，会议软件的麦克风用「默认」即可。'}"/>
+                    <Border Classes="panel" Background="{DynamicResource Ground}" BorderThickness="0" Margin="0,22,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="VirtualMicText" FontSize="13" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="VirtualMicHelp" Classes="helper" Margin="0,4,0,0"/>
+                            <StackPanel x:Name="VirtualMicButtons" Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
+                                <Button x:Name="VirtualMicDownloadBtn" Classes="primary" Content="{local:Loc '去官网下载 ↗'}" Click="VirtualMicDownload_Click"/>
+                                <Button x:Name="VirtualMicCopyBtn" Content="{local:Loc 复制安装命令}" Click="VirtualMicBrew_Click"/>
+                            </StackPanel>
+                            <CheckBox x:Name="SpeakOn" Classes="switch" Content="{local:Loc 打开同声传译}" Margin="0,12,0,0" IsCheckedChanged="Speak_Changed"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</Window>

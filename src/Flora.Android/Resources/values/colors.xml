@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Flora light palette matching desktop Cool-Slate theme -->
+  <color name="flora_ground">#F5F6FA</color>
+  <color name="flora_surface">#FFFFFF</color>
+  <color name="flora_surface_alt">#F0F1F6</color>
+  <color name="flora_surface_hover">#ECEEF5</color>
+  <color name="flora_ink">#1E2235</color>
+  <color name="flora_ink_strong">#111320</color>
+  <color name="flora_muted">#646B80</color>
+  <color name="flora_faint">#9AA1B2</color>
+  <color name="flora_line">#E3E6EE</color>
+  <color name="flora_line_strong">#CDD2DE</color>
+  <color name="flora_primary">#4F5BD5</color>
+  <color name="flora_primary_soft">#ECEEFC</color>
+  <color name="flora_primary_soft_border">#D5DAFA</color>
+  <color name="flora_on_air">#22B07D</color>
+  <color name="flora_on_air_soft">#EDF9F3</color>
+  <color name="flora_on_air_border">#CBEEDD</color>
+  <color name="flora_warn">#D9822B</color>
+  <color name="flora_warn_bg">#FEF6EA</color>
+  <color name="flora_warn_border">#F5DEB3</color>
+  <color name="flora_warn_text">#A66014</color>
+  <color name="flora_danger">#E5484D</color>
+  <color name="flora_danger_bg">#FFF1F1</color>
+  <color name="flora_danger_border">#F6B9BB</color>
+
+  <!-- Live panel tokens (light mode) -->
+  <color name="flora_night">#FFFFFF</color>
+  <color name="flora_night_raised">#F0F1F6</color>
+  <color name="flora_night_pill">#ECEEF5</color>
+  <color name="flora_night_border">#E3E6EE</color>
+  <color name="flora_night_text">#1E2235</color>
+  <color name="flora_night_text_strong">#111320</color>
+  <color name="flora_night_muted">#646B80</color>
+  <color name="flora_night_faint">#9AA1B2</color>
+
+  <!-- Hero & controls -->
+  <color name="flora_hero_start">#FFFFFF</color>
+  <color name="flora_hero_center">#F8F9FF</color>
+  <color name="flora_hero_end">#ECEFFE</color>
+  <color name="flora_hero_stroke">#DDE1F8</color>
+  <color name="flora_hero_halo">#E2E6FC</color>
+  <color name="flora_switch_track_off">#CDD2DE</color>
+  <color name="flora_switch_track_disabled_on">#A7AEEB</color>
+  <color name="flora_switch_track_disabled_off">#E8ECF3</color>
+  <color name="flora_subtitle_bg">#F2FFFFFF</color>
+  <color name="flora_subtitle_border">#DCE0EB</color>
+</resources>

@@ -1,0 +1,165 @@
+using Android.App;
+using Android.Content;
+using Android.Views;
+using Android.Widget;
+using Flora.App.Core;
+using Flora.App.Platform;
+using Flora.Localization;
+using File = System.IO.File;
+
+namespace Flora.App.UI;
+
+public sealed partial class PocketActivity
+{
+    private LinearLayout mediaBar = null!;
+    private TextView mediaSummary = null!;
+    private string? pendingWav;
+    private int pendingSecond;
+    private bool savingMedia;
+
+    private void CreateMediaBar(LinearLayout page)
+    {
+        mediaBar = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
+        mediaSummary = new TextView(this) { TextSize = 15 };
+        mediaBar.AddView(mediaSummary);
+        Add(mediaBar, "拍照", () => { if (Mark()) Camera(57); });
+        Add(mediaBar, "选择图片或 MP4", () =>
+        {
+            if (!Mark()) return;
+            try
+            {
+                var picker = new Intent(Intent.ActionOpenDocument).AddCategory(Intent.CategoryOpenable);
+                picker.SetType("*/*");
+                picker.PutExtra(Intent.ExtraMimeTypes, new[] { "image/*", "video/mp4" });
+                StartActivityForResult(picker, 58);
+            }
+            catch { status.Text = L.T("无法打开相册"); }
+        });
+        Add(mediaBar, "添加文字备注", () =>
+        {
+            if (!Mark()) return;
+            var input = new EditText(this);
+            input.SetMaxLines(5);
+            new Android.App.AlertDialog.Builder(this)!.SetTitle(L.T("添加文字备注"))!.SetView(input)!
+                .SetNegativeButton(L.T("取消"), (_, _) => { })!
+                .SetPositiveButton(L.T("保存"), async (_, _) =>
+                {
+                    string text = input.Text?.Trim() ?? "";
+                    if (text.Length > 0) await SaveMedia("txt", () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
+                })!.Show();
+        });
+        page.AddView(mediaBar);
+    }
+
+    private void UpdateMediaBar()
+    {
+        mediaBar.Visibility = recording ? ViewStates.Visible : ViewStates.Gone;
+        if (!recording || PocketRecorder.CurrentWav is not { } wav) return;
+        try
+        {
+            var entries = PocketMedia.List(PocketMedia.Folder(wav));
+            mediaSummary.Text = L.T("附件随录音发送，单个最多 128 MB") +
+                (entries.Length == 0 ? "" : $" · {entries.Length}\n" + string.Join(" · ", entries.TakeLast(4).Select(m => m.Time)));
+        }
+        catch { mediaSummary.Text = L.T("附件保存失败，请检查格式和大小。"); }
+    }
+
+    private bool Mark()
+    {
+        if (savingMedia || !PocketRecorder.Active) return false;
+        pendingWav = PocketRecorder.CurrentWav;
+        pendingSecond = PocketRecorder.AudioSeconds;
+        return pendingWav != null;
+    }
+
+    private void ShowMediaList(string wav)
+    {
+        try
+        {
+            var entries = PocketMedia.List(PocketMedia.Folder(wav));
+            var labels = entries.Select(m => m.Time + "   " + (m.Kind == "txt"
+                ? File.ReadAllText(m.Path) : L.T(m.Kind == "mp4" ? "播放视频" : "查看图片"))).ToArray();
+            new Android.App.AlertDialog.Builder(this)!.SetTitle(L.T("录音附件"))!
+                .SetItems(labels, (_, args) => ShowEntry(wav, entries[args.Which]))!
+                .SetNegativeButton(L.T("关闭"), (_, _) => { })!.Show();
+        }
+        catch { status.Text = L.T("附件不存在或格式不支持"); }
+    }
+
+    private void ShowEntry(string wav, PocketMedia entry)
+    {
+        if (PocketRecorder.Active) return;
+        StopPlaying();
+        try
+        {
+            var builder = new Android.App.AlertDialog.Builder(this)!.SetTitle(entry.Time)!
+                .SetPositiveButton(L.T("回听"), (_, _) => Play(wav, entry.Second))!
+                .SetNegativeButton(L.T("关闭"), (_, _) => { })!;
+            if (entry.Kind == "txt") builder.SetMessage(File.ReadAllText(entry.Path));
+            else if (entry.Kind == "jpg")
+            {
+                var image = new ImageView(this);
+                image.SetAdjustViewBounds(true);
+                image.SetImageURI(Android.Net.Uri.FromFile(new Java.IO.File(entry.Path)));
+                builder.SetView(image);
+            }
+            else
+            {
+                var video = new VideoView(this);
+                video.SetVideoPath(entry.Path);
+                video.SetMediaController(new MediaController(this));
+                builder.SetView(video);
+                var popup = builder.Show()!;
+                popup.DismissEvent += (_, _) => video.StopPlayback();
+                video.Start();
+                return;
+            }
+            builder.Show();
+        }
+        catch { status.Text = L.T("附件不存在或格式不支持"); }
+    }
+
+    private async Task HandleMedia(int code, Result result, Intent? data)
+    {
+        string? temp = code == 57 ? photo : null;
+        if (code == 57) photo = null;
+        try
+        {
+            if (result != Result.Ok) return;
+            var uri = temp != null ? CameraUri(temp) : data?.Data ?? throw new InvalidDataException();
+            var app = ApplicationContext!;
+            if (code == 58 && app.ContentResolver?.GetType(uri) == "video/mp4")
+                await SaveMedia("mp4", () => app.ContentResolver.OpenInputStream(uri) ?? throw new IOException());
+            else
+                await SaveMedia("jpg", () => new MemoryStream(AndroidAppModel.CompressUriToJpeg(app, uri) ?? throw new IOException()));
+        }
+        catch { status.Text = L.T("附件保存失败，请检查格式和大小。"); }
+        finally { if (temp != null) try { File.Delete(temp); } catch { } }
+    }
+
+    private async Task SaveMedia(string kind, Func<Stream> open)
+    {
+        if (savingMedia || pendingWav is not { } wav) return;
+        savingMedia = true;
+        int second = pendingSecond;
+        var token = lifetime.Token;
+        Refresh();
+        status.Text = L.T("正在保存附件…");
+        try
+        {
+            if (!PocketRecorder.Active || wav != PocketRecorder.CurrentWav) throw new InvalidOperationException();
+            await Task.Run(async () =>
+            {
+                using var source = open();
+                await PocketMedia.AddAsync(PocketMedia.Folder(wav), second, kind, source, token);
+            }, token);
+            if (!token.IsCancellationRequested) status.Text = L.T("附件已保存");
+        }
+        catch { if (!token.IsCancellationRequested) status.Text = L.T("附件保存失败，请检查格式和大小。"); }
+        finally
+        {
+            savingMedia = false;
+            if (!token.IsCancellationRequested) Refresh();
+        }
+    }
+}

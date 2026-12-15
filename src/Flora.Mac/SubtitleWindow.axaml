@@ -1,0 +1,74 @@
+<local:FloatingWindow xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.Mac"
+        x:Class="Flora.Mac.SubtitleWindow"
+        Title="{local:Loc 悬浮字幕}" SizeToContent="Height" Width="900">
+    <!-- Translation first and large, the original under it; a coloured edge says who is speaking. -->
+    <Border x:Name="Bar" Background="{DynamicResource SubtitleBg}" CornerRadius="16" BorderBrush="{DynamicResource Primary}" BorderThickness="5,0,0,0">
+        <Grid Margin="18,12,14,14" RowDefinitions="Auto,Auto,Auto">
+            <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Spacing="2">
+                    <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="3" Padding="6,1" Margin="0,0,6,0" IsVisible="False" VerticalAlignment="Center">
+                        <TextBlock Text="{local:Loc 对方看不到}" Foreground="{DynamicResource NightText}" FontSize="11"/>
+                    </Border>
+                    <Button x:Name="MicBtn" Classes="nightIcon" Click="Mic_Click" VerticalAlignment="Center"/>
+                    <Button x:Name="PauseBtn" Classes="nightIcon" Click="Pause_Click" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <ContentControl x:Name="PauseIcon"/>
+                            <TextBlock x:Name="PauseLabel" Text="{local:Loc 暂停}" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="OpacityBtn" Classes="nightIcon" VerticalAlignment="Center" ToolTip.Tip="{local:Loc 调整透明度和文字大小}">
+                        <Button.Flyout>
+                            <Flyout Placement="Top" FlyoutPresenterClasses="night">
+                                <StackPanel Width="176">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock x:Name="QuickOpacityValue" DockPanel.Dock="Right" Text="100%" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NightText}"/>
+                                        <TextBlock Text="{local:Loc 不透明度}" FontSize="12" Foreground="{DynamicResource NightMuted}"/>
+                                    </DockPanel>
+                                    <Slider x:Name="QuickOpacitySlider" Classes="night" Minimum="35" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"/>
+                                    <!-- The subtitle size, here and in settings (the panel's text size is separate). -->
+                                    <DockPanel Margin="0,8,0,2">
+                                        <TextBlock x:Name="QuickFontValue" DockPanel.Dock="Right" Text="26" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NightText}"/>
+                                        <TextBlock Text="{local:Loc 文字大小}" FontSize="12" Foreground="{DynamicResource NightMuted}"/>
+                                    </DockPanel>
+                                    <Slider x:Name="QuickFontSlider" Classes="night" Minimum="16" Maximum="72" TickFrequency="2" IsSnapToTickEnabled="True"/>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="PanelBtn" Classes="nightIcon" Click="Panel_Click" Margin="0,0,4,0" VerticalAlignment="Center"
+                            ToolTip.Tip="{local:Loc 切换成实时面板：逐字稿和纪要}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <ContentControl x:Name="PanelIcon"/>
+                            <TextBlock Text="{local:Loc 面板}" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="CloseBtn" Classes="nightIcon" ToolTip.Tip="{local:Loc 结束这场会议的收听}" Click="Stop_Click" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <ContentControl x:Name="StopIcon"/>
+                            <TextBlock Text="{local:Loc 结束}" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="WhoBadge" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="WhoDot" Width="7" Height="7" Fill="{DynamicResource OnAir}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="WhoText" Text="{local:Loc 收听中}" Foreground="{DynamicResource NightText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="StatusText" Foreground="{DynamicResource NightMuted}" FontSize="11.5" VerticalAlignment="Center"/>
+                </StackPanel>
+            </DockPanel>
+            <!-- Each stream keeps a fixed two lines and shows its end: new words push old lines out at
+                 the top, and the window never changes height while someone talks. -->
+            <Border x:Name="TranslationBox" Grid.Row="1" ClipToBounds="True">
+                <TextBlock x:Name="TranslationText" Foreground="{DynamicResource InkStrong}" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Bottom"/>
+            </Border>
+            <Border x:Name="SourceBox" Grid.Row="2" ClipToBounds="True" Margin="0,4,0,0">
+                <TextBlock x:Name="SourceText" Foreground="{DynamicResource NightMuted}" FontSize="15" TextWrapping="Wrap" VerticalAlignment="Bottom"/>
+            </Border>
+        </Grid>
+    </Border>
+</local:FloatingWindow>

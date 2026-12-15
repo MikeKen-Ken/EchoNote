@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_display_name">EchoNote</string>
+  <string name="shortcut_start_meeting_short">Start Meeting</string>
+  <string name="shortcut_start_meeting_long">Start meeting recording</string>
+  <string name="shortcut_records_short">Records</string>
+  <string name="shortcut_records_long">View meeting records</string>
+  <string name="widget_quick_record_name">EchoNote · Quick Record</string>
+  <string name="widget_quick_record_desc">Tap to start a meeting recording or open meeting records</string>
+</resources>

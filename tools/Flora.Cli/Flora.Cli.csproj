@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>flora-cli</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Program.cs drives the Windows platform, Program.Mac.cs the Mac one: the same commands where both have them. -->
+  <PropertyGroup Condition="'$(FloraPlatform)' != 'mac'">
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FloraPlatform)' == 'mac'">
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Flora.Core\Flora.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(FloraPlatform)' != 'mac'">
+    <ProjectReference Include="..\..\src\Flora.Platform.Windows\Flora.Platform.Windows.csproj" />
+    <Compile Remove="Program.Mac.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(FloraPlatform)' == 'mac'">
+    <ProjectReference Include="..\..\src\Flora.Platform.Mac\Flora.Platform.Mac.csproj" />
+    <Compile Remove="Program.cs;SpeakerEval.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Flora</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The native half (Native/*.swift) builds only on a Mac; elsewhere the managed half still compiles. -->
+    <MacNativeOut>$(MSBuildProjectDirectory)/Native/build</MacNativeOut>
+    <MacNativeLib>$(MacNativeOut)/libflora_macaudio.dylib</MacNativeLib>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Flora.Core\Flora.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Flora.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <MacNativeSource Include="Native/*.swift;Native/build.sh" />
+  </ItemGroup>
+
+  <Target Name="BuildMacNative" BeforeTargets="AssignTargetPaths" Condition="$([MSBuild]::IsOSPlatform('OSX'))"
+          Inputs="@(MacNativeSource)" Outputs="$(MacNativeLib)">
+    <Exec Command="&quot;$(MSBuildProjectDirectory)/Native/build.sh&quot; &quot;$(MacNativeOut)&quot;" />
+  </Target>
+
+  <!-- Copied beside the app (and anything referencing this project), where DllImport finds it. -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <None Include="$(MacNativeLib)" Link="libflora_macaudio.dylib" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+</Project>

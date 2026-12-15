@@ -1,0 +1,7 @@
+* text=auto
+*.cs text eol=crlf
+*.xaml text eol=crlf
+*.csproj text eol=crlf
+*.ico binary
+*.png binary
+*.sh text eol=lf

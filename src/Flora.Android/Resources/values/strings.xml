@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_display_name">拾声</string>
+  <string name="shortcut_start_meeting_short">开始会议</string>
+  <string name="shortcut_start_meeting_long">一键开始会议录音</string>
+  <string name="shortcut_records_short">会议记录</string>
+  <string name="shortcut_records_long">查看历史会议记录</string>
+  <string name="widget_quick_record_name">拾声 · 一键开会</string>
+  <string name="widget_quick_record_desc">点击直接开启会议录音或查看历史会议记录</string>
+</resources>

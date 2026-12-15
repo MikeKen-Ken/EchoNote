@@ -1,0 +1,208 @@
+<local:FloatingWindow xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.Mac"
+        x:Class="Flora.Mac.LivePanel"
+        x:DataType="local:LivePanel"
+        Title="{local:Loc 实时面板}" Width="400" Height="640" MinWidth="320" MinHeight="320"
+        Foreground="{DynamicResource NightText}">
+    <!-- The Windows app's NotesWindow.xaml: header, end banner, tabs, transcript / notes, ready view. -->
+    <Border x:Name="Root" Background="{DynamicResource Night}" CornerRadius="10" BorderBrush="{DynamicResource NightBorder}" BorderThickness="1">
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+            <!-- Header (and any blank spot of the panel): drag to move. Two columns so the state never runs under the buttons. -->
+            <Grid x:Name="Header" Grid.Row="0" Background="Transparent" Margin="16,12,10,10" ColumnDefinitions="*,Auto">
+                <StackPanel x:Name="HeaderLeft" Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True">
+                    <Border x:Name="OnAirPill" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="8,2">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="LiveDot" Width="7" Height="7" Fill="#FF5C6C" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="StateText" Text="{local:Loc 收听中}" Foreground="{DynamicResource NightText}" FontSize="12"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="ClockText" Text="00:00" Foreground="{DynamicResource NightMuted}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0" IsVisible="False"
+                            ToolTip.Tip="{local:Loc '截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）'}" VerticalAlignment="Center">
+                        <TextBlock x:Name="SharedText" Text="{local:Loc 对方看不到}" Foreground="{DynamicResource NightText}" FontSize="11" VerticalAlignment="Center"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel x:Name="HeaderRight" Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0" Spacing="2">
+                    <!-- My microphone on or off, mid-meeting too; off, only the Mac's sound is heard. -->
+                    <Button x:Name="MicBtn" Classes="nightIcon" Click="Mic_Click"/>
+                    <!-- Opacity (with settings and the subtitles) and the reading text size (with the records window). -->
+                    <Button x:Name="OpacityBtn" Classes="nightIcon" ToolTip.Tip="{local:Loc 调整透明度和文字大小}">
+                        <Button.Flyout>
+                            <Flyout Placement="Bottom" FlyoutPresenterClasses="night">
+                                <StackPanel Width="176">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock x:Name="QuickOpacityValue" DockPanel.Dock="Right" Text="100%" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NightText}"/>
+                                        <TextBlock Text="{local:Loc 不透明度}" FontSize="12" Foreground="{DynamicResource NightMuted}"/>
+                                    </DockPanel>
+                                    <Slider x:Name="QuickOpacitySlider" Classes="night" Minimum="35" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"/>
+                                    <DockPanel Margin="0,8,0,2">
+                                        <TextBlock x:Name="QuickTextSizeValue" DockPanel.Dock="Right" Text="100%" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NightText}"/>
+                                        <TextBlock Text="{local:Loc 文字大小}" FontSize="12" Foreground="{DynamicResource NightMuted}"/>
+                                    </DockPanel>
+                                    <Slider x:Name="QuickTextSizeSlider" Classes="night" Minimum="80" Maximum="200" TickFrequency="10" IsSnapToTickEnabled="True"/>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <!-- Over to the floating subtitles at the bottom of the screen. -->
+                    <Button x:Name="ModeBtn" Classes="nightIcon" Click="Mode_Click" Margin="0,0,4,0" IsVisible="False"
+                            ToolTip.Tip="{local:Loc 切换成屏幕底部的悬浮字幕}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <ContentControl x:Name="ModeIcon"/>
+                            <TextBlock Text="{local:Loc 字幕}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="PauseBtn" Classes="night" Content="{local:Loc 暂停}" Margin="0,0,4,0" IsVisible="False" Click="Pause_Click"/>
+                    <Button x:Name="StartBtn" Classes="primary" Content="{local:Loc 开始新会议}" Padding="10,3" FontSize="12" IsVisible="False" Click="Start_Click"/>
+                    <Button x:Name="StopBtn" Classes="night" Content="{local:Loc 结束会议}" Click="Stop_Click"/>
+                    <Button Classes="night quiet" Content="{local:Loc 收起}" Margin="2,0,0,0"
+                            ToolTip.Tip="{local:Loc 收起面板，继续在后台收听}" Click="Hide_Click"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- The meeting looks over -->
+            <Border x:Name="EndBanner" Grid.Row="1" Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="6" Margin="12,0,12,10" Padding="12,9" IsVisible="False">
+                <StackPanel>
+                    <TextBlock x:Name="EndText" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource WarnText}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Spacing="6">
+                        <Button Classes="night" Content="{local:Loc 不结束，继续}" Click="KeepGoing_Click"/>
+                        <Button Classes="night quiet" Content="{local:Loc 现在结束}" Foreground="{DynamicResource WarnText}" Click="Stop_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Tabs, the notes' state, and the translation switch -->
+            <DockPanel Grid.Row="2" Margin="14,0,14,8">
+                <CheckBox x:Name="TranslateSwitch" DockPanel.Dock="Right" Classes="nightSwitch" Content="{local:Loc 翻译}"
+                              VerticalAlignment="Center" Margin="10,0,0,0" ToolTip.Tip="{local:Loc 把对方说的话译成你的语言}" Click="Translate_Click"/>
+                <TextBlock x:Name="NotesState" DockPanel.Dock="Right" Foreground="{DynamicResource NightMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <Border Background="{DynamicResource NightRaised}" CornerRadius="5" Padding="2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="TabLines" Classes="seg" Content="{local:Loc 逐字稿}" GroupName="tab" IsChecked="True" IsCheckedChanged="Tab_Checked"/>
+                            <RadioButton x:Name="TabNotes" Classes="seg" Content="{local:Loc 纪要}" GroupName="tab" IsCheckedChanged="Tab_Checked"/>
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name="SnipBtn" Classes="nightIcon" Margin="6,0,0,0" Width="28" Height="26" Padding="0" IsVisible="False"
+                            ToolTip.Tip="{local:Loc 截取会议画面（PPT / 流程图），可选 AI 识图融合进纪要}" Click="Snip_Click">
+                        <ContentControl x:Name="SnipIcon" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Button>
+                    <Button x:Name="ScratchpadBtn" Classes="nightIcon" Margin="6,0,0,0" Width="28" Height="26" Padding="0" IsVisible="False"
+                            ToolTip.Tip="{local:Loc 随手记：记下重点或待确认事项，AI 生成纪要时优先纳入}" Click="Scratchpad_Click">
+                        <Grid Width="22" Height="20">
+                            <ContentControl x:Name="ScratchpadIcon" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="ScratchpadDot" Width="5" Height="5" Fill="{DynamicResource Primary}" HorizontalAlignment="Right" VerticalAlignment="Top" IsVisible="False"/>
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+
+            <Grid Grid.Row="3" Margin="4,0,4,6">
+                <ScrollViewer x:Name="LinesScroll" VerticalScrollBarVisibility="Auto" Padding="12,4,12,4">
+                    <LayoutTransformControl LayoutTransform="{x:Static local:ReadingScale.Transform}">
+                    <StackPanel>
+                        <ItemsControl x:Name="LinesList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="local:LineVM">
+                                    <Grid Margin="0,0,0,14" ColumnDefinitions="3,*">
+                                        <Rectangle Fill="{Binding WhoBrush}" RadiusX="1.5" RadiusY="1.5"/>
+                                        <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="11" FontWeight="SemiBold" Cursor="Hand"
+                                                           Background="Transparent" ToolTip.Tip="{local:Loc 点击修正这句的发言人或改名}" PointerReleased="Who_Click"/>
+                                                <TextBlock Text="{Binding Time}" Foreground="{DynamicResource NightFaint}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding StarGlyph}" Foreground="{Binding StarBrushNight}" Opacity="{Binding StarOpacity}"
+                                                           FontSize="12" Margin="8,0,0,0" Cursor="Hand" VerticalAlignment="Center" Background="Transparent"
+                                                           ToolTip.Tip="{local:Loc 标星重点（AI 整理纪要时优先纳入）}" PointerReleased="Star_Click"/>
+                                            </StackPanel>
+                                            <SelectableTextBlock Text="{Binding Dst}" IsVisible="{Binding HasDst}" FontSize="15" Foreground="{DynamicResource InkStrong}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                            <SelectableTextBlock Text="{Binding Src}" Foreground="{DynamicResource NightMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border x:Name="LiveBox" IsVisible="False" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                            <StackPanel>
+                                <TextBlock x:Name="LiveWho" Text="{local:Loc 正在说…}" Foreground="{DynamicResource NightMuted}" FontSize="11"/>
+                                <TextBlock x:Name="LiveDst" Foreground="{DynamicResource NightText}" FontSize="15" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <TextBlock x:Name="LiveSrc" Foreground="{DynamicResource NightFaint}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="EmptyHint" FontSize="13" Foreground="{DynamicResource NightFaint}" TextWrapping="Wrap" Margin="2,16,2,0"
+                                   Text="{local:Loc 电脑里有人说话时，逐字稿会一句句出现在这里。}"/>
+                    </StackPanel>
+                    </LayoutTransformControl>
+                </ScrollViewer>
+                <ScrollViewer x:Name="NotesScroll" VerticalScrollBarVisibility="Auto" Padding="14,4,14,4" IsVisible="False">
+                    <LayoutTransformControl LayoutTransform="{x:Static local:ReadingScale.Transform}">
+                        <ContentControl x:Name="NotesHost"/>
+                    </LayoutTransformControl>
+                </ScrollViewer>
+                <!-- Opened from the menu bar before a meeting: nothing records until 开始会议. -->
+                <Border x:Name="ReadyPanel" Background="Transparent" IsVisible="False">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24,0,24,40">
+                        <Grid Width="84" Height="84" HorizontalAlignment="Center">
+                            <Ellipse>
+                                <Ellipse.Fill>
+                                    <RadialGradientBrush>
+                                        <GradientStop Color="#447C8BFF" Offset="0.55"/>
+                                        <GradientStop Color="#007C8BFF" Offset="1"/>
+                                    </RadialGradientBrush>
+                                </Ellipse.Fill>
+                            </Ellipse>
+                            <Border Width="58" Height="58" CornerRadius="29" BorderBrush="{DynamicResource PrimarySoftBorder}" BorderThickness="1" Background="{DynamicResource PrimarySoft}">
+                                <ContentControl x:Name="ReadyMic" Foreground="{DynamicResource Primary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{local:Loc 准备好了就开始}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource NightText}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                        <TextBlock x:Name="ReadyText" FontSize="12.5" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="300" Margin="0,8,0,10" LineHeight="20"/>
+                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="10" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,16" IsVisible="False">
+                            <TextBlock x:Name="ReadyModelText" FontSize="11.5" Foreground="{DynamicResource Primary}"/>
+                        </Border>
+                        <Button x:Name="ReadyStartBtn" Click="Start_Click" HorizontalAlignment="Center" Cursor="Hand" Padding="0" Background="Transparent" BorderThickness="0">
+                            <Button.Template>
+                                <ControlTemplate>
+                                    <Border Name="b" CornerRadius="9" Padding="30,10">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                                                <GradientStop Color="#7E8BFF" Offset="0"/>
+                                                <GradientStop Color="#5A5FEA" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Border.BoxShadow>0 0 18 0 #735A5FEA</Border.BoxShadow>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="8" Height="8" Fill="#FF6B78" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                            <TextBlock Text="{local:Loc 开始会议}" FontSize="14.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <!-- 同声传译: what the hold-to-speak key is doing, and a line to type something to say. -->
+            <StackPanel x:Name="SpeakSection" Grid.Row="4" Margin="12,0,12,12" IsVisible="False">
+                <Border Padding="10,7" CornerRadius="6" Background="{DynamicResource NightRaised}">
+                    <DockPanel>
+                        <Ellipse x:Name="SpeakDot" Width="7" Height="7" Fill="{DynamicResource NightMuted}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="SpeakText" FontSize="12" Foreground="{DynamicResource NightMuted}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                </Border>
+                <DockPanel x:Name="SpeakInputBar" Margin="0,8,0,0">
+                    <Button x:Name="SpeakSendBtn" DockPanel.Dock="Right" Classes="primary" Content="{local:Loc 转译}" Padding="14,5" Margin="8,0,0,0" Click="SpeakSend_Click"/>
+                    <TextBox x:Name="SpeakInput" Classes="night" PlaceholderText="{local:Loc 输入文字，转译后播报给对方…}"/>
+                </DockPanel>
+            </StackPanel>
+            <!-- Resize from the corner: three faint dots. -->
+            <Grid x:Name="Grip" Grid.Row="3" Grid.RowSpan="2" Width="16" Height="16" Background="Transparent" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                  Margin="0,0,3,3" Cursor="BottomRightCorner">
+                <Ellipse Width="2.5" Height="2.5" Fill="{DynamicResource NightFaint}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,2"/>
+                <Ellipse Width="2.5" Height="2.5" Fill="{DynamicResource NightFaint}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,7,2"/>
+                <Ellipse Width="2.5" Height="2.5" Fill="{DynamicResource NightFaint}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,7"/>
+            </Grid>
+        </Grid>
+    </Border>
+</local:FloatingWindow>

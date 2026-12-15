@@ -1,0 +1,65 @@
+name: EchoNote checks
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: echonote-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  windows:
+    if: ${{ !github.event.deleted }}
+    name: Windows x64 and tests
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build solution
+        run: dotnet build Flora.sln -c Release
+      - name: Run Windows and Core tests
+        run: dotnet test tests/Flora.Tests -c Release --no-build --no-restore
+
+  android:
+    if: ${{ !github.event.deleted }}
+    name: Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DOTNET_INSTALL_DIR: ${{ github.workspace }}/.dotnet-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.102'
+      - name: Prepare Android SDK
+        run: |
+          dotnet workload install android --skip-manifest-update
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
+      - name: Build Android
+        run: |
+          dotnet build src/Flora.Android/Flora.Android.csproj -c Release -f net10.0-android \
+            -p:RuntimeIdentifier=android-arm64 \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"

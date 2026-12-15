@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsSpeakersPage"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingVertical="4dp"
+    android:visibility="gone">
+
+  <!-- 区分发言人 -->
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="10dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsSpeakerVoicesTitle"
+          android:labelFor="@+id/settingsSpeakerVoicesSwitch"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="按声音区分不同发言人（发言人 1、发言人 2…）"
+          android:textColor="@color/flora_ink"
+          android:textSize="14.5sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsSpeakerVoicesSub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.25"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/settingsSpeakerVoicesSwitch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginHorizontal="16dp"
+      android:background="@color/flora_line" />
+
+  <!-- 会后校对发言人 -->
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="10dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsRedoSpeakersTitle"
+          android:labelFor="@+id/settingsRedoSpeakersSwitch"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="会议结束后，用整场录音重新校对发言人"
+          android:textColor="@color/flora_ink"
+          android:textSize="14.5sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsRedoSpeakersSub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.25"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/settingsRedoSpeakersSwitch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginHorizontal="16dp"
+      android:background="@color/flora_line" />
+
+  <!-- 发言人显示 -->
+  <LinearLayout
+      android:id="@+id/settingsRowSpeakerDisplay"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="12dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsSpeakerDisplayTitle"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="发言人显示"
+          android:textColor="@color/flora_ink"
+          android:textSize="14.5sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsSpeakerDisplaySub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.25"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/settingsSpeakerDisplayValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:ellipsize="end"
+        android:maxWidth="120dp"
+        android:maxLines="1"
+        android:textColor="@color/flora_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_chevron_right" />
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginHorizontal="16dp"
+      android:background="@color/flora_line" />
+
+  <!-- 姓名识别触发词 -->
+  <LinearLayout
+      android:id="@+id/settingsRowSpeakerKeywords"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="12dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsSpeakerKeywordsTitle"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="姓名识别触发词"
+          android:textColor="@color/flora_ink"
+          android:textSize="14.5sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsSpeakerKeywordsSub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.25"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/settingsSpeakerKeywordsValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:maxLines="1"
+        android:textColor="@color/flora_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_chevron_right" />
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginHorizontal="16dp"
+      android:background="@color/flora_line" />
+
+  <!-- 声纹库管理 -->
+  <LinearLayout
+      android:id="@+id/settingsRowVoiceLibrary"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="?attr/selectableItemBackground"
+      android:clickable="true"
+      android:focusable="true"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingHorizontal="16dp"
+      android:paddingVertical="12dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <TextView
+          android:id="@+id/settingsVoiceLibraryTitle"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text="声纹库管理"
+          android:textColor="@color/flora_ink"
+          android:textSize="14.5sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/settingsVoiceLibrarySub"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.25"
+          android:textColor="@color/flora_muted"
+          android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/settingsVoiceLibraryValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:maxLines="1"
+        android:textColor="@color/flora_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_chevron_right" />
+  </LinearLayout>
+</LinearLayout>

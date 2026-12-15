@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Theme.Flora" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="colorPrimary">@color/flora_primary</item>
+    <item name="colorOnPrimary">@color/flora_surface</item>
+    <item name="colorPrimaryContainer">@color/flora_primary_soft</item>
+    <item name="colorOnPrimaryContainer">@color/flora_primary</item>
+    <item name="colorSecondary">@color/flora_on_air</item>
+    <item name="colorOnSecondary">@color/flora_surface</item>
+    <item name="colorSurface">@color/flora_surface</item>
+    <item name="colorOnSurface">@color/flora_ink</item>
+    <item name="colorOnSurfaceVariant">@color/flora_muted</item>
+    <item name="colorSurfaceContainerLowest">@color/flora_surface</item>
+    <item name="colorSurfaceContainerLow">@color/flora_ground</item>
+    <item name="colorSurfaceContainer">@color/flora_ground</item>
+    <item name="colorSurfaceContainerHigh">@color/flora_surface</item>
+    <item name="colorSurfaceContainerHighest">@color/flora_line</item>
+    <item name="colorOutline">@color/flora_line</item>
+    <item name="colorOutlineVariant">@color/flora_line</item>
+    <item name="materialSwitchStyle">@style/Widget.Flora.Switch</item>
+    <item name="android:colorBackground">@color/flora_ground</item>
+    <item name="android:windowBackground">@color/flora_ground</item>
+    <item name="android:statusBarColor">@color/flora_surface</item>
+    <item name="android:windowLightStatusBar">true</item>
+  </style>
+
+  <!-- Keep actions separate even when localized labels need another row. -->
+  <style name="FloraActionFlow">
+    <item name="android:layout_width">match_parent</item>
+    <item name="android:layout_height">wrap_content</item>
+    <item name="android:orientation">horizontal</item>
+    <item name="layout_constraintTop_toTopOf">parent</item>
+    <item name="flow_wrapMode">chain</item>
+    <item name="flow_horizontalStyle">packed</item>
+    <item name="flow_horizontalBias">1</item>
+    <item name="flow_horizontalGap">12dp</item>
+    <item name="flow_verticalGap">8dp</item>
+  </style>
+
+  <style name="Widget.Flora.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+    <item name="android:thumb">@drawable/switch_thumb_flora</item>
+    <item name="track">@drawable/switch_track_flora</item>
+    <item name="trackDecoration">@null</item>
+    <item name="thumbTint">@null</item>
+    <item name="trackTint">@null</item>
+    <item name="trackDecorationTint">@null</item>
+    <item name="switchMinWidth">44dp</item>
+    <item name="android:minWidth">44dp</item>
+    <item name="android:minHeight">32dp</item>
+  </style>
+
+  <style name="Widget.Flora.Switch.DarkCompact" parent="Widget.Flora.Switch">
+    <item name="android:thumb">@drawable/switch_thumb_flora_compact</item>
+    <item name="track">@drawable/switch_track_flora_dark</item>
+    <item name="switchMinWidth">40dp</item>
+    <item name="android:minWidth">40dp</item>
+    <item name="android:minHeight">24dp</item>
+  </style>
+
+  <style name="Widget.Flora.BottomNavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+    <item name="android:color">@color/flora_primary_soft</item>
+  </style>
+</resources>

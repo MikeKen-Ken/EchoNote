@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/sessionCard"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="10dp"
+    android:clickable="true"
+    android:focusable="true"
+    app:cardBackgroundColor="@color/flora_surface"
+    app:cardCornerRadius="14dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/flora_line"
+    app:strokeWidth="1dp">
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical"
+      android:paddingStart="16dp"
+      android:paddingTop="14dp"
+      android:paddingEnd="8dp"
+      android:paddingBottom="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="top"
+        android:orientation="horizontal">
+
+      <CheckBox
+          android:id="@+id/sessionCardCheck"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginEnd="6dp"
+          android:clickable="false"
+          android:focusable="false"
+          android:minWidth="0dp"
+          android:minHeight="0dp"
+          android:visibility="gone" />
+
+      <LinearLayout
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:orientation="vertical"
+          android:paddingEnd="4dp">
+
+        <TextView
+            android:id="@+id/sessionCardTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:lineSpacingMultiplier="1.2"
+            android:maxLines="2"
+            android:textColor="@color/flora_ink"
+            android:textSize="15.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/sessionCardMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/flora_faint"
+            android:textSize="12sp" />
+      </LinearLayout>
+
+      <ImageButton
+          android:id="@+id/sessionCardMoreBtn"
+          android:layout_width="38dp"
+          android:layout_height="38dp"
+          android:background="?attr/selectableItemBackgroundBorderless"
+          android:contentDescription="更多操作"
+          android:scaleType="centerInside"
+          android:src="@drawable/ic_more_vert" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/sessionCardPreview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.32"
+        android:maxLines="2"
+        android:paddingEnd="8dp"
+        android:textColor="@color/flora_muted"
+        android:textSize="13.5sp" />
+
+    <LinearLayout
+        android:id="@+id/sessionCardBadgesRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingEnd="8dp"
+        android:visibility="gone">
+
+      <LinearLayout
+          android:id="@+id/sessionCardLiveBadge"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginEnd="6dp"
+          android:gravity="center_vertical"
+          android:orientation="horizontal"
+          android:paddingHorizontal="8dp"
+          android:paddingVertical="3dp"
+          android:visibility="gone">
+
+        <View
+            android:id="@+id/sessionCardLiveDot"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginEnd="5dp" />
+
+        <TextView
+            android:id="@+id/sessionCardLiveText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="收听中"
+            android:textColor="@color/flora_on_air"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+      </LinearLayout>
+
+      <TextView
+          android:id="@+id/sessionCardGroupBadge"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:layout_marginEnd="6dp"
+          android:ellipsize="end"
+          android:maxWidth="160dp"
+          android:maxLines="1"
+          android:paddingHorizontal="8dp"
+          android:paddingVertical="3dp"
+          android:textColor="@color/flora_primary"
+          android:textSize="11.5sp"
+          android:textStyle="bold"
+          android:visibility="gone" />
+
+      <TextView
+          android:id="@+id/sessionCardArchivedBadge"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:maxLines="1"
+          android:paddingHorizontal="8dp"
+          android:paddingVertical="3dp"
+          android:text="已归档"
+          android:textColor="@color/flora_muted"
+          android:textSize="11.5sp"
+          android:textStyle="bold"
+          android:visibility="gone" />
+    </LinearLayout>
+
+  </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>

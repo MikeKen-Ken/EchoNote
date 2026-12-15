@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 拾声 for macOS: a menu-bar app built with Avalonia on the same Core as Windows and Android.
+       scripts/mac-app.sh wraps the output in Flora.app (permissions need an app bundle). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Flora</AssemblyName>
+    <RootNamespace>Flora.Mac</RootNamespace>
+    <Version>0.6.21</Version>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AvaloniaVersion>12.2.1</AvaloniaVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\icon.png" LogicalName="Flora.Mac.icon.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Flora.Core\Flora.Core.csproj" />
+    <ProjectReference Include="..\Flora.Platform.Mac\Flora.Platform.Mac.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <!-- Updates from the GitHub releases, as on Windows (Velopack's osx channels). -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <!-- Off-screen rendering for the snapshot switch (every window to PNG, no desktop needed). -->
+    <PackageReference Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Made-up meetings for snapshots (the demo switch), shared with the Windows app. -->
+    <Compile Include="..\Flora\Demo.cs" Link="Demo.cs" />
+    <!-- Checking, downloading and applying updates: Velopack only, shared with the Windows app. -->
+    <Compile Include="..\Flora\Updates.cs" Link="Updates.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Flora.Tests" />
+  </ItemGroup>
+
+</Project>

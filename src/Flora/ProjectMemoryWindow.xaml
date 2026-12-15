@@ -1,0 +1,91 @@
+<Window x:Class="Flora.App.ProjectMemoryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.App"
+        Title="{local:Loc Key='项目记忆'}" WindowStartupLocation="CenterOwner"
+        Width="920" Height="680" MinWidth="740" MinHeight="535"
+        Background="{DynamicResource Ground}" Foreground="{DynamicResource Ink}"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+    <DockPanel Margin="22,18">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right" x:Name="ReloadNotes" Style="{StaticResource Btn}" Content="{local:Loc Key='刷新'}" Click="RefreshClick"/>
+            <TextBlock FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Text="{local:Loc Key='项目记忆'}"/>
+        </DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <TextBlock Text="{local:Loc Key='分组'}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <ComboBox x:Name="Project" Width="244" DisplayMemberPath="Name" SelectionChanged="ProjectChanged"
+                      AutomationProperties.Name="{local:Loc Key='分组'}"/>
+            <Button x:Name="AddGroup" Style="{StaticResource Btn}" Content="{local:Loc Key='新建分组'}" Click="AddGroupClick" Margin="8,0,0,0"/>
+        </WrapPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="{local:Loc Key='关闭'}" Click="CloseClick" Margin="10,0,0,0"/>
+            <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource Primary}" VerticalAlignment="Center"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="4*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="6*"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Panel}" Padding="12">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button x:Name="NewNote" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="{local:Loc Key='新建记忆'}" Click="NewClick" Padding="9,6"/>
+                        <TextBlock x:Name="CountLabel" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Grid>
+                        <ListBox x:Name="Entries" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0"
+                                 SelectionChanged="EntryChanged" HorizontalContentAlignment="Stretch"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Padding="6,9" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Customer}" Foreground="{DynamicResource Primary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Customer}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                </Style.Triggers></Style></TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="62"/>
+                                            <TextBlock Text="{Binding Source}" Style="{StaticResource Helper}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="Empty" Text="{local:Loc Key='此分组还没有记忆。'}" Style="{StaticResource Helper}" TextWrapping="Wrap"
+                                   IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="16">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                        <Button x:Name="SaveNote" Style="{StaticResource PrimaryBtn}" Content="{local:Loc Key='确认保存'}" Click="SaveClick" Margin="0,0,8,0"/>
+                        <Button x:Name="DeleteNote" Style="{StaticResource GhostBtn}" Content="{local:Loc Key='删除记忆'}" Click="DeleteClick"/>
+                    </WrapPanel>
+                    <ScrollViewer x:Name="Form" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock x:Name="Mode" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                            <TextBlock Text="{local:Loc Key='独立副本仅存本机。删除原记录或解除微信关联后，副本仍会保留。'}"
+                                       Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                            <StackPanel x:Name="Editor">
+                                <TextBlock Style="{StaticResource Overline}" Text="{local:Loc Key='记忆分类'}"/>
+                                <ComboBox x:Name="Category" SelectedIndex="0" Margin="0,4,0,10" AutomationProperties.Name="{local:Loc Key='记忆分类'}">
+                                    <ComboBoxItem Content="{local:Loc Key='功能需求'}"/>
+                                    <ComboBoxItem Content="{local:Loc Key='项目决定'}"/>
+                                    <ComboBoxItem Content="{local:Loc Key='客户偏好'}"/>
+                                    <ComboBoxItem Content="{local:Loc Key='项目约束'}"/>
+                                </ComboBox>
+                                <TextBlock Text="{local:Loc Key='客户名称（可选）'}" Style="{StaticResource Overline}"/>
+                                <TextBox x:Name="CustomerBox" MaxLength="80" Style="{StaticResource Field}" Margin="0,4,0,10"/>
+                                <TextBlock Text="{local:Loc Key='记忆内容（最多 400 字）'}" Style="{StaticResource Overline}"/>
+                                <TextBox x:Name="Body" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="90" MaxHeight="160"
+                                         VerticalScrollBarVisibility="Auto" MaxLength="400" Style="{StaticResource Field}" Margin="0,4,0,10"/>
+                                <TextBlock Text="{local:Loc Key='来源说明（可选）'}" Style="{StaticResource Overline}"/>
+                                <TextBox x:Name="Origin" MaxLength="180" TextWrapping="Wrap" Style="{StaticResource Field}" Margin="0,4,0,4"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -1,0 +1,196 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Flora;
+
+public enum EvidenceKind { Quote, Decision, Task, Message, Revision }
+
+public sealed record Evidence(string Key, EvidenceKind Kind, DateTime? LocalTime, string Source, string Text,
+    string? Meeting = null, double? Seconds = null, string? Owner = null, string? Due = null, bool Done = false)
+{
+    public string? ConversationId { get; init; }
+    public string? LegacyKey { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? QuoteLineId { get; init; }
+    public static string Excerpt(string text, string term, int length = 360)
+    {
+        if (text.Length <= length) return text;
+        int index = Math.Max(0, text.IndexOf(term, StringComparison.OrdinalIgnoreCase) - length / 5);
+        int end = Math.Min(text.Length, index + length);
+        if (char.IsLowSurrogate(text[index]) && index > 0) index--;
+        if (char.IsHighSurrogate(text[end - 1])) end--;
+        return (index > 0 ? "…" : "") + text[index..end] + (end < text.Length ? "…" : "");
+    }
+
+    private static string Hash(params object?[] fields) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fields)));
+
+    internal static Evidence Quote(Session s, TranscriptLine line)
+    {
+        var started = s.StartedAt.ToLocalTime();
+        double? t = line.T is >= 0 and <= int.MaxValue && line.T < (DateTime.MaxValue - started).TotalSeconds
+            ? line.T : null;
+        // Retain keys made when quotes beyond one year had no navigable timestamp.
+        return new(Hash(s.Id, EvidenceKind.Quote, t <= 31536000 ? t : null, line.Src), EvidenceKind.Quote,
+            started.AddSeconds(t ?? 0), s.DisplayTitle, line.Src, s.Id, t) { QuoteLineId = line.Id };
+    }
+
+    public static IEnumerable<Evidence> From(Session s, bool includeQuotes = true)
+    {
+        string title = s.DisplayTitle;
+        Evidence Make(EvidenceKind kind, string text, double? t, string? owner = null, string? due = null, bool done = false)
+        {
+            if (t is not (>= 0 and <= 31536000)) t = null;
+            return new(Hash(s.Id, kind, t, text), kind, s.StartedAt.ToLocalTime().AddSeconds(t ?? 0), title,
+                text, s.Id, t, owner, due, done);
+        }
+        if (s.Notes is { } notes)
+        {
+            var seen = new HashSet<string>();
+            foreach (var section in notes.Parts())
+            {
+                var kind = TodoCenter.IsTodoSection(section) ? EvidenceKind.Task : EvidenceKind.Decision;
+                if (kind != EvidenceKind.Task && section.Key != "conclusions") continue;
+                foreach (var item in section.Items)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                    var entry = Make(kind, item.Text, item.T, item.Owner, item.Due, item.Done == true);
+                    if (seen.Add(entry.Key)) yield return entry;
+                }
+            }
+        }
+        if (includeQuotes)
+            foreach (var line in s.Lines)
+                if (!string.IsNullOrWhiteSpace(line.Src)) yield return Quote(s, line);
+    }
+
+    // A cue marks a possible revision. It never overwrites an earlier decision or a confirmed task.
+    private static readonly Regex Change = new(@"改为|改成|调整为|以此为准|取消|推迟|更正|延后|提前到|改期|變更|改為|延期|変更|취소|변경|\b(instead|rescheduled?|cancelled|changed? to|correction)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    public static Evidence From(WeChatMessage m)
+    {
+        // Names and appended transcripts can change while the original message stays the same.
+        var key = m.Key != null ? Hash(m.ChatId != "" ? "id:" + m.ChatId : "name:" + m.Chat, m.Key)
+            : Hash(m.ChatId, m.Chat, m.Sender, m.Time, m.Text);
+        var legacy = key;
+        if (m.ConversationId.Length > 0) key = Hash(m.ConversationId, legacy);
+        var time = WeChatCoverage.Parse(m.Time);
+        return new(key, Change.IsMatch(m.Text) ? EvidenceKind.Revision : EvidenceKind.Message, time,
+            string.Join(" · ", new[] { m.Chat, m.Sender, m.Time, "#" + key[..10] }.Where(s => !string.IsNullOrEmpty(s))), m.Text)
+            { ConversationId = m.ConversationId, LegacyKey = key == legacy ? null : legacy };
+    }
+
+    public bool Matches(string term) => Text.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || Source.Contains(term, StringComparison.OrdinalIgnoreCase);
+}
+
+public enum ActionState { Open, Changed, Done }
+public sealed record LinkedAction(string Id, string Title, string Owner, string Due, ActionState State,
+    string[] Sources, DateTime Updated)
+{
+    // Old actions and all chat references retain their existing opaque keys.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? QuoteLineId { get; init; }
+
+    // The same version can be deserialized separately by two open editors.
+    public static bool SameVersion(LinkedAction? a, LinkedAction? b) => a == null ? b == null :
+        b != null && a.Sources.SequenceEqual(b.Sources) && a with { Sources = b.Sources } == b;
+}
+public sealed class StaleActionException : InvalidOperationException { }
+public sealed record ResearchData(LinkedAction[] Actions, Dictionary<string, string> ChatProjects);
+
+// Only confirmed text and opaque references are persisted. The chat excerpt is resolved from
+// the currently linked source, so unlinking or deleting an export removes access to its text.
+public sealed class ResearchBook(string profile)
+{
+    private string FileName => Path.Combine(profile, "research.json");
+    public ResearchData Read()
+    {
+        if (!File.Exists(FileName)) return new([], new());
+        var data = JsonSerializer.Deserialize<ResearchData>(File.ReadAllBytes(FileName));
+        if (data?.Actions == null || data.ChatProjects == null || data.Actions.Any(a => a?.Sources == null ||
+            a.Sources.Length == 0 || string.IsNullOrWhiteSpace(a.Title) || string.IsNullOrEmpty(a.Id)))
+            throw new InvalidDataException();
+        return data;
+    }
+
+    private void Write(ResearchData data)
+    {
+        Directory.CreateDirectory(profile);
+        File.WriteAllBytes(FileName + ".tmp", JsonSerializer.SerializeToUtf8Bytes(data));
+        File.Move(FileName + ".tmp", FileName, true);
+    }
+
+    public LinkedAction Confirm(string? id, string title, string owner, string due, ActionState state,
+        IEnumerable<string> keys, DateTime now, string? quoteLineId = null, LinkedAction? expected = null)
+    {
+        var data = Read();
+        var sources = keys.Distinct().Order().ToArray();
+        if (string.IsNullOrWhiteSpace(title) || sources.Length == 0 || sources.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException();
+        var old = data.Actions.SingleOrDefault(x => x.Id == id);
+        if (expected != null && !LinkedAction.SameVersion(old, expected)) throw new StaleActionException();
+        if (id != null && old == null) throw new InvalidOperationException();
+        var conflict = data.Actions.FirstOrDefault(x => x.Id != id && x.Sources.Intersect(sources).Any());
+        if (conflict != null) throw new InvalidOperationException();
+        if (sources.Length != 1) quoteLineId = null;
+        else if (old?.QuoteLineId != null && old.Sources.SequenceEqual(sources))
+        {
+            if (quoteLineId != null && old.QuoteLineId != quoteLineId) throw new InvalidOperationException();
+            quoteLineId = old.QuoteLineId;
+        }
+        title = title.Trim(); owner = owner.Trim(); due = due.Trim();
+        if (old != null && old.Title == title && old.Owner == owner && old.Due == due &&
+            old.State == state && old.Sources.SequenceEqual(sources) && old.QuoteLineId == quoteLineId) return old;
+        var saved = new LinkedAction(id ?? Guid.NewGuid().ToString("N"), title, owner, due, state, sources, now) { QuoteLineId = quoteLineId };
+        Write(data with { Actions = data.Actions.Where(x => x.Id != id).Prepend(saved).ToArray() });
+        return saved;
+    }
+
+    public void Remove(string id, LinkedAction? expected = null)
+    {
+        var data = Read();
+        if (expected != null && !LinkedAction.SameVersion(data.Actions.SingleOrDefault(a => a.Id == id), expected))
+            throw new StaleActionException();
+        Write(data with { Actions = data.Actions.Where(x => x.Id != id).ToArray() });
+    }
+
+    public void LinkMessages(IEnumerable<Evidence> entries, string? group)
+    {
+        var data = Read();
+        foreach (var e in entries.Where(e => e.Meeting == null))
+            if (group == null && string.IsNullOrEmpty(e.ConversationId)) data.ChatProjects.Remove(e.Key);
+            else data.ChatProjects[e.Key] = group ?? "";
+        Write(data);
+    }
+
+    // Legacy references had no directory identity. Rebind just the chosen message after confirmation.
+    public void Reconnect(Evidence entry)
+    {
+        if (entry.LegacyKey is not { } old || string.IsNullOrEmpty(entry.ConversationId)) throw new ArgumentException();
+        var data = Read();
+        if (data.ChatProjects.ContainsKey(entry.Key) || data.Actions.Any(a => a.Sources.Contains(entry.Key)))
+            throw new InvalidOperationException();
+        if (data.ChatProjects.Remove(old, out var project)) data.ChatProjects[entry.Key] = project;
+        var actions = data.Actions.Select(a => a.Sources.Contains(old)
+            ? a with { Sources = a.Sources.Select(k => k == old ? entry.Key : k).Order().ToArray() } : a).ToArray();
+        Write(data with { Actions = actions });
+    }
+
+    public static (DateTime Start, DateTime End) Period(DateTime date, bool week)
+    {
+        var start = date.Date;
+        if (week) start = start.AddDays(-(((int)start.DayOfWeek + 6) % 7));
+        var days = week ? 7 : 1;
+        return (start, start > DateTime.MaxValue.AddDays(-days) ? DateTime.MaxValue : start.AddDays(days));
+    }
+
+    public static LinkedAction[] Review(IEnumerable<LinkedAction> actions, DateTime start, DateTime end,
+        IReadOnlySet<string> evidence, IReadOnlySet<string>? project = null) =>
+        actions.Where(a => (project == null || a.Sources.Any(project.Contains))
+            && ((a.Updated.ToLocalTime() >= start && a.Updated.ToLocalTime() < end) || a.Sources.Any(evidence.Contains)))
+            .OrderBy(a => a.State == ActionState.Done).ThenBy(a => a.Due).ToArray();
+}

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Flora</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <PackageReference Include="JsonRepairSharp" Version="1.2.4" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.1" />
+    <PackageReference Include="ZXing.Net" Version="0.16.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Flora.Tests" />
+    <InternalsVisibleTo Include="Flora.Platform.Windows" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Toneless pinyin per character (mozillazg/pinyin-data, MIT): the glossary's sound-alike matching. -->
+    <EmbeddedResource Include="Resources\pinyin.txt" LogicalName="Flora.pinyin.txt" />
+    <!-- Traditional-to-Simplified character table (BYVoid/OpenCC TSCharacters, Apache-2.0) for Whisper Chinese transcripts. -->
+    <EmbeddedResource Include="Resources\t2s.txt" LogicalName="Flora.t2s.txt" />
+  </ItemGroup>
+
+</Project>

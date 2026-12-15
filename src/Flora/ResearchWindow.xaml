@@ -1,0 +1,127 @@
+<Window x:Class="Flora.App.ResearchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.App"
+        Title="{local:Loc Key='研究与复盘'}" WindowStartupLocation="CenterOwner"
+        Width="1050" Height="760" MinWidth="800" MinHeight="600"
+        Background="{DynamicResource Ground}" Foreground="{DynamicResource Ink}" FontFamily="Microsoft YaHei UI, Segoe UI">
+    <Window.Resources>
+        <Style TargetType="Button" BasedOn="{StaticResource Btn}">
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Margin" Value="0,4,6,4"/>
+        </Style>
+        <Style TargetType="ListBox">
+            <Setter Property="Background" Value="{DynamicResource Surface}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+        </Style>
+        <DataTemplate x:Key="EvidenceRow">
+            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
+                <StackPanel>
+                    <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Detail}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="14"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+    <DockPanel Margin="22,18">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right" x:Name="ReconnectBtn" Click="Reconnect_Click" Content="{local:Loc Key='恢复旧关联'}" Visibility="Collapsed"/>
+            <Button DockPanel.Dock="Right" Content="{local:Loc Key='刷新'}" Click="RefreshClick"/>
+            <TextBlock FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Text="{local:Loc Key='研究与复盘'}"/>
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button x:Name="ReloadAction" DockPanel.Dock="Right" Visibility="Collapsed"
+                    Content="{local:Loc Key='放弃草稿，重新载入'}" Click="ReloadAction_Click"/>
+            <TextBlock x:Name="Notice" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Primary}"/>
+        </DockPanel>
+        <TabControl x:Name="Tabs" Background="{DynamicResource Ground}" BorderThickness="0" Padding="0,12,0,0">
+            <TabItem Style="{StaticResource PageTab}" Header="{local:Loc Key='来源与待办'}">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="340"/></Grid.ColumnDefinitions>
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top">
+                            <Button DockPanel.Dock="Right" Content="{local:Loc Key='搜索'}" Click="SearchClick"/>
+                            <TextBox x:Name="Query" Style="{StaticResource Field}" Tag="{local:Loc Key='搜索原话、决定和变更'}" KeyDown="QueryKey" Margin="0,0,6,0"/>
+                        </DockPanel>
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,6">
+                            <ComboBox x:Name="Project" Width="148" DisplayMemberPath="Name" SelectionChanged="ProjectChanged" Margin="0,0,8,0"/>
+                            <Button Content="{local:Loc Key='新建分组'}" Click="NewGroup"/>
+                            <CheckBox x:Name="Filter" VerticalAlignment="Center" Content="{local:Loc Key='只看本项目'}" Click="FilterClick"/>
+                        </WrapPanel>
+                        <TextBlock DockPanel.Dock="Top" x:Name="Coverage" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                            <Button x:Name="Attach" Content="{local:Loc Key='加入待办'}" Click="AddSources"/>
+                            <Button Content="{local:Loc Key='查看来源'}" Click="ViewSource"/>
+                            <Button x:Name="RememberBtn" Content="{local:Loc Key='存为项目记忆'}" Click="RememberSource"/>
+                            <Button x:Name="AssignButton" Content="{local:Loc Key='归入项目'}" Click="Assign"/>
+                            <Button x:Name="UnassignButton" Content="{local:Loc Key='移出项目'}" Click="Unassign"/>
+                        </WrapPanel>
+                        <ListBox x:Name="Findings" SelectionMode="Extended" ItemTemplate="{StaticResource EvidenceRow}" MouseDoubleClick="ViewSource"/>
+                    </DockPanel>
+                    <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="14">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="{local:Loc Key='新建待办'}" Click="NewAction"/>
+                                    <TextBlock FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Text="{local:Loc Key='已确认待办'}"/>
+                                </DockPanel>
+                                <ListBox x:Name="Saved" Height="108" SelectionChanged="EditAction" ItemTemplate="{StaticResource EvidenceRow}"/>
+                                <TextBlock Style="{StaticResource Helper}" Margin="0,10,0,6" TextWrapping="Wrap" Text="{local:Loc Key='多选来源后加入，可合并同一事项。仅保存在本机。'}"/>
+                                <TextBox x:Name="Subject" Style="{StaticResource Field}" Tag="{local:Loc Key='待办内容'}" TextWrapping="Wrap" MinHeight="54" MaxHeight="100" VerticalScrollBarVisibility="Auto"/>
+                                <Grid Margin="0,8,0,8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="Person" Style="{StaticResource Field}" Tag="{local:Loc Key='负责人'}" Margin="0,0,4,0"/>
+                                    <TextBox Grid.Column="1" x:Name="Deadline" Style="{StaticResource Field}" Tag="{local:Loc Key='截止日期'}" Margin="4,0,0,0"/>
+                                </Grid>
+                                <ComboBox x:Name="State" SelectedIndex="0">
+                                    <ComboBoxItem Content="{local:Loc Key='待处理'}"/>
+                                    <ComboBoxItem Content="{local:Loc Key='已变更'}"/>
+                                    <ComboBoxItem Content="{local:Loc Key='已完成'}"/>
+                                </ComboBox>
+                                <ListBox x:Name="Citations" Height="98" Margin="0,8,0,2" ItemTemplate="{StaticResource EvidenceRow}" MouseDoubleClick="ViewCitation"/>
+                                <WrapPanel>
+                                    <Button Content="{local:Loc Key='查看来源'}" Click="ViewCitation"/>
+                                    <Button Content="{local:Loc Key='移除来源'}" Click="Detach"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Button x:Name="SaveAction" Style="{StaticResource PrimaryBtn}" Content="{local:Loc Key='确认保存'}" Click="ConfirmAction" Margin="0,4,8,4"/>
+                                    <Button Content="{local:Loc Key='删除待办'}" Click="RemoveAction"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </TabItem>
+            <TabItem Style="{StaticResource PageTab}" Header="{local:Loc Key='日周复盘'}">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Top">
+                        <DatePicker x:Name="Day" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <Button Content="{local:Loc Key='生成日报'}" Click="Daily"/>
+                        <Button Content="{local:Loc Key='生成周报'}" Click="Weekly"/>
+                    </WrapPanel>
+                    <TextBlock DockPanel.Dock="Top" x:Name="Period" Margin="0,12" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                    <ListBox x:Name="Report" ItemTemplate="{StaticResource EvidenceRow}" MouseDoubleClick="ViewReport"/>
+                </DockPanel>
+            </TabItem>
+            <TabItem Style="{StaticResource PageTab}" Header="{local:Loc Key='会议 MCP 授权'}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Text="{local:Loc Key='仅允许客户端检索勾选会议的标题、逐字稿和决定、待办摘录。客户端可能将结果发送给模型。微信和个人备注不在范围内。'}"/>
+                    <TextBox DockPanel.Dock="Top" x:Name="Command" Style="{StaticResource Field}" Margin="0,12" IsReadOnly="True" TextWrapping="Wrap"/>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                        <Button Content="{local:Loc Key='保存授权'}" Click="Grant"/>
+                        <Button Content="{local:Loc Key='全部撤销'}" Click="Revoke"/>
+                    </WrapPanel>
+                    <ListBox x:Name="Meetings">
+                        <ListBox.ItemTemplate><DataTemplate>
+                            <CheckBox Margin="8" IsChecked="{Binding Granted, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Content="{Binding Name}"/>
+                        </DataTemplate></ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

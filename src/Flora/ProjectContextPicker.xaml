@@ -1,0 +1,43 @@
+<Window x:Class="Flora.App.ProjectContextPicker"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Flora.App"
+        Title="{local:Loc Key='选择项目背景'}" Width="690" Height="585" MinWidth="480" MinHeight="410"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Ground}"
+        Foreground="{DynamicResource Ink}" FontFamily="Microsoft YaHei UI, Segoe UI">
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="{local:Loc Key='选择项目背景'}" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Style="{StaticResource Helper}" Margin="0,6,0,12" TextWrapping="Wrap"
+                       Text="{local:Loc Key='只选同一项目内与本次有关的记录，最多 6 条。使用 AI 时会附上所选内容，请先核对。'}"/>
+            <DockPanel Margin="0,0,0,10">
+                <Button x:Name="Manage" DockPanel.Dock="Right" Content="{local:Loc Key='管理项目记忆'}"
+                        Style="{StaticResource Btn}" Click="Manage_Click" Margin="8,0,0,0"/>
+                <ComboBox x:Name="Groups" DisplayMemberPath="Name" SelectedValuePath="Id"
+                          AutomationProperties.Name="{local:Loc Key='分组'}" SelectionChanged="GroupChanged"/>
+            </DockPanel>
+        </StackPanel>
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Style="{StaticResource GhostBtn}" IsCancel="True" Content="{local:Loc Key='取消'}" Margin="0,0,10,0"/>
+            <Button x:Name="Choose" Style="{StaticResource PrimaryBtn}" Click="Choose_Click" IsDefault="True"
+                    Content="{local:Loc Key='使用所选背景'}" IsEnabled="False"/>
+        </WrapPanel>
+        <TextBlock x:Name="Status" DockPanel.Dock="Bottom" TextWrapping="Wrap" Style="{StaticResource Helper}" Margin="0,8,0,0"/>
+        <ListBox x:Name="Entries" SelectionMode="Multiple" SelectionChanged="SelectionChangedHandler"
+                 Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}" BorderThickness="0"
+                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="{local:Loc Key='项目记忆'}">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Padding="10,8" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Note.Text}" TextWrapping="Wrap" Margin="0,4" FontSize="14"/>
+                            <TextBlock Text="{Binding Note.Source}" TextWrapping="Wrap" FontSize="12"/>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

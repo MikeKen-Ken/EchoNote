@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Theme.Flora" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="colorPrimary">@color/flora_primary</item>
+    <item name="colorOnPrimary">@color/flora_ink_strong</item>
+    <item name="colorPrimaryContainer">@color/flora_primary_soft</item>
+    <item name="colorOnPrimaryContainer">@color/flora_primary</item>
+    <item name="colorSecondary">@color/flora_on_air</item>
+    <item name="colorOnSecondary">@color/flora_ink_strong</item>
+    <item name="colorSurface">@color/flora_surface</item>
+    <item name="colorOnSurface">@color/flora_ink</item>
+    <item name="colorOnSurfaceVariant">@color/flora_muted</item>
+    <item name="colorSurfaceContainerLowest">@color/flora_surface</item>
+    <item name="colorSurfaceContainerLow">@color/flora_ground</item>
+    <item name="colorSurfaceContainer">@color/flora_ground</item>
+    <item name="colorSurfaceContainerHigh">@color/flora_surface</item>
+    <item name="colorSurfaceContainerHighest">@color/flora_line</item>
+    <item name="colorOutline">@color/flora_line</item>
+    <item name="colorOutlineVariant">@color/flora_line</item>
+    <item name="materialSwitchStyle">@style/Widget.Flora.Switch</item>
+    <item name="android:colorBackground">@color/flora_ground</item>
+    <item name="android:windowBackground">@color/flora_ground</item>
+    <item name="android:statusBarColor">@color/flora_surface</item>
+    <item name="android:windowLightStatusBar">false</item>
+  </style>
+</resources>

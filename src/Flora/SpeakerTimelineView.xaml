@@ -1,0 +1,31 @@
+<UserControl x:Class="Flora.App.SpeakerTimelineView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App" Visibility="Collapsed" Margin="0,0,0,8">
+    <Expander x:Name="Timeline" Expanded="Expanded" Collapsed="Collapsed" Foreground="{DynamicResource Ink}">
+        <Expander.Header>
+            <TextBlock Text="{local:Loc Key='发言时间轴'}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Primary}"/>
+        </Expander.Header>
+        <StackPanel Margin="4,6,4,8">
+            <TextBlock Text="{local:Loc Key='点击色段定位发言。时长只统计有起止时间的片段。'}"
+                       TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}"/>
+            <DockPanel Margin="0,4,0,0">
+                <TextBlock x:Name="Until" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                <TextBlock Text="00:00" FontSize="11" Foreground="{DynamicResource Muted}"/>
+            </DockPanel>
+            <StackPanel x:Name="Lanes"/>
+            <DockPanel Margin="0,6,0,0">
+                <Button x:Name="Go" DockPanel.Dock="Right" Margin="4,0,0,0" Padding="7,4" Style="{StaticResource Btn}"
+                        Content="{local:Loc Key='定位原话'}" Click="Go_Click" FontSize="12"/>
+                <ComboBox x:Name="Turns" MaxDropDownHeight="240" HorizontalContentAlignment="Stretch"
+                          ToolTip="{local:Loc Key='按发言时间查看逐字稿'}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="420"/></DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </DockPanel>
+            <TextBlock x:Name="Error" Visibility="Collapsed" Text="{local:Loc Key='原话已删除或无法唯一定位。'}"
+                       TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource WarnText}"/>
+        </StackPanel>
+    </Expander>
+</UserControl>

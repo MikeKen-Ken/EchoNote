@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <!-- Run on whatever newer .NET the machine has; releases are self-contained anyway. -->
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <Authors>MikeKen-Ken</Authors>
+    <Product>拾声 · EchoNote</Product>
+  </PropertyGroup>
+  <!-- Which platform the tests and the CLI build for: the machine's own unless given, so a Mac can
+       check the Windows build with -p:FloraPlatform=windows -p:EnableWindowsTargeting=true. -->
+  <PropertyGroup Condition="'$(FloraPlatform)' == ''">
+    <FloraPlatform Condition="$([MSBuild]::IsOSPlatform('OSX'))">mac</FloraPlatform>
+    <FloraPlatform Condition="!$([MSBuild]::IsOSPlatform('OSX'))">windows</FloraPlatform>
+  </PropertyGroup>
+</Project>

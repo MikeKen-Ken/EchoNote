@@ -1,0 +1,21 @@
+<UserControl x:Class="Flora.App.CoachEntryActions"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Flora.App" Visibility="Collapsed">
+    <StackPanel>
+        <WrapPanel>
+            <WrapPanel.Resources>
+                <Style TargetType="Button" BasedOn="{StaticResource Btn}">
+                    <Setter Property="Padding" Value="8,4"/>
+                    <Setter Property="Margin" Value="0,2,5,2"/>
+                    <Setter Property="FontSize" Value="12"/>
+                </Style>
+            </WrapPanel.Resources>
+            <Button x:Name="Locate" Content="{local:Loc Key='定位原话'}" Click="Locate_Click"/>
+            <Button x:Name="Replay" Content="{local:Loc Key='回听'}" Click="Replay_Click"/>
+            <Button x:Name="Favorite" Click="Favorite_Click"/>
+        </WrapPanel>
+        <TextBlock x:Name="Notice" Foreground="{DynamicResource WarnText}" FontSize="12"
+                   TextWrapping="Wrap" Visibility="Collapsed" Margin="0,3,0,0"/>
+    </StackPanel>
+</UserControl>

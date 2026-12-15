@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_display_name">EchoNote</string>
+  <string name="shortcut_start_meeting_short">회의 시작</string>
+  <string name="shortcut_start_meeting_long">원터치로 회의 녹음 시작</string>
+  <string name="shortcut_records_short">회의 기록</string>
+  <string name="shortcut_records_long">회의 기록 보기</string>
+  <string name="widget_quick_record_name">EchoNote · 빠른 회의 시작</string>
+  <string name="widget_quick_record_desc">눌러서 바로 회의 녹음을 시작하거나 기록을 확인합니다</string>
+</resources>

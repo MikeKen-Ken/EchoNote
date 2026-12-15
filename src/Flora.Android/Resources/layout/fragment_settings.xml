@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/flora_ground">
+
+  <ScrollView
+      android:id="@+id/settingsScroll"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:clipToPadding="false">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="24dp">
+
+      <com.google.android.material.card.MaterialCardView
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          app:cardBackgroundColor="@color/flora_surface"
+          app:cardCornerRadius="14dp"
+          app:cardElevation="0dp"
+          app:strokeColor="@color/flora_line"
+          app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:id="@+id/settingsCategories"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingVertical="4dp" />
+      </com.google.android.material.card.MaterialCardView>
+
+      <TextView
+          android:id="@+id/settingsShortcutsHeader"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:paddingStart="4dp"
+          android:paddingTop="16dp"
+          android:paddingBottom="6dp"
+          android:textColor="@color/flora_primary"
+          android:textSize="13sp"
+          android:textStyle="bold" />
+
+      <com.google.android.material.card.MaterialCardView
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          app:cardBackgroundColor="@color/flora_surface"
+          app:cardCornerRadius="14dp"
+          app:cardElevation="0dp"
+          app:strokeColor="@color/flora_line"
+          app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingVertical="4dp">
+
+          <!-- AI 服务 -->
+          <LinearLayout
+              android:id="@+id/settingsRowAi"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:background="?attr/selectableItemBackground"
+              android:clickable="true"
+              android:focusable="true"
+              android:gravity="center_vertical"
+              android:orientation="horizontal"
+              android:paddingHorizontal="16dp"
+              android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+              <TextView
+                  android:id="@+id/settingsAiTitle"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="AI 服务"
+                  android:textColor="@color/flora_ink"
+                  android:textSize="15sp"
+                  android:textStyle="bold" />
+
+              <TextView
+                  android:id="@+id/settingsAiSub"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="2dp"
+                  android:ellipsize="end"
+                  android:maxLines="2"
+                  android:textColor="@color/flora_muted"
+                  android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/settingsAiBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right" />
+          </LinearLayout>
+
+          <View
+              android:layout_width="match_parent"
+              android:layout_height="1dp"
+              android:layout_marginHorizontal="16dp"
+              android:background="@color/flora_line" />
+
+          <!-- 云同步 -->
+          <LinearLayout
+              android:id="@+id/settingsRowSync"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:background="?attr/selectableItemBackground"
+              android:clickable="true"
+              android:focusable="true"
+              android:gravity="center_vertical"
+              android:orientation="horizontal"
+              android:paddingHorizontal="16dp"
+              android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+              <TextView
+                  android:id="@+id/settingsSyncTitle"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="云同步"
+                  android:textColor="@color/flora_ink"
+                  android:textSize="15sp"
+                  android:textStyle="bold" />
+
+              <TextView
+                  android:id="@+id/settingsSyncSub"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="2dp"
+                  android:ellipsize="end"
+                  android:maxLines="2"
+                  android:textColor="@color/flora_muted"
+                  android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/settingsSyncBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right" />
+          </LinearLayout>
+        </LinearLayout>
+      </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+  </ScrollView>
+
+  <LinearLayout
+      android:id="@+id/settingsDetail"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:orientation="vertical"
+      android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="4dp"
+        android:orientation="horizontal">
+
+      <ImageButton
+          android:id="@+id/settingsBack"
+          android:layout_width="48dp"
+          android:layout_height="48dp"
+          android:background="?attr/selectableItemBackgroundBorderless"
+          android:src="@drawable/ic_arrow_back" />
+
+      <TextView
+          android:id="@+id/settingsHeading"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:paddingEnd="12dp"
+          android:textColor="@color/flora_ink"
+          android:textSize="17sp"
+          android:textStyle="bold" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/settingsDetailScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="24dp">
+
+      <com.google.android.material.card.MaterialCardView
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          app:cardBackgroundColor="@color/flora_surface"
+          app:cardCornerRadius="14dp"
+          app:cardElevation="0dp"
+          app:strokeColor="@color/flora_line"
+          app:strokeWidth="1dp">
+        <include layout="@layout/settings_meeting" />
+        <include layout="@layout/settings_subtitles" />
+        <include layout="@layout/settings_speakers" />
+        <include layout="@layout/settings_recording" />
+        <include layout="@layout/settings_recognition" />
+        <include layout="@layout/settings_general" />
+      </com.google.android.material.card.MaterialCardView>
+    </ScrollView>
+  </LinearLayout>
+</FrameLayout>

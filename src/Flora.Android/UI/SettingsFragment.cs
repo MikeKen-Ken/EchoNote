@@ -1,0 +1,2215 @@
+using Android.Content;
+using Android.Graphics;
+using Android.OS;
+using Android.Runtime;
+using Android.Views;
+using Android.Widget;
+using AndroidX.Activity;
+using Google.Android.Material.Button;
+using Google.Android.Material.Dialog;
+using Google.Android.Material.MaterialSwitch;
+using Google.Android.Material.ProgressIndicator;
+using Flora.App.Core;
+using Flora.App.Platform;
+using Flora.Localization;
+using Flora.Speech;
+using Flora.Sync;
+using Fragment = AndroidX.Fragment.App.Fragment;
+
+namespace Flora.App.UI;
+
+/// Settings tab: AI providers, templates, glossary entry, languages/translators, meeting behavior, and system tools.
+[Register("app.echonote.mobile.UI.SettingsFragment")]
+public sealed class SettingsFragment : Fragment
+{
+    private int ColorInk => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_ink);
+    private int ColorMuted => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_muted);
+    private int ColorFaint => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_faint);
+    private int ColorGround => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_ground);
+    private int ColorPrimary => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_primary);
+    private int ColorPrimarySoft => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_primary_soft);
+    private int ColorOnAir => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_on_air);
+    private int ColorOnAirSoft => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_on_air_soft);
+    private int ColorWarn => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_warn);
+    private int ColorWarnSoft => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_warn_bg);
+    private int ColorDanger => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_danger);
+    private int ColorDangerSoft => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_danger_bg);
+
+    private static readonly int[] SilenceMinuteChoices = [5, 10, 15, 30];
+
+    private AndroidAppModel Model => FloraApplication.CurrentModel;
+
+    private View? rowAi;
+    private View? rowTemplates;
+    private View? rowGlossary;
+    private View? rowSync;
+    private View? rowUiLang;
+    private View? rowTheme;
+    private View? rowTargetLang;
+    private View? rowNotesLang;
+    private View? rowTranslator;
+    private View? rowSilenceEnd;
+    private View? rowSpeakerDisplay;
+    private View? rowSpeakerKeywords;
+    private View? rowVoiceLibrary;
+    private View? rowSilenceMinutes;
+    private View? rowModels;
+    private View? rowBattery;
+    private View? rowExportLog;
+    private View? rowUpdate;
+    private View? rowGitHub;
+
+    private TextView? shortcutsHeader;
+    private TextView? aiTitle;
+    private TextView? aiSub;
+    private TextView? aiBadge;
+    private TextView? templatesTitle;
+    private TextView? templatesSub;
+    private TextView? glossaryTitle;
+    private TextView? glossarySub;
+    private TextView? syncTitle;
+    private TextView? syncSub;
+    private TextView? syncBadge;
+
+    private TextView? uiLangTitle;
+    private TextView? uiLangSub;
+    private TextView? uiLangValue;
+    private TextView? themeTitle;
+    private TextView? themeSub;
+    private TextView? themeValue;
+    private TextView? targetLangTitle;
+    private TextView? targetLangSub;
+    private TextView? targetLangValue;
+    private TextView? notesLangTitle;
+    private TextView? notesLangValue;
+    private TextView? translatorTitle;
+    private TextView? translatorSub;
+    private TextView? translatorValue;
+    private TextView? floatingSubTitle;
+    private TextView? floatingSubSub;
+    private MaterialSwitch? floatingSubSwitch;
+    private View? rowFloatingOpacity;
+    private TextView? floatingOpacityTitle;
+    private TextView? floatingOpacitySub;
+    private TextView? floatingOpacityValue;
+
+    private TextView? liveNotesTitle;
+    private TextView? liveNotesSub;
+    private MaterialSwitch? liveNotesSwitch;
+    private TextView? speakerVoicesTitle;
+    private TextView? speakerVoicesSub;
+    private MaterialSwitch? speakerVoicesSwitch;
+    private TextView? redoSpeakersTitle;
+    private TextView? redoSpeakersSub;
+    private MaterialSwitch? redoSpeakersSwitch;
+    private TextView? keepAudioTitle;
+    private TextView? keepAudioSub;
+    private MaterialSwitch? keepAudioSwitch;
+    private TextView? speakerDisplayTitle;
+    private TextView? speakerDisplaySub;
+    private TextView? speakerDisplayValue;
+    private TextView? speakerKeywordsTitle;
+    private TextView? speakerKeywordsSub;
+    private TextView? speakerKeywordsValue;
+    private TextView? voiceLibraryTitle;
+    private TextView? voiceLibrarySub;
+    private TextView? voiceLibraryValue;
+    private TextView? silenceEndTitle;
+    private TextView? silenceEndValue;
+    private TextView? silenceMinutesTitle;
+    private TextView? silenceMinutesValue;
+
+    private TextView? modelsTitle;
+    private TextView? modelsSub;
+    private TextView? modelsBadge;
+    private TextView? mirrorTitle;
+    private TextView? mirrorSub;
+    private MaterialSwitch? mirrorSwitch;
+    private TextView? batteryTitle;
+    private TextView? batterySub;
+    private TextView? batteryBadge;
+    private TextView? exportLogTitle;
+    private TextView? exportLogSub;
+    private TextView? updateTitle;
+    private TextView? updateSub;
+    private TextView? updateBadge;
+    private TextView? githubTitle;
+    private TextView? githubSub;
+
+    private AndroidX.AppCompat.App.AlertDialog? activeDialog;
+    private bool isStarted;
+    private bool suppressEvents;
+
+    public override View? OnCreateView(LayoutInflater inflater, ViewGroup? container, Bundle? savedInstanceState) =>
+        inflater.Inflate(Resource.Layout.fragment_settings, container, false);
+
+    public override void OnViewCreated(View view, Bundle? savedInstanceState)
+    {
+        base.OnViewCreated(view, savedInstanceState);
+        BindCategories(view, savedInstanceState);
+        BindViews(view);
+        WireEvents();
+    }
+
+    public override void OnStart()
+    {
+        base.OnStart();
+        isStarted = true;
+        SubscribeEvents(true);
+        RefreshAll();
+    }
+
+    public override void OnResume()
+    {
+        base.OnResume();
+        if (isStarted) RefreshAll();
+    }
+
+    public override void OnStop()
+    {
+        isStarted = false;
+        SubscribeEvents(false);
+        base.OnStop();
+    }
+
+    public override void OnDestroyView()
+    {
+        SubscribeEvents(false);
+        activeDialog?.Dismiss();
+        activeDialog = null;
+
+        categories.Clear();
+        categoryBack = null;
+        rowAi = null;
+        rowTemplates = null;
+        rowGlossary = null;
+        rowSync = null;
+        rowUiLang = null;
+        rowTheme = null;
+        rowTargetLang = null;
+        rowNotesLang = null;
+        rowTranslator = null;
+        rowSilenceEnd = null;
+        rowSpeakerDisplay = null;
+        rowSpeakerKeywords = null;
+        rowVoiceLibrary = null;
+        rowSilenceMinutes = null;
+        rowModels = null;
+        rowBattery = null;
+        rowExportLog = null;
+        rowUpdate = null;
+        rowGitHub = null;
+
+        shortcutsHeader = null;
+        aiTitle = null;
+        aiSub = null;
+        aiBadge = null;
+        templatesTitle = null;
+        templatesSub = null;
+        glossaryTitle = null;
+        glossarySub = null;
+        syncTitle = null;
+        syncSub = null;
+        syncBadge = null;
+
+        uiLangTitle = null;
+        uiLangSub = null;
+        uiLangValue = null;
+        themeTitle = null;
+        themeSub = null;
+        themeValue = null;
+        targetLangTitle = null;
+        targetLangSub = null;
+        targetLangValue = null;
+        notesLangTitle = null;
+        notesLangValue = null;
+        translatorTitle = null;
+        translatorSub = null;
+        translatorValue = null;
+        floatingSubTitle = null;
+        floatingSubSub = null;
+        floatingSubSwitch = null;
+        rowFloatingOpacity = null;
+        floatingOpacityTitle = null;
+        floatingOpacitySub = null;
+        floatingOpacityValue = null;
+
+        liveNotesTitle = null;
+        liveNotesSub = null;
+        liveNotesSwitch = null;
+        speakerVoicesTitle = null;
+        speakerVoicesSub = null;
+        speakerVoicesSwitch = null;
+        redoSpeakersTitle = null;
+        redoSpeakersSub = null;
+        redoSpeakersSwitch = null;
+        keepAudioTitle = null;
+        keepAudioSub = null;
+        keepAudioSwitch = null;
+        speakerDisplayTitle = null;
+        speakerDisplaySub = null;
+        speakerDisplayValue = null;
+        speakerKeywordsTitle = null;
+        speakerKeywordsSub = null;
+        speakerKeywordsValue = null;
+        voiceLibraryTitle = null;
+        voiceLibrarySub = null;
+        voiceLibraryValue = null;
+        silenceEndTitle = null;
+        silenceEndValue = null;
+        silenceMinutesTitle = null;
+        silenceMinutesValue = null;
+
+        modelsTitle = null;
+        modelsSub = null;
+        modelsBadge = null;
+        mirrorTitle = null;
+        mirrorSub = null;
+        mirrorSwitch = null;
+        batteryTitle = null;
+        batterySub = null;
+        batteryBadge = null;
+        exportLogTitle = null;
+        exportLogSub = null;
+        updateTitle = null;
+        updateSub = null;
+        updateBadge = null;
+        githubTitle = null;
+        githubSub = null;
+
+        base.OnDestroyView();
+    }
+
+    public void RefreshLocalization()
+    {
+        if (IsAlive()) RefreshAll();
+    }
+
+    private const string CategoryState = "settings_category";
+    private sealed record Category(View Row, View Page, string Title, string Summary);
+    private readonly List<Category> categories = [];
+    private CategoryBackCallback? categoryBack;
+    private int selectedPage;
+
+    private sealed class CategoryBackCallback(SettingsFragment owner) : OnBackPressedCallback(false)
+    {
+        public override void HandleOnBackPressed() => owner.ShowCategory(0);
+    }
+
+    private void BindCategories(View root, Bundle? state)
+    {
+        var menu = root.FindViewById<LinearLayout>(Resource.Id.settingsCategories)!;
+        void Add(int pageId, int icon, string title, string summary)
+        {
+            var row = LayoutInflater.Inflate(Resource.Layout.settings_category, menu, false)!;
+            row.FindViewById<ImageView>(Resource.Id.categoryIcon)!.SetImageResource(icon);
+            row.Click += (_, _) => ShowCategory(pageId);
+            menu.AddView(row);
+            categories.Add(new(row, root.FindViewById(pageId)!, title, summary));
+        }
+
+        Add(Resource.Id.settingsMeetingPage, Resource.Drawable.ic_ready_template,
+            "会议与纪要", "实时重点、纪要更新、输出语言和模板");
+        Add(Resource.Id.settingsSubtitlesPage, Resource.Drawable.ic_ready_translate,
+            "字幕与翻译", "目标语言、翻译源和悬浮字幕");
+        Add(Resource.Id.settingsSpeakersPage, Resource.Drawable.ic_ready_speakers,
+            "发言人与声纹", "区分发言人、姓名显示和声纹库");
+        Add(Resource.Id.settingsRecordingPage, Resource.Drawable.ic_notification_mic,
+            "录音与后台", "保留录音、静音自动结束和电池优化");
+        Add(Resource.Id.settingsRecognitionPage, Resource.Drawable.ic_ready_waveform,
+            "语音识别与词库", "本机或远程模型、下载加速和词库");
+        Add(Resource.Id.settingsGeneralPage, Resource.Drawable.ic_tab_settings,
+            "通用与关于", "界面语言、外观、版本更新和日志");
+
+        categoryBack = new CategoryBackCallback(this);
+        RequireActivity().OnBackPressedDispatcher.AddCallback(ViewLifecycleOwner, categoryBack);
+        root.FindViewById(Resource.Id.settingsBack)!.Click += (_, _) => ShowCategory(0);
+        ShowCategory(state?.GetInt(CategoryState, selectedPage) ?? selectedPage);
+    }
+
+    public override void OnSaveInstanceState(Bundle outState)
+    {
+        base.OnSaveInstanceState(outState);
+        outState.PutInt(CategoryState, selectedPage);
+    }
+
+    public void OpenRecognition() => ShowCategory(Resource.Id.settingsRecognitionPage);
+
+    private void ShowCategory(int pageId)
+    {
+        if (View is not { } root) return;
+        var active = categories.Find(c => c.Page.Id == pageId);
+        selectedPage = active?.Page.Id ?? 0;
+        categoryBack!.Enabled = active != null;
+        // Keep the menu's scroll position independent of the page being opened.
+        root.FindViewById(Resource.Id.settingsScroll)!.Visibility = active == null ? ViewStates.Visible : ViewStates.Gone;
+        root.FindViewById(Resource.Id.settingsDetail)!.Visibility = active == null ? ViewStates.Gone : ViewStates.Visible;
+        foreach (var category in categories)
+            category.Page.Visibility = category == active ? ViewStates.Visible : ViewStates.Gone;
+        if (active != null)
+        {
+            root.FindViewById<TextView>(Resource.Id.settingsHeading)!.Text = L.T(active.Title);
+            root.FindViewById<ScrollView>(Resource.Id.settingsDetailScroll)!.ScrollTo(0, 0);
+        }
+    }
+
+    private void LocalizeCategories()
+    {
+        var root = RequireView();
+        root.FindViewById(Resource.Id.settingsBack)!.ContentDescription = L.T("返回");
+        foreach (var category in categories)
+        {
+            var title = L.T(category.Title);
+            category.Row.FindViewById<TextView>(Resource.Id.categoryName)!.Text = title;
+            category.Row.FindViewById<TextView>(Resource.Id.categorySummary)!.Text = L.T(category.Summary);
+            if (category.Page.Id == selectedPage)
+                root.FindViewById<TextView>(Resource.Id.settingsHeading)!.Text = title;
+        }
+    }
+
+    private void BindViews(View root)
+    {
+        rowAi = root.FindViewById<View>(Resource.Id.settingsRowAi);
+        rowTemplates = root.FindViewById<View>(Resource.Id.settingsRowTemplates);
+        rowGlossary = root.FindViewById<View>(Resource.Id.settingsRowGlossary);
+        rowSync = root.FindViewById<View>(Resource.Id.settingsRowSync);
+        rowUiLang = root.FindViewById<View>(Resource.Id.settingsRowUiLang);
+        rowTheme = root.FindViewById<View>(Resource.Id.settingsRowTheme);
+        rowTargetLang = root.FindViewById<View>(Resource.Id.settingsRowTargetLang);
+        rowNotesLang = root.FindViewById<View>(Resource.Id.settingsRowNotesLang);
+        rowTranslator = root.FindViewById<View>(Resource.Id.settingsRowTranslator);
+        rowSilenceEnd = root.FindViewById<View>(Resource.Id.settingsRowSilenceEnd);
+        rowSpeakerDisplay = root.FindViewById<View>(Resource.Id.settingsRowSpeakerDisplay);
+        rowSpeakerKeywords = root.FindViewById<View>(Resource.Id.settingsRowSpeakerKeywords);
+        rowVoiceLibrary = root.FindViewById<View>(Resource.Id.settingsRowVoiceLibrary);
+        rowSilenceMinutes = root.FindViewById<View>(Resource.Id.settingsRowSilenceMinutes);
+        rowModels = root.FindViewById<View>(Resource.Id.settingsRowModels);
+        rowBattery = root.FindViewById<View>(Resource.Id.settingsRowBattery);
+        rowExportLog = root.FindViewById<View>(Resource.Id.settingsRowExportLog);
+        rowUpdate = root.FindViewById<View>(Resource.Id.settingsRowUpdate);
+        rowGitHub = root.FindViewById<View>(Resource.Id.settingsRowGitHub);
+
+        shortcutsHeader = root.FindViewById<TextView>(Resource.Id.settingsShortcutsHeader);
+        aiTitle = root.FindViewById<TextView>(Resource.Id.settingsAiTitle);
+        aiSub = root.FindViewById<TextView>(Resource.Id.settingsAiSub);
+        aiBadge = root.FindViewById<TextView>(Resource.Id.settingsAiBadge);
+        templatesTitle = root.FindViewById<TextView>(Resource.Id.settingsTemplatesTitle);
+        templatesSub = root.FindViewById<TextView>(Resource.Id.settingsTemplatesSub);
+        glossaryTitle = root.FindViewById<TextView>(Resource.Id.settingsGlossaryTitle);
+        glossarySub = root.FindViewById<TextView>(Resource.Id.settingsGlossarySub);
+        syncTitle = root.FindViewById<TextView>(Resource.Id.settingsSyncTitle);
+        syncSub = root.FindViewById<TextView>(Resource.Id.settingsSyncSub);
+        syncBadge = root.FindViewById<TextView>(Resource.Id.settingsSyncBadge);
+
+        uiLangTitle = root.FindViewById<TextView>(Resource.Id.settingsUiLangTitle);
+        uiLangSub = root.FindViewById<TextView>(Resource.Id.settingsUiLangSub);
+        uiLangValue = root.FindViewById<TextView>(Resource.Id.settingsUiLangValue);
+        themeTitle = root.FindViewById<TextView>(Resource.Id.settingsThemeTitle);
+        themeSub = root.FindViewById<TextView>(Resource.Id.settingsThemeSub);
+        themeValue = root.FindViewById<TextView>(Resource.Id.settingsThemeValue);
+        targetLangTitle = root.FindViewById<TextView>(Resource.Id.settingsTargetLangTitle);
+        targetLangSub = root.FindViewById<TextView>(Resource.Id.settingsTargetLangSub);
+        targetLangValue = root.FindViewById<TextView>(Resource.Id.settingsTargetLangValue);
+        notesLangTitle = root.FindViewById<TextView>(Resource.Id.settingsNotesLangTitle);
+        notesLangValue = root.FindViewById<TextView>(Resource.Id.settingsNotesLangValue);
+        translatorTitle = root.FindViewById<TextView>(Resource.Id.settingsTranslatorTitle);
+        translatorSub = root.FindViewById<TextView>(Resource.Id.settingsTranslatorSub);
+        translatorValue = root.FindViewById<TextView>(Resource.Id.settingsTranslatorValue);
+        floatingSubTitle = root.FindViewById<TextView>(Resource.Id.settingsFloatingSubTitle);
+        floatingSubSub = root.FindViewById<TextView>(Resource.Id.settingsFloatingSubSub);
+        floatingSubSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsFloatingSubSwitch);
+        rowFloatingOpacity = root.FindViewById<View>(Resource.Id.rowFloatingOpacity);
+        floatingOpacityTitle = root.FindViewById<TextView>(Resource.Id.settingsFloatingOpacityTitle);
+        floatingOpacitySub = root.FindViewById<TextView>(Resource.Id.settingsFloatingOpacitySub);
+        floatingOpacityValue = root.FindViewById<TextView>(Resource.Id.settingsFloatingOpacityValue);
+
+        liveNotesTitle = root.FindViewById<TextView>(Resource.Id.settingsLiveNotesTitle);
+        liveNotesSub = root.FindViewById<TextView>(Resource.Id.settingsLiveNotesSub);
+        liveNotesSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsLiveNotesSwitch);
+        root.FindViewById<TextView>(Resource.Id.settingsNotesInterval)!.Click += (_, _) => PickInterval(false);
+        root.FindViewById<TextView>(Resource.Id.settingsFocusInterval)!.Click += (_, _) => PickInterval(true);
+        speakerVoicesTitle = root.FindViewById<TextView>(Resource.Id.settingsSpeakerVoicesTitle);
+        speakerVoicesSub = root.FindViewById<TextView>(Resource.Id.settingsSpeakerVoicesSub);
+        speakerVoicesSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsSpeakerVoicesSwitch);
+        redoSpeakersTitle = root.FindViewById<TextView>(Resource.Id.settingsRedoSpeakersTitle);
+        redoSpeakersSub = root.FindViewById<TextView>(Resource.Id.settingsRedoSpeakersSub);
+        redoSpeakersSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsRedoSpeakersSwitch);
+        keepAudioTitle = root.FindViewById<TextView>(Resource.Id.settingsKeepAudioTitle);
+        keepAudioSub = root.FindViewById<TextView>(Resource.Id.settingsKeepAudioSub);
+        keepAudioSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsKeepAudioSwitch);
+        speakerDisplayTitle = root.FindViewById<TextView>(Resource.Id.settingsSpeakerDisplayTitle);
+        speakerDisplaySub = root.FindViewById<TextView>(Resource.Id.settingsSpeakerDisplaySub);
+        speakerDisplayValue = root.FindViewById<TextView>(Resource.Id.settingsSpeakerDisplayValue);
+        speakerKeywordsTitle = root.FindViewById<TextView>(Resource.Id.settingsSpeakerKeywordsTitle);
+        speakerKeywordsSub = root.FindViewById<TextView>(Resource.Id.settingsSpeakerKeywordsSub);
+        speakerKeywordsValue = root.FindViewById<TextView>(Resource.Id.settingsSpeakerKeywordsValue);
+        voiceLibraryTitle = root.FindViewById<TextView>(Resource.Id.settingsVoiceLibraryTitle);
+        voiceLibrarySub = root.FindViewById<TextView>(Resource.Id.settingsVoiceLibrarySub);
+        voiceLibraryValue = root.FindViewById<TextView>(Resource.Id.settingsVoiceLibraryValue);
+        silenceEndTitle = root.FindViewById<TextView>(Resource.Id.settingsSilenceEndTitle);
+        silenceEndValue = root.FindViewById<TextView>(Resource.Id.settingsSilenceEndValue);
+        silenceMinutesTitle = root.FindViewById<TextView>(Resource.Id.settingsSilenceMinutesTitle);
+        silenceMinutesValue = root.FindViewById<TextView>(Resource.Id.settingsSilenceMinutesValue);
+
+        modelsTitle = root.FindViewById<TextView>(Resource.Id.settingsModelsTitle);
+        modelsSub = root.FindViewById<TextView>(Resource.Id.settingsModelsSub);
+        modelsBadge = root.FindViewById<TextView>(Resource.Id.settingsModelsBadge);
+        mirrorTitle = root.FindViewById<TextView>(Resource.Id.settingsMirrorTitle);
+        mirrorSub = root.FindViewById<TextView>(Resource.Id.settingsMirrorSub);
+        mirrorSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsMirrorSwitch);
+        batteryTitle = root.FindViewById<TextView>(Resource.Id.settingsBatteryTitle);
+        batterySub = root.FindViewById<TextView>(Resource.Id.settingsBatterySub);
+        batteryBadge = root.FindViewById<TextView>(Resource.Id.settingsBatteryBadge);
+        exportLogTitle = root.FindViewById<TextView>(Resource.Id.settingsExportLogTitle);
+        exportLogSub = root.FindViewById<TextView>(Resource.Id.settingsExportLogSub);
+        updateTitle = root.FindViewById<TextView>(Resource.Id.settingsUpdateTitle);
+        updateSub = root.FindViewById<TextView>(Resource.Id.settingsUpdateSub);
+        updateBadge = root.FindViewById<TextView>(Resource.Id.settingsUpdateBadge);
+        githubTitle = root.FindViewById<TextView>(Resource.Id.settingsGitHubTitle);
+        githubSub = root.FindViewById<TextView>(Resource.Id.settingsGitHubSub);
+    }
+
+    private void WireEvents()
+    {
+        if (rowAi != null)
+            rowAi.Click += (_, _) => { if (IsAlive()) StartActivity(AiProvidersActivity.CreateIntent(RequireContext())); };
+
+        if (rowTemplates != null)
+            rowTemplates.Click += (_, _) => { if (IsAlive()) StartActivity(TemplatesActivity.CreateIntent(RequireContext())); };
+
+        if (rowGlossary != null)
+            rowGlossary.Click += (_, _) => OnGlossaryClicked();
+
+        if (rowSync != null)
+            rowSync.Click += (_, _) => { if (IsAlive()) StartActivity(CloudSyncActivity.CreateIntent(RequireContext())); };
+
+        if (rowUiLang != null) rowUiLang.Click += (_, _) => ShowUiLanguagePicker();
+        if (rowTheme != null) rowTheme.Click += (_, _) => ShowThemePicker();
+        if (rowTargetLang != null) rowTargetLang.Click += (_, _) => ShowTargetLanguagePicker();
+        if (rowNotesLang != null) rowNotesLang.Click += (_, _) => ShowNotesLanguagePicker();
+        if (rowTranslator != null) rowTranslator.Click += (_, _) => ShowTranslatorPicker();
+
+        if (liveNotesSwitch != null)
+        {
+            liveNotesSwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                var s = Model.Settings;
+                SaveIntervals(args.IsChecked, s.FocusIntervalSeconds, s.NotesIntervalSeconds);
+            };
+        }
+        if (speakerVoicesSwitch != null)
+        {
+            speakerVoicesSwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                Model.Settings.SpeakerVoices = args.IsChecked;
+                Model.SaveSettings();
+            };
+        }
+        if (redoSpeakersSwitch != null)
+        {
+            redoSpeakersSwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                Model.Settings.RedoSpeakers = args.IsChecked;
+                Model.SaveSettings();
+            };
+        }
+        if (keepAudioSwitch != null)
+        {
+            keepAudioSwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                Model.Settings.KeepAudio = args.IsChecked;
+                Model.SaveSettings();
+            };
+        }
+        if (floatingSubSwitch != null)
+        {
+            floatingSubSwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                if (args.IsChecked && !FloatingSubtitleOverlay.HasOverlayPermission(RequireContext()))
+                {
+                    suppressEvents = true;
+                    floatingSubSwitch.Checked = false;
+                    suppressEvents = false;
+                    PromptOverlayPermission();
+                    return;
+                }
+                Model.Settings.AndroidFloatingSubtitles = args.IsChecked;
+                Model.SaveSettings();
+                if (args.IsChecked) FloatingSubtitleOverlay.ShowForSession();
+                else FloatingSubtitleOverlay.Refresh();
+            };
+        }
+        if (rowFloatingOpacity != null) rowFloatingOpacity.Click += (_, _) => ShowFloatingOpacityDialog();
+
+        if (rowSpeakerDisplay != null) rowSpeakerDisplay.Click += (_, _) => ShowSpeakerDisplayPicker();
+        if (rowSpeakerKeywords != null) rowSpeakerKeywords.Click += (_, _) => ShowSpeakerKeywordsDialog();
+        if (rowVoiceLibrary != null) rowVoiceLibrary.Click += (_, _) => ShowVoiceLibraryDialog();
+        if (rowSilenceEnd != null) rowSilenceEnd.Click += (_, _) => ShowSilenceEndPicker();
+        if (rowSilenceMinutes != null) rowSilenceMinutes.Click += (_, _) => ShowSilenceMinutesPicker();
+
+        if (rowModels != null) rowModels.Click += (_, _) => OnModelsClicked();
+        if (mirrorSwitch != null)
+        {
+            mirrorSwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                Model.Settings.ChinaMirror = args.IsChecked;
+                Model.SaveSettings();
+            };
+        }
+        if (rowBattery != null) rowBattery.Click += (_, _) => OnBatteryClicked();
+        if (rowExportLog != null) rowExportLog.Click += (_, _) => OnExportLogClicked();
+        if (rowUpdate != null) rowUpdate.Click += (_, _) => OnUpdateClicked();
+        if (rowGitHub != null) rowGitHub.Click += (_, _) => OnGitHubClicked();
+    }
+
+    private void SubscribeEvents(bool subscribe)
+    {
+        if (subscribe)
+        {
+            L.Changed += OnLanguageChanged;
+            Model.StateChanged += OnModelStateChanged;
+            Model.Glossary.Changed += OnGlossaryChanged;
+            Model.Voices.Changed += OnVoicesChanged;
+            Model.Updates.Changed += OnUpdatesChanged;
+        }
+        else
+        {
+            L.Changed -= OnLanguageChanged;
+            Model.StateChanged -= OnModelStateChanged;
+            Model.Glossary.Changed -= OnGlossaryChanged;
+            Model.Voices.Changed -= OnVoicesChanged;
+            Model.Updates.Changed -= OnUpdatesChanged;
+        }
+    }
+
+    private void OnVoicesChanged() => Model.Ui(() =>
+    {
+        if (IsAlive()) RefreshAll();
+    });
+
+    private void OnLanguageChanged() => Model.Ui(() =>
+    {
+        if (IsAlive()) RefreshAll();
+    });
+
+    private void OnModelStateChanged() => Model.Ui(() =>
+    {
+        if (IsAlive()) RefreshAll();
+    });
+
+    private void OnGlossaryChanged() => Model.Ui(() =>
+    {
+        if (IsAlive()) RefreshAll();
+    });
+
+    private void OnUpdatesChanged() => Model.Ui(() =>
+    {
+        if (IsAlive()) RefreshAll();
+    });
+
+    private bool IsAlive() =>
+        isStarted
+        && IsAdded
+        && View != null
+        && Activity is { IsDestroyed: false, IsFinishing: false };
+
+    private void RefreshAll()
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        var dp = Resources.DisplayMetrics!.Density;
+        var s = Model.Settings;
+
+        LocalizeCategories();
+        if (shortcutsHeader != null) shortcutsHeader.Text = L.T("快捷入口");
+        if (aiTitle != null) aiTitle.Text = L.T("AI 服务");
+        if (aiSub != null)
+        {
+            aiSub.Text = Model.Ai.Current != null
+                ? Model.Ai.Describe
+                : L.T("未设置：添加一个 AI 服务后即可生成纪要");
+        }
+        if (aiBadge != null)
+        {
+            var (text, fg, bg) = FormatAiBadge(Model.Ai);
+            ApplyBadge(aiBadge, text, fg, bg, dp);
+        }
+
+        if (templatesTitle != null) templatesTitle.Text = L.T("纪要模板中心");
+        if (templatesSub != null)
+        {
+            var tpl = Model.TemplateFor(null);
+            var tplName = tpl.BuiltIn ? L.T(tpl.Name) : tpl.Name;
+            templatesSub.Text = L.F("当前默认：{0}", tplName);
+        }
+
+        if (glossaryTitle != null) glossaryTitle.Text = L.T("词库管理");
+        if (glossarySub != null) glossarySub.Text = L.F("共 {0} 个词条", Model.Glossary.Terms.Count);
+
+        if (syncTitle != null) syncTitle.Text = L.T("云同步");
+        if (syncSub != null) syncSub.Text = SyncText.FormatStatus(s.Sync, Model.Sync.Status);
+        if (syncBadge != null)
+        {
+            var (text, fg, bg) = FormatSyncBadge(s.Sync, Model.Sync.Status);
+            ApplyBadge(syncBadge, text, fg, bg, dp);
+        }
+
+        if (uiLangTitle != null) uiLangTitle.Text = L.T("界面语言");
+        if (uiLangSub != null) uiLangSub.Text = L.T("切换后立即生效。字幕和纪要语言可分别设置。");
+        if (uiLangValue != null) uiLangValue.Text = UiLanguageLabel(s.UiLanguage);
+
+        if (themeTitle != null) themeTitle.Text = L.T("外观主题");
+        if (themeSub != null) themeSub.Text = L.T("切换后立即生效，作用于主窗口、实时面板与悬浮字幕。");
+        if (themeValue != null) themeValue.Text = AndroidTheme.ThemeLabel(s.Theme);
+
+        if (targetLangTitle != null) targetLangTitle.Text = L.T("字幕目标语言");
+        if (targetLangSub != null) targetLangSub.Text = L.T("自动：外语译成你的系统语言；对方说你的语言时，译成你的第二语言。");
+        if (targetLangValue != null)
+            targetLangValue.Text = s.Target == "auto" ? L.T("自动") : Languages.TargetName(s.Target);
+
+        if (notesLangTitle != null) notesLangTitle.Text = L.T("纪要输出语言");
+        if (notesLangValue != null)
+            notesLangValue.Text = s.NotesLanguage == "auto" ? L.T("跟字幕一致") : Languages.TargetName(s.NotesLanguage);
+
+        if (translatorTitle != null) translatorTitle.Text = L.T("翻译源");
+        if (translatorSub != null)
+            translatorSub.Text = L.T("正在说的话用它即时翻译。免费翻译不用注册，选「自动」时哪个能连上用哪个；选「AI 大模型」更准但更耗额度，没接入时改用免费翻译。说完的整句，接入了大模型就由大模型翻译。");
+        if (translatorValue != null) translatorValue.Text = MachineTranslatorLabel(s.MachineTranslator);
+        if (floatingSubTitle != null) floatingSubTitle.Text = L.T("悬浮双语字幕条");
+        if (floatingSubSub != null)
+            floatingSubSub.Text = L.T("开会或看外语视频时，在屏幕顶层悬浮显示可拖动的双语字幕条（需授予悬浮窗权限）");
+        if (floatingOpacityTitle != null) floatingOpacityTitle.Text = L.T("悬浮字幕不透明度");
+        if (floatingOpacitySub != null)
+            floatingOpacitySub.Text = L.T("调整悬浮字幕条的整体透明度，方便透视查看背后的视频或会议画面");
+        if (floatingOpacityValue != null)
+            floatingOpacityValue.Text = $"{Math.Round(AppSettings.ClampOpacity(s.OverlayOpacity) * 100):0}%";
+
+        if (liveNotesTitle != null) liveNotesTitle.Text = L.T("开会时实时整理纪要");
+        if (liveNotesSub != null)
+            liveNotesSub.Text = L.T("这里设置默认值。每次可在「会前配置」单独调整，实时重点需按场开启。");
+        if (View?.FindViewById<TextView>(Resource.Id.settingsNotesInterval) is { } notesRow)
+        {
+            notesRow.Text = L.T("纪要更新间隔") + "  ·  " + L.F("{0} 秒", s.NotesIntervalSeconds) + "  ▾";
+            notesRow.Enabled = s.LiveNotes;
+            notesRow.SetTextColor(new Color(s.LiveNotes ? ColorPrimary : ColorMuted));
+        }
+        if (View?.FindViewById<TextView>(Resource.Id.settingsFocusInterval) is { } focusRow)
+            focusRow.Text = L.T("实时重点更新间隔") + "  ·  " + L.F("{0} 秒", s.FocusIntervalSeconds) + "  ▾";
+        if (speakerVoicesTitle != null) speakerVoicesTitle.Text = L.T("按声音区分不同发言人（发言人 1、发言人 2…）");
+        if (speakerVoicesSub != null)
+            speakerVoicesSub.Text = L.T("同一个声音说过两句后开始编号（之前的句子会一起补上）；太短的话（如“嗯”“好的”）不计入。");
+        if (redoSpeakersTitle != null) redoSpeakersTitle.Text = L.T("会议结束后，用整场录音重新校对发言人");
+        if (redoSpeakersSub != null)
+            redoSpeakersSub.Text = L.T("开会时只能根据已经听到的声音判断，开头几分钟和抢话容易分错；会后会拿整场的声音重新核对一遍，并更新纪要。录音只临时存在本机，校对完立即删除。");
+        if (keepAudioTitle != null) keepAudioTitle.Text = L.T("会后保留本机录音");
+        if (keepAudioSub != null)
+            keepAudioSub.Text = L.T("默认关闭；开启后仅保存在本机并按期自动清理，永不参与云同步。");
+
+        if (speakerDisplayTitle != null) speakerDisplayTitle.Text = L.T("发言人显示");
+        if (speakerDisplaySub != null)
+            speakerDisplaySub.Text = L.T("选择逐字稿、纪要和导出文件中发言人的显示方式；单场会议也可在详情页单独切换。");
+        if (speakerDisplayValue != null) speakerDisplayValue.Text = SpeakerDisplayLabel(s.SpeakerDisplay);
+
+        if (speakerKeywordsTitle != null) speakerKeywordsTitle.Text = L.T("姓名识别触发词");
+        if (speakerKeywordsSub != null)
+            speakerKeywordsSub.Text = L.T("对话中出现这些词时，会更快触发 AI 识别发言人姓名，并将其作为提取线索。");
+        if (speakerKeywordsValue != null)
+            speakerKeywordsValue.Text = L.F("{0} 个触发词", SpeakerNameGuess.EffectiveKeywords(s.SpeakerNameKeywords).Count);
+
+        if (voiceLibraryTitle != null) voiceLibraryTitle.Text = L.T("声纹库管理");
+        if (voiceLibrarySub != null)
+            voiceLibrarySub.Text = L.T("仅存声纹特征向量，不保留录音；跨会议自动认出老面孔");
+        if (voiceLibraryValue != null)
+            voiceLibraryValue.Text = L.F("{0} 人", Model.Voices.Count);
+
+        suppressEvents = true;
+        if (liveNotesSwitch != null) liveNotesSwitch.Checked = s.LiveNotes;
+        if (speakerVoicesSwitch != null) speakerVoicesSwitch.Checked = s.SpeakerVoices;
+        if (redoSpeakersSwitch != null) redoSpeakersSwitch.Checked = s.RedoSpeakers;
+        if (keepAudioSwitch != null) keepAudioSwitch.Checked = s.KeepAudio;
+        if (floatingSubSwitch != null) floatingSubSwitch.Checked = s.AndroidFloatingSubtitles && FloatingSubtitleOverlay.HasOverlayPermission(ctx);
+        if (mirrorSwitch != null) mirrorSwitch.Checked = s.ChinaMirror;
+        suppressEvents = false;
+
+        if (silenceEndTitle != null) silenceEndTitle.Text = L.T("静音自动结束");
+        if (silenceEndValue != null) silenceEndValue.Text = SilenceModeLabel(s.SilenceEnd);
+
+        var silenceEnabled = s.SilenceEnd != MeetingEndWatch.Silence.Off;
+        if (silenceMinutesTitle != null)
+        {
+            silenceMinutesTitle.Text = L.T("没人说话超过");
+            silenceMinutesTitle.SetTextColor(new Color(silenceEnabled ? ColorInk : ColorFaint));
+        }
+        if (silenceMinutesValue != null)
+        {
+            silenceMinutesValue.Text = L.F("{0} 分钟", s.SilenceMinutes);
+            silenceMinutesValue.SetTextColor(new Color(silenceEnabled ? ColorPrimary : ColorFaint));
+        }
+        if (rowSilenceMinutes != null)
+        {
+            rowSilenceMinutes.Enabled = silenceEnabled;
+            rowSilenceMinutes.Alpha = silenceEnabled ? 1f : 0.55f;
+        }
+
+        if (modelsTitle != null) modelsTitle.Text = L.T("语音识别模型");
+        var activeAsr = Model.ActiveAsrModel;
+        var activeInfo = AsrModels.InfoOf(activeAsr);
+        var useRemoteAsr = Model.Settings.UseRemoteAsr;
+        var remotePreset = RemoteAsrPresets.Find(Model.Settings.RemoteAsr.Provider);
+        var modelsReady = Model.ModelsReady;
+        if (modelsSub != null)
+        {
+            modelsSub.Text = useRemoteAsr
+                ? L.F("当前模型：远程 · {0}", L.T(remotePreset.NameKey))
+                : modelsReady
+                    ? L.F("当前模型：{0}", L.T(activeInfo.NameKey))
+                    : L.T("选择本机语音识别模型");
+        }
+        if (modelsBadge != null)
+        {
+            ApplyBadge(
+                modelsBadge,
+                modelsReady
+                    ? (useRemoteAsr ? L.T("✓ 远程已就绪") : L.T("✓ 模型已就绪"))
+                    : (useRemoteAsr ? L.T("待配置") : L.T("尚未下载")),
+                modelsReady ? ColorOnAir : ColorWarn,
+                modelsReady ? ColorOnAirSoft : ColorWarnSoft,
+                dp);
+        }
+
+        if (mirrorTitle != null) mirrorTitle.Text = L.T("中国加速通道");
+        if (mirrorSub != null) mirrorSub.Text = L.T("优先通过国内镜像高速下载模型，失败时自动回退官方源");
+
+        if (batteryTitle != null) batteryTitle.Text = L.T("后台运行与电池优化");
+        var isIgnoringBattery = IsIgnoringBatteryOptimizations(ctx);
+        if (batterySub != null)
+        {
+            batterySub.Text = isIgnoringBattery
+                ? L.T("后台录音与息屏识别不易被系统中断")
+                : L.T("允许后台运行并忽略电池优化，避免锁屏或国产系统中断录音");
+        }
+        if (batteryBadge != null)
+        {
+            ApplyBadge(
+                batteryBadge,
+                isIgnoringBattery ? L.T("已忽略电池优化") : L.T("去设置"),
+                isIgnoringBattery ? ColorOnAir : ColorPrimary,
+                isIgnoringBattery ? ColorOnAirSoft : ColorPrimarySoft,
+                dp);
+        }
+
+        if (exportLogTitle != null) exportLogTitle.Text = L.T("导出调试日志");
+        if (exportLogSub != null) exportLogSub.Text = L.T("分享脱敏运行日志（不含转写文本与密钥）");
+
+        var updater = Model.Updates;
+        if (updateTitle != null) updateTitle.Text = L.T("版本与更新");
+        if (updateSub != null)
+        {
+            var status = updater.Status;
+            updateSub.Text = string.IsNullOrWhiteSpace(status)
+                ? $"v{updater.CurrentVersion}"
+                : $"v{updater.CurrentVersion} · {status}";
+        }
+        if (updateBadge != null)
+        {
+            if (updater.Available is { } found)
+            {
+                ApplyBadge(updateBadge, $"v{found.Version}", ColorOnAir, ColorOnAirSoft, dp);
+            }
+            else if (updater.IsChecking)
+            {
+                ApplyBadge(updateBadge, L.T("正在检查更新…"), ColorPrimary, ColorPrimarySoft, dp);
+            }
+            else
+            {
+                ApplyBadge(updateBadge, L.T("检查更新"), ColorPrimary, ColorPrimarySoft, dp);
+            }
+        }
+
+        if (githubTitle != null) githubTitle.Text = L.T("GitHub 项目仓库");
+        if (githubSub != null) githubSub.Text = ReleaseCheck.RepoUrl.Replace("https://", "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // MARK: Actions & Pickers
+
+    private void OnGlossaryClicked()
+    {
+        if (!IsAlive()) return;
+        StartActivity(GlossaryActivity.CreateIntent(RequireContext()));
+    }
+
+    private void ShowFloatingOpacityDialog()
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        var original = AppSettings.ClampOpacity(Model.Settings.OverlayOpacity);
+        var currentPct = (int)Math.Round(original * 100);
+        const int minPct = 35;
+
+        var dp = ctx.Resources!.DisplayMetrics!.Density;
+        int Dp(float v) => (int)Math.Round(v * dp);
+
+        var wrap = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        wrap.SetPadding(Dp(24), Dp(14), Dp(24), Dp(6));
+
+        var desc = new TextView(ctx)
+        {
+            Text = L.T("调整悬浮字幕条的整体透明度，方便透视查看背后的视频或会议画面"),
+            TextSize = 13f,
+        };
+        desc.SetTextColor(new Color(ColorMuted));
+        wrap.AddView(desc);
+
+        var valLabel = new TextView(ctx)
+        {
+            Text = $"{currentPct}%",
+            TextSize = 22f,
+            Gravity = GravityFlags.CenterHorizontal,
+        };
+        valLabel.SetTypeface(null, TypefaceStyle.Bold);
+        valLabel.SetTextColor(new Color(ColorPrimary));
+        var valLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        valLp.SetMargins(0, Dp(14), 0, Dp(8));
+        valLabel.LayoutParameters = valLp;
+        wrap.AddView(valLabel);
+
+        var seek = new SeekBar(ctx)
+        {
+            Max = 100 - minPct,
+            Progress = Math.Clamp(currentPct - minPct, 0, 100 - minPct),
+        };
+        seek.ProgressChanged += (_, e) =>
+        {
+            var pct = minPct + e.Progress;
+            valLabel.Text = $"{pct}%";
+            Model.Settings.OverlayOpacity = AppSettings.ClampOpacity(pct / 100.0);
+            FloatingSubtitleOverlay.Refresh();
+        };
+        wrap.AddView(seek);
+
+        activeDialog?.Dismiss();
+        activeDialog = new MaterialAlertDialogBuilder(ctx)
+            .SetTitle(L.T("悬浮字幕不透明度"))!
+            .SetView(wrap)!
+            .SetNegativeButton(L.T("取消"), (_, _) =>
+            {
+                Model.Settings.OverlayOpacity = original;
+                FloatingSubtitleOverlay.Refresh();
+            })!
+            .SetPositiveButton(L.T("保存"), (_, _) =>
+            {
+                var pct = minPct + seek.Progress;
+                Model.Settings.OverlayOpacity = AppSettings.ClampOpacity(pct / 100.0);
+                Model.SaveSettings();
+                FloatingSubtitleOverlay.Refresh();
+                RefreshAll();
+            })!
+            .Show();
+    }
+
+    private void PromptOverlayPermission()
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        activeDialog?.Dismiss();
+        activeDialog = new MaterialAlertDialogBuilder(ctx)
+            .SetTitle(L.T("需要悬浮窗权限"))!
+            .SetMessage(L.T("开启悬浮双语字幕条需要允许「拾声」显示在其他应用上层。授权后返回再打开此开关即可。"))!
+            .SetNegativeButton(L.T("取消"), (_, _) => { })!
+            .SetPositiveButton(L.T("去授权"), (_, _) =>
+            {
+                try
+                {
+                    var intent = new Intent(
+                        global::Android.Provider.Settings.ActionManageOverlayPermission,
+                        global::Android.Net.Uri.Parse($"package:{ctx.PackageName}"));
+                    StartActivity(intent);
+                }
+                catch
+                {
+                    Toast.MakeText(ctx, L.T("请在系统设置里手动开启悬浮窗权限"), ToastLength.Long)?.Show();
+                }
+            })!
+            .Create();
+        activeDialog.Show();
+    }
+
+    private void ShowVoiceLibraryDialog()
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        var profiles = Model.Voices.Profiles.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        activeDialog?.Dismiss();
+
+        if (profiles.Count == 0)
+        {
+            activeDialog = new MaterialAlertDialogBuilder(ctx)
+                .SetTitle(L.T("声纹库管理"))!
+                .SetMessage(L.T("还没有记住任何发言人声纹。在会议里给发言人起名后点「记住声纹」，以后开会即可自动认出。"))!
+                .SetPositiveButton(L.T("知道了"), (_, _) => { })!
+                .Create();
+            activeDialog.Show();
+            return;
+        }
+
+        var items = profiles.Select(p => $"{p.Name}  ·  {L.F("已学习 {0} 次发言", p.Samples)}").ToArray();
+        activeDialog = new MaterialAlertDialogBuilder(ctx)
+            .SetTitle(L.F("声纹库（{0}）", profiles.Count))!
+            .SetItems(items, (_, args) =>
+            {
+                if (args.Which < 0 || args.Which >= profiles.Count) return;
+                ShowVoiceProfileActionsDialog(profiles[args.Which]);
+            })!
+            .SetNegativeButton(L.T("关闭"), (_, _) => { })!
+            .Create();
+        activeDialog.Show();
+    }
+
+    private void ShowVoiceProfileActionsDialog(VoiceProfile picked)
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        var dp = Resources.DisplayMetrics!.Density;
+        var body = new LinearLayout(ctx) { Orientation = global::Android.Widget.Orientation.Vertical };
+        body.SetPadding((int)(20 * dp), (int)(10 * dp), (int)(20 * dp), (int)(4 * dp));
+
+        var input = new EditText(ctx)
+        {
+            Text = picked.Name,
+            Hint = L.T("例如：张三、Daniel"),
+            TextSize = 14.5f,
+        };
+        input.SetSingleLine(true);
+        input.SetSelectAllOnFocus(true);
+        body.AddView(input);
+
+        var meta = new TextView(ctx)
+        {
+            Text = L.F("已学习 {0} 次发言", picked.Samples),
+            TextSize = 12f,
+        };
+        meta.SetTextColor(new Color(ColorMuted));
+        meta.SetPadding(0, (int)(6 * dp), 0, 0);
+        body.AddView(meta);
+
+        activeDialog?.Dismiss();
+        activeDialog = new MaterialAlertDialogBuilder(ctx)
+            .SetTitle(picked.Name)!
+            .SetView(body)!
+            .SetPositiveButton(L.T("保存"), (_, _) =>
+            {
+                var next = input.Text?.Trim() ?? "";
+                if (next.Length > 0 && next != picked.Name)
+                {
+                    Model.Voices.Rename(picked.Id, next);
+                    RefreshAll();
+                }
+            })!
+            .SetNeutralButton(L.T("移除声纹"), (_, _) =>
+            {
+                new MaterialAlertDialogBuilder(ctx)
+                    .SetTitle(L.T("移除声纹"))!
+                    .SetMessage(L.F("确定移除「{0}」的声纹记录吗？移除后下次开会将不再自动识别。", picked.Name))!
+                    .SetPositiveButton(L.T("移除"), (_, _) =>
+                    {
+                        Model.Voices.Remove(picked.Id);
+                        RefreshAll();
+                    })!
+                    .SetNegativeButton(L.T("取消"), (_, _) => { })!
+                    .Show();
+            })!
+            .SetNegativeButton(L.T("取消"), (_, _) => { })!
+            .Create();
+        activeDialog.Show();
+    }
+
+    private void ShowUiLanguagePicker()
+    {
+        var choices = new (string Code, string Label)[]
+        {
+            ("auto", L.T("跟随系统")),
+            ("zh-CN", "简体中文"),
+            ("zh-TW", "繁體中文"),
+            ("en", "English"),
+            ("ja", "日本語"),
+            ("ko", "한국어"),
+        };
+
+        ShowChoiceDialog(L.T("界面语言"), choices, Model.Settings.UiLanguage, code =>
+        {
+            Model.Settings.UiLanguage = code;
+            var resolved = code == "auto"
+                ? L.Resolve(code, AndroidAppModel.SystemLanguages().FirstOrDefault())
+                : code;
+            L.SetLanguage(resolved);
+            Model.SaveSettings();
+            RefreshAll();
+        });
+    }
+
+    private void ShowThemePicker()
+    {
+        var choices = new (string Code, string Label)[]
+        {
+            ("System", L.T("跟随系统")),
+            ("Light", L.T("浅色")),
+            ("Dark", L.T("深色")),
+        };
+
+        ShowChoiceDialog(L.T("外观主题"), choices, Model.Settings.Theme.ToString(), code =>
+        {
+            if (Enum.TryParse<ThemeMode>(code, out var mode))
+            {
+                Model.Settings.Theme = mode;
+                Model.SaveSettings();
+                AndroidTheme.Apply(mode);
+                FloatingSubtitleOverlay.RefreshTheme();
+                RefreshAll();
+            }
+        });
+    }
+
+    private void ShowTargetLanguagePicker()
+    {
+        var choices = new List<(string Code, string Label)>(1 + Languages.Target.Length)
+        {
+            ("auto", L.T("自动")),
+        };
+        choices.AddRange(Languages.Target.Select(l => (l.Code, l.Name)));
+
+        ShowChoiceDialog(L.T("字幕目标语言"), choices, Model.Settings.Target, code =>
+        {
+            Model.Settings.Target = code;
+            Model.SaveSettings();
+        });
+    }
+
+    private void PickInterval(bool focus)
+    {
+        var s = Model.Settings;
+        var options = focus ? MeetingUpdates.FocusIntervals : MeetingUpdates.NotesIntervals;
+        ShowChoiceDialog(focus ? L.T("实时重点更新间隔") : L.T("纪要更新间隔"),
+            options.Select(n => (n.ToString(), L.F("{0} 秒", n))).ToArray(),
+            (focus ? s.FocusIntervalSeconds : s.NotesIntervalSeconds).ToString(), value =>
+            {
+                var seconds = int.Parse(value);
+                SaveIntervals(s.LiveNotes, focus ? seconds : s.FocusIntervalSeconds,
+                    focus ? s.NotesIntervalSeconds : seconds);
+            });
+    }
+
+    private void SaveIntervals(bool live, int focus, int notes)
+    {
+        if (!Model.Settings.TrySaveLiveUpdates(live, focus, notes))
+            ShowToast(L.T("无法保存设置，请检查磁盘空间和权限。"));
+        RefreshAll();
+    }
+
+    private void ShowNotesLanguagePicker()
+    {
+        var choices = new List<(string Code, string Label)>(1 + Languages.Target.Length)
+        {
+            ("auto", L.T("跟字幕一致")),
+        };
+        choices.AddRange(Languages.Target.Select(l => (l.Code, l.Name)));
+
+        ShowChoiceDialog(L.T("纪要输出语言"), choices, Model.Settings.NotesLanguage, code =>
+        {
+            Model.Settings.NotesLanguage = code;
+            Model.SaveSettings();
+        });
+    }
+
+    private void ShowTranslatorPicker()
+    {
+        var choices = new List<(string Id, string Label)>
+        {
+            (MachineTranslators.Auto, L.T("自动（推荐）")),
+            (MachineTranslators.Ai, L.T("AI 大模型")),
+        };
+        choices.AddRange(MachineTranslators.All.Select(e => (e.Id, L.T(e.Name))));
+
+        ShowChoiceDialog(L.T("翻译源"), choices, Model.Settings.MachineTranslator, id =>
+        {
+            Model.Settings.MachineTranslator = id;
+            Model.SaveSettings();
+        });
+    }
+
+    private static string SpeakerDisplayLabel(SpeakerDisplayMode mode) => mode switch
+    {
+        SpeakerDisplayMode.NameWithNumber => L.T("姓名（编号）"),
+        SpeakerDisplayMode.NumberOnly => L.T("仅编号（匿名）"),
+        _ => L.T("仅姓名"),
+    };
+
+    private void ShowSpeakerDisplayPicker()
+    {
+        var choices = new (string Value, string Label)[]
+        {
+            (nameof(SpeakerDisplayMode.Name), L.T("仅姓名")),
+            (nameof(SpeakerDisplayMode.NameWithNumber), L.T("姓名（编号）")),
+            (nameof(SpeakerDisplayMode.NumberOnly), L.T("仅编号（匿名）")),
+        };
+
+        ShowChoiceDialog(L.T("发言人显示"), choices, Model.Settings.SpeakerDisplay.ToString(), value =>
+        {
+            if (Enum.TryParse<SpeakerDisplayMode>(value, out var mode))
+            {
+                Model.Settings.SpeakerDisplay = mode;
+                Model.SaveSettings();
+            }
+        });
+    }
+
+    private void ShowSpeakerKeywordsDialog()
+    {
+        if (!IsAlive()) return;
+        activeDialog?.Dismiss();
+
+        var ctx = RequireContext();
+        var dp = Resources.DisplayMetrics!.Density;
+        var items = SpeakerNameGuess.EffectiveKeywords(Model.Settings.SpeakerNameKeywords).ToList();
+
+        var body = new LinearLayout(ctx) { Orientation = global::Android.Widget.Orientation.Vertical };
+        body.SetPadding((int)(20 * dp), (int)(8 * dp), (int)(20 * dp), (int)(4 * dp));
+
+        var helper = new TextView(ctx)
+        {
+            Text = L.T("对话中出现这些词时，会更快触发 AI 识别发言人姓名，并将其作为提取线索。"),
+            TextSize = 12.5f,
+        };
+        helper.SetTextColor(new Color(ColorMuted));
+        helper.SetLineSpacing(0f, 1.3f);
+        helper.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            BottomMargin = (int)(10 * dp),
+        };
+        body.AddView(helper);
+
+        // Input row + Add button
+        var addRow = new LinearLayout(ctx) { Orientation = global::Android.Widget.Orientation.Horizontal };
+        addRow.SetGravity(GravityFlags.CenterVertical);
+        addRow.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            BottomMargin = (int)(12 * dp),
+        };
+
+        var inputLayout = new Google.Android.Material.TextField.TextInputLayout(ctx)
+        {
+            Hint = L.T("输入触发词，如：有请、总、老师"),
+            BoxBackgroundMode = Google.Android.Material.TextField.TextInputLayout.BoxBackgroundOutline,
+            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f),
+        };
+        inputLayout.SetBoxCornerRadii(10 * dp, 10 * dp, 10 * dp, 10 * dp);
+
+        var input = new Google.Android.Material.TextField.TextInputEditText(inputLayout.Context!)
+        {
+            InputType = global::Android.Text.InputTypes.ClassText,
+        };
+        input.SetSingleLine(true);
+        inputLayout.AddView(input);
+        addRow.AddView(inputLayout);
+
+        var addBtn = new Google.Android.Material.Button.MaterialButton(ctx)
+        {
+            Text = L.T("添加"),
+            TextSize = 13f,
+            CornerRadius = (int)(10 * dp),
+            InsetTop = 0,
+            InsetBottom = 0,
+        };
+        addBtn.SetMinWidth(0);
+        addBtn.SetMinimumWidth(0);
+        addBtn.SetPadding((int)(14 * dp), (int)(10 * dp), (int)(14 * dp), (int)(10 * dp));
+        addBtn.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+        {
+            LeftMargin = (int)(8 * dp),
+        };
+        addRow.AddView(addBtn);
+        body.AddView(addRow);
+
+        var chipsScroll = new ScrollView(ctx)
+        {
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, (int)(190 * dp)),
+        };
+        var chipsContainer = new LinearLayout(ctx) { Orientation = global::Android.Widget.Orientation.Vertical };
+        var boxBg = LiveNotesViewBuilder.MakeRounded(ColorGround, 12 * dp);
+        boxBg.SetStroke((int)Math.Max(1, dp), new Android.Graphics.Color(AndroidTheme.ColorOf(ctx, Resource.Color.flora_line)));
+        chipsScroll.Background = boxBg;
+        chipsScroll.SetPadding((int)(10 * dp), (int)(10 * dp), (int)(10 * dp), (int)(10 * dp));
+        chipsScroll.AddView(chipsContainer);
+        body.AddView(chipsScroll);
+
+        var maxWidthPx = Math.Max((int)(240 * dp), Resources.DisplayMetrics.WidthPixels - (int)(104 * dp));
+        var chipBgColor = ColorPrimarySoft;
+        var chipStrokeColor = AndroidTheme.ColorOf(ctx, Resource.Color.flora_primary_soft_border);
+        var chipTextColor = new Color(ColorInk);
+
+        void RenderChips()
+        {
+            chipsContainer.RemoveAllViews();
+            if (items.Count == 0)
+            {
+                var empty = new TextView(ctx)
+                {
+                    Text = L.T("暂无触发词，可在上方添加或点恢复默认"),
+                    TextSize = 12.5f,
+                    Gravity = GravityFlags.Center,
+                };
+                empty.SetTextColor(new Color(ColorFaint));
+                empty.SetPadding(0, (int)(24 * dp), 0, (int)(24 * dp));
+                chipsContainer.AddView(empty);
+                return;
+            }
+
+            var views = new List<View>(items.Count);
+            foreach (var word in items.ToList())
+            {
+                var kw = word;
+                var chip = new LinearLayout(ctx)
+                {
+                    Orientation = global::Android.Widget.Orientation.Horizontal,
+                    Clickable = true,
+                    Focusable = true,
+                };
+                chip.SetGravity(GravityFlags.CenterVertical);
+                var bg = LiveNotesViewBuilder.MakeRounded(chipBgColor, 14 * dp);
+                bg.SetStroke((int)Math.Max(1, dp), new Android.Graphics.Color(chipStrokeColor));
+                chip.Background = bg;
+                chip.SetPadding((int)(10 * dp), (int)(5 * dp), (int)(8 * dp), (int)(5 * dp));
+
+                var tv = new TextView(ctx) { Text = kw, TextSize = 12.5f };
+                tv.SetTextColor(chipTextColor);
+                tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+                tv.SetSingleLine(true);
+                chip.AddView(tv);
+
+                var del = new TextView(ctx) { Text = "  ×", TextSize = 13f };
+                del.SetTextColor(new Color(ColorMuted));
+                chip.AddView(del);
+
+                chip.Click += (_, _) =>
+                {
+                    items.Remove(kw);
+                    RenderChips();
+                };
+                views.Add(chip);
+            }
+
+            // Flow-wrap chips into horizontal rows.
+            LinearLayout? currentRow = null;
+            var rowWidth = 0;
+            var hGap = (int)(8 * dp);
+            var vGap = (int)(8 * dp);
+            var spec = View.MeasureSpec.MakeMeasureSpec(maxWidthPx, MeasureSpecMode.AtMost);
+            var hSpec = View.MeasureSpec.MakeMeasureSpec(0, MeasureSpecMode.Unspecified);
+            foreach (var v in views)
+            {
+                v.Measure(spec, hSpec);
+                var w = v.MeasuredWidth;
+                if (currentRow == null || (rowWidth > 0 && rowWidth + hGap + w > maxWidthPx))
+                {
+                    currentRow = new LinearLayout(ctx) { Orientation = global::Android.Widget.Orientation.Horizontal };
+                    currentRow.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+                    {
+                        BottomMargin = vGap,
+                    };
+                    chipsContainer.AddView(currentRow);
+                    rowWidth = 0;
+                }
+                var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+                {
+                    RightMargin = hGap,
+                };
+                v.LayoutParameters = lp;
+                currentRow.AddView(v);
+                rowWidth += w + hGap;
+            }
+        }
+
+        void AddFromInput()
+        {
+            var added = SpeakerNameGuess.ParseKeywords(input.Text ?? "");
+            if (added.Count == 0) return;
+            foreach (var kw in added)
+                if (!items.Any(x => string.Equals(x, kw, StringComparison.OrdinalIgnoreCase))) items.Add(kw);
+            input.Text = "";
+            RenderChips();
+        }
+
+        addBtn.Click += (_, _) => AddFromInput();
+        RenderChips();
+
+        var builder = new MaterialAlertDialogBuilder(ctx)
+            .SetTitle(L.T("姓名识别触发词"))!
+            .SetView(body)!
+            .SetNegativeButton(L.T("取消"), (_, _) => { })!
+            .SetNeutralButton(L.T("恢复默认"), (_, _) =>
+            {
+                Model.Settings.SpeakerNameKeywords = null;
+                Model.SaveSettings();
+                Model.Say(L.T("已恢复默认触发词"));
+            })!
+            .SetPositiveButton(L.T("保存"), (_, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(input.Text)) AddFromInput();
+                var isDefault = items.SequenceEqual(SpeakerNameGuess.DefaultKeywords, StringComparer.OrdinalIgnoreCase);
+                Model.Settings.SpeakerNameKeywords = isDefault ? null : items;
+                Model.SaveSettings();
+                Model.Say(isDefault ? L.T("已恢复默认触发词") : L.T("已保存触发词"));
+            })!;
+
+        activeDialog = builder.Create();
+        activeDialog.Show();
+    }
+
+    private void ShowSilenceEndPicker()
+    {
+        var choices = new (string Value, string Label)[]
+        {
+            (nameof(MeetingEndWatch.Silence.Prompt), L.T("先提醒再结束")),
+            (nameof(MeetingEndWatch.Silence.End), L.T("直接结束")),
+            (nameof(MeetingEndWatch.Silence.Off), L.T("不处理")),
+        };
+
+        ShowChoiceDialog(L.T("静音自动结束"), choices, Model.Settings.SilenceEnd.ToString(), value =>
+        {
+            if (Enum.TryParse<MeetingEndWatch.Silence>(value, out var mode))
+            {
+                Model.Settings.SilenceEnd = mode;
+                Model.SaveSettings();
+            }
+        });
+    }
+
+    private void ShowSilenceMinutesPicker()
+    {
+        if (Model.Settings.SilenceEnd == MeetingEndWatch.Silence.Off) return;
+        var choices = SilenceMinuteChoices
+            .Select(m => (m.ToString(), L.F("{0} 分钟", m)))
+            .ToArray();
+
+        ShowChoiceDialog(L.T("没人说话超过"), choices, Model.Settings.SilenceMinutes.ToString(), value =>
+        {
+            if (int.TryParse(value, out var minutes))
+            {
+                Model.Settings.SilenceMinutes = minutes;
+                Model.SaveSettings();
+            }
+        });
+    }
+
+    private void OnModelsClicked()
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        var dp = ctx.Resources!.DisplayMetrics!.Density;
+        int Dp(float v) => (int)Math.Round(v * dp);
+
+        AsrModel? downloading = null;
+        int downloadPct = 0;
+        CancellationTokenSource? downloadCts = null;
+        var remoteExpanded = Model.Settings.UseRemoteAsr;
+        var remoteTesting = false;
+        RemoteAsrFormView? inlineRemoteForm = null;
+        string? inlineRemoteStatus = null;
+        bool inlineRemoteStatusOk = false;
+
+        var scroll = new ScrollView(ctx);
+        var root = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        root.SetPadding(Dp(18), Dp(12), Dp(18), Dp(4));
+        scroll.AddView(root);
+
+        var busyHint = new TextView(ctx)
+        {
+            Text = L.T("结束当前会议后可切换或删除模型"),
+            TextSize = 12f,
+            Visibility = Model.IsListening ? ViewStates.Visible : ViewStates.Gone,
+        };
+        busyHint.SetTextColor(new Color(ColorWarn));
+        var busyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        busyLp.SetMargins(0, 0, 0, Dp(10));
+        busyHint.LayoutParameters = busyLp;
+        root.AddView(busyHint);
+
+        var cardsHost = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        root.AddView(cardsHost);
+
+        var recommendHint = new TextView(ctx)
+        {
+            Text = L.T("推荐：日常中/英/日/韩/粤会议请优先用 SenseVoice（标点全、速度最快）；遇到俄语、德语、法语等小语种时再切到 Whisper。"),
+            TextSize = 12f,
+        };
+        recommendHint.SetTextColor(new Color(ColorMuted));
+        var recLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        recLp.SetMargins(Dp(2), 0, Dp(2), Dp(6));
+        recommendHint.LayoutParameters = recLp;
+        root.AddView(recommendHint);
+
+        var langSection = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        var langLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        langLp.SetMargins(0, Dp(6), 0, 0);
+        langSection.LayoutParameters = langLp;
+        root.AddView(langSection);
+
+        void RenderDialog()
+        {
+            if (!IsAlive()) return;
+            var active = Model.ActiveAsrModel;
+            var useRemote = Model.Settings.UseRemoteAsr;
+            var busy = Model.IsListening;
+            busyHint.Visibility = busy ? ViewStates.Visible : ViewStates.Gone;
+            cardsHost.RemoveAllViews();
+
+            // Remote ASR card (inline expandable dropdown form — no nested dialogs)
+            {
+                var remoteCfg = Model.Settings.RemoteAsr;
+                var preset = RemoteAsrPresets.Find(remoteCfg.Provider);
+                var remoteCard = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+                var rBg = new Android.Graphics.Drawables.GradientDrawable();
+                rBg.SetColor(useRemote ? ColorPrimarySoft : AndroidTheme.ColorOf(ctx, Resource.Color.flora_surface));
+                rBg.SetCornerRadius(12f * dp);
+                rBg.SetStroke(Dp(useRemote ? 1.5f : 1f), new Color(useRemote ? ColorPrimary : AndroidTheme.ColorOf(ctx, Resource.Color.flora_line)));
+                remoteCard.Background = rBg;
+                remoteCard.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
+                var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                rLp.SetMargins(0, 0, 0, Dp(10));
+                remoteCard.LayoutParameters = rLp;
+
+                var rTitle = new TextView(ctx)
+                {
+                    Text = useRemote ? L.F("远程 ASR · {0}", L.T(preset.NameKey)) : L.T("远程 ASR"),
+                    TextSize = 14.5f,
+                };
+                rTitle.SetTextColor(new Color(ColorInk));
+                rTitle.SetTypeface(null, TypefaceStyle.Bold);
+                remoteCard.AddView(rTitle);
+
+                var rDesc = new TextView(ctx)
+                {
+                    Text = L.T("支持 DeepSeek ASR、硅基流动、Groq 及自建 OpenAI 兼容服务 · 极低本机 CPU 占用"),
+                    TextSize = 12f,
+                };
+                rDesc.SetTextColor(new Color(ColorMuted));
+                var rdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                rdLp.SetMargins(0, Dp(2), 0, Dp(8));
+                rDesc.LayoutParameters = rdLp;
+                remoteCard.AddView(rDesc);
+
+                var rRow = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+                rRow.SetGravity(GravityFlags.CenterVertical | GravityFlags.End);
+                rRow.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+
+                if (useRemote)
+                {
+                    var badge = new TextView(ctx) { Text = L.T("使用中"), TextSize = 12f };
+                    badge.SetTypeface(null, TypefaceStyle.Bold);
+                    badge.SetPadding(Dp(10), Dp(4), Dp(10), Dp(4));
+                    ApplyBadge(badge, L.T("使用中"), ColorPrimary, ColorPrimarySoft, dp);
+                    var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                    bLp.SetMargins(0, 0, Dp(8), 0);
+                    badge.LayoutParameters = bLp;
+                    rRow.AddView(badge);
+                }
+
+                var toggleBtn = new MaterialButton(ctx)
+                {
+                    Text = remoteExpanded ? L.T("收起配置") : (useRemote ? L.T("修改配置") : L.T("配置并启用")),
+                    TextSize = 12.5f,
+                    Enabled = !busy && downloading == null,
+                };
+                toggleBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(new Color(remoteExpanded || useRemote ? ColorPrimarySoft : ColorPrimary));
+                toggleBtn.SetTextColor(remoteExpanded || useRemote ? new Color(ColorPrimary) : Color.White);
+                toggleBtn.CornerRadius = Dp(8);
+                toggleBtn.Click += (_, _) =>
+                {
+                    remoteExpanded = !remoteExpanded;
+                    RenderDialog();
+                };
+                rRow.AddView(toggleBtn);
+                remoteCard.AddView(rRow);
+
+                if (remoteExpanded)
+                {
+                    inlineRemoteForm ??= new RemoteAsrFormView(ctx, remoteCfg, showFallbackSwitch: true, showPrivacyHint: true);
+                    if (inlineRemoteForm.Root.Parent is ViewGroup oldParent)
+                        oldParent.RemoveView(inlineRemoteForm.Root);
+                    var formLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                    formLp.SetMargins(0, Dp(8), 0, 0);
+                    inlineRemoteForm.Root.LayoutParameters = formLp;
+                    remoteCard.AddView(inlineRemoteForm.Root);
+
+                    var statusTv = new TextView(ctx)
+                    {
+                        Text = inlineRemoteStatus ?? "",
+                        TextSize = 12f,
+                        Visibility = string.IsNullOrEmpty(inlineRemoteStatus) ? ViewStates.Gone : ViewStates.Visible,
+                    };
+                    statusTv.SetTextColor(new Color(inlineRemoteStatusOk ? ColorOnAir : ColorDanger));
+                    var stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                    stLp.SetMargins(0, Dp(6), 0, Dp(4));
+                    statusTv.LayoutParameters = stLp;
+                    remoteCard.AddView(statusTv);
+
+                    var btnRow = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+                    btnRow.SetGravity(GravityFlags.CenterVertical | GravityFlags.End);
+                    var brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                    brLp.SetMargins(0, Dp(6), 0, 0);
+                    btnRow.LayoutParameters = brLp;
+
+                    var testBtn = new MaterialButton(ctx)
+                    {
+                        Text = L.T("测试连接"),
+                        TextSize = 12.5f,
+                        Enabled = !remoteTesting,
+                    };
+                    testBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(new Color(ColorPrimarySoft));
+                    testBtn.SetTextColor(new Color(ColorPrimary));
+                    testBtn.CornerRadius = Dp(8);
+                    var tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                    tbLp.SetMargins(0, 0, Dp(8), 0);
+                    testBtn.LayoutParameters = tbLp;
+                    testBtn.Click += async (_, _) =>
+                    {
+                        if (remoteTesting || inlineRemoteForm == null) return;
+                        remoteTesting = true;
+                        testBtn.Enabled = false;
+                        statusTv.Visibility = ViewStates.Visible;
+                        statusTv.SetTextColor(new Color(ColorMuted));
+                        statusTv.Text = L.T("正在测试连接…");
+                        try
+                        {
+                            var res = await RemoteAsrRecognizer.TestConnectionAsync(inlineRemoteForm.CollectSettings(), inlineRemoteForm.EffectiveApiKey());
+                            if (!IsAlive()) return;
+                            inlineRemoteStatus = res.Message;
+                            inlineRemoteStatusOk = res.Ok;
+                            statusTv.SetTextColor(new Color(res.Ok ? ColorOnAir : ColorDanger));
+                            statusTv.Text = res.Message;
+                        }
+                        finally
+                        {
+                            remoteTesting = false;
+                            if (IsAlive()) testBtn.Enabled = true;
+                        }
+                    };
+                    btnRow.AddView(testBtn);
+
+                    var saveBtn = new MaterialButton(ctx)
+                    {
+                        Text = L.T("保存并应用"),
+                        TextSize = 12.5f,
+                        Enabled = !busy && !remoteTesting,
+                    };
+                    saveBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(new Color(ColorPrimary));
+                    saveBtn.SetTextColor(Color.White);
+                    saveBtn.CornerRadius = Dp(8);
+                    saveBtn.Click += async (_, _) =>
+                    {
+                        if (inlineRemoteForm == null) return;
+                        if (Model.IsListening) { ShowToast(L.T("结束当前会议后可切换或删除模型")); return; }
+                        var cfg = inlineRemoteForm.CollectSettings();
+                        if (!cfg.HasValidEndpoint())
+                        {
+                            inlineRemoteStatus = L.T("请输入有效的远程 ASR 接口地址");
+                            inlineRemoteStatusOk = false;
+                            statusTv.Visibility = ViewStates.Visible;
+                            statusTv.SetTextColor(new Color(ColorDanger));
+                            statusTv.Text = inlineRemoteStatus;
+                            return;
+                        }
+                        var pickedPreset = RemoteAsrPresets.Find(cfg.Provider);
+                        if (pickedPreset.RequiresKey && string.IsNullOrWhiteSpace(inlineRemoteForm.EffectiveApiKey()))
+                        {
+                            inlineRemoteStatus = L.T("请先填写远程 ASR 的 API Key");
+                            inlineRemoteStatusOk = false;
+                            statusTv.Visibility = ViewStates.Visible;
+                            statusTv.SetTextColor(new Color(ColorDanger));
+                            statusTv.Text = inlineRemoteStatus;
+                            return;
+                        }
+
+                        saveBtn.Enabled = false;
+                        statusTv.Visibility = ViewStates.Visible;
+                        statusTv.SetTextColor(new Color(ColorMuted));
+                        statusTv.Text = L.T("正在保存并应用…");
+                        try
+                        {
+                            var typed = inlineRemoteForm.TypedApiKey;
+                            var touchKey = inlineRemoteForm.KeyDirty && (typed.Length > 0 || !pickedPreset.RequiresKey);
+                            var ok = await Model.ApplyRemoteAsrSettingsAsync(useRemote: true, cfg, typed, apiKeyTouched: touchKey);
+                            if (!IsAlive()) return;
+                            if (ok)
+                            {
+                                inlineRemoteForm.ClearTypedKeyAfterSave();
+                                inlineRemoteStatus = L.T("已启用远程 ASR");
+                                inlineRemoteStatusOk = true;
+                                ShowToast(L.F("已切换为远程 ASR：{0}", L.T(pickedPreset.NameKey)));
+                                RenderDialog();
+                                RefreshAll();
+                            }
+                            else
+                            {
+                                saveBtn.Enabled = true;
+                            }
+                        }
+                        catch
+                        {
+                            if (IsAlive()) saveBtn.Enabled = true;
+                        }
+                    };
+                    btnRow.AddView(saveBtn);
+                    remoteCard.AddView(btnRow);
+                }
+
+                cardsHost.AddView(remoteCard);
+            }
+
+            if (!useRemote)
+            {
+                var refineCard = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+                var rfBg = new Android.Graphics.Drawables.GradientDrawable();
+                rfBg.SetColor(ColorGround);
+                rfBg.SetCornerRadius(12f * dp);
+                rfBg.SetStroke(Dp(1), new Color(AndroidTheme.ColorOf(ctx, Resource.Color.flora_line)));
+                refineCard.Background = rfBg;
+                refineCard.SetPadding(Dp(14), Dp(10), Dp(14), Dp(10));
+                var rfLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                rfLp.SetMargins(0, 0, 0, Dp(10));
+                refineCard.LayoutParameters = rfLp;
+
+                var rfSwitch = new Google.Android.Material.MaterialSwitch.MaterialSwitch(ctx)
+                {
+                    Text = L.T("本地识别后用远程 ASR 后台精修"),
+                    TextSize = 13.5f,
+                    Checked = Model.Settings.RefineWithRemoteAsr,
+                };
+                rfSwitch.SetTextColor(new Color(ColorInk));
+                rfSwitch.SetTypeface(null, TypefaceStyle.Bold);
+                rfSwitch.CheckedChange += (_, args) =>
+                {
+                    Model.Settings.RefineWithRemoteAsr = args.IsChecked;
+                    Model.SaveSettings();
+                    if (args.IsChecked && !Model.Settings.RemoteAsr.IsConfigured())
+                        remoteExpanded = true;
+                    RenderDialog();
+                };
+                refineCard.AddView(rfSwitch);
+
+                var rfDesc = new TextView(ctx)
+                {
+                    Text = L.T("保持本地低延迟出字，每句说完后在后台交由远程 ASR 复核纠错，并同步更新译文、发言人识别与纪要。"),
+                    TextSize = 11.5f,
+                };
+                rfDesc.SetTextColor(new Color(ColorMuted));
+                var rfdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                rfdLp.SetMargins(0, Dp(4), 0, 0);
+                rfDesc.LayoutParameters = rfdLp;
+                refineCard.AddView(rfDesc);
+
+                if (Model.Settings.RefineWithRemoteAsr)
+                {
+                    var configured = Model.Settings.RemoteAsr.IsConfigured();
+                    var preset = RemoteAsrPresets.Find(Model.Settings.RemoteAsr.Provider);
+                    var rfStatus = new TextView(ctx)
+                    {
+                        Text = configured
+                            ? L.F("✓ 将在后台使用 {0} 进行精修复核", L.T(preset.NameKey))
+                            : L.T("尚未配置远程 ASR，请先在上方填写服务商与 API Key"),
+                        TextSize = 11.5f,
+                    };
+                    rfStatus.SetTextColor(new Color(configured ? ColorOnAir : ColorWarn));
+                    var rfsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                    rfsLp.SetMargins(0, Dp(4), 0, 0);
+                    rfStatus.LayoutParameters = rfsLp;
+                    refineCard.AddView(rfStatus);
+                }
+
+                cardsHost.AddView(refineCard);
+            }
+
+            foreach (var info in AsrModels.All)
+            {
+                var isActive = !useRemote && info.Model == active;
+                var installed = Model.Models.IsReady(info.Model);
+                var isDl = downloading == info.Model;
+
+                var card = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+                var bg = new Android.Graphics.Drawables.GradientDrawable();
+                bg.SetColor(isActive ? ColorPrimarySoft : AndroidTheme.ColorOf(ctx, Resource.Color.flora_surface));
+                bg.SetCornerRadius(12f * dp);
+                bg.SetStroke(Dp(isActive ? 1.5f : 1f), new Color(isActive ? ColorPrimary : AndroidTheme.ColorOf(ctx, Resource.Color.flora_line)));
+                card.Background = bg;
+                card.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
+                var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                cLp.SetMargins(0, 0, 0, Dp(10));
+                card.LayoutParameters = cLp;
+
+                var title = new TextView(ctx) { Text = L.T(info.NameKey), TextSize = 14.5f };
+                title.SetTextColor(new Color(ColorInk));
+                title.SetTypeface(null, TypefaceStyle.Bold);
+                card.AddView(title);
+
+                var desc = new TextView(ctx) { Text = L.T(info.DescKey), TextSize = 12f };
+                desc.SetTextColor(new Color(ColorMuted));
+                var dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                dLp.SetMargins(0, Dp(2), 0, Dp(10));
+                desc.LayoutParameters = dLp;
+                card.AddView(desc);
+
+                if (isDl)
+                {
+                    var bar = new LinearProgressIndicator(ctx)
+                    {
+                        Max = 100,
+                        Progress = downloadPct,
+                    };
+                    bar.SetIndicatorColor(ColorPrimary);
+                    bar.TrackColor = ColorPrimarySoft;
+                    bar.TrackThickness = Dp(6);
+                    bar.TrackCornerRadius = Dp(3);
+                    card.AddView(bar);
+                }
+
+                var actionRow = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+                actionRow.SetGravity(GravityFlags.CenterVertical | GravityFlags.End);
+                var aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                if (isDl) aLp.SetMargins(0, Dp(8), 0, 0);
+                actionRow.LayoutParameters = aLp;
+
+                var target = info.Model;
+                if (isDl)
+                {
+                    var pctText = new TextView(ctx) { Text = L.F("下载中 {0}%", downloadPct), TextSize = 12f };
+                    pctText.SetTextColor(new Color(ColorPrimary));
+                    pctText.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                    actionRow.AddView(pctText);
+
+                    var cancelBtn = new MaterialButton(ctx, null, Android.Resource.Attribute.BorderlessButtonStyle)
+                    {
+                        Text = L.T("取消"),
+                        TextSize = 12.5f,
+                    };
+                    cancelBtn.SetTextColor(new Color(ColorMuted));
+                    cancelBtn.Click += (_, _) => downloadCts?.Cancel();
+                    actionRow.AddView(cancelBtn);
+                }
+                else if (isActive && installed)
+                {
+                    var badge = new TextView(ctx) { Text = L.T("使用中"), TextSize = 12f };
+                    badge.SetTypeface(null, TypefaceStyle.Bold);
+                    badge.SetPadding(Dp(10), Dp(4), Dp(10), Dp(4));
+                    ApplyBadge(badge, L.T("使用中"), ColorPrimary, ColorPrimarySoft, dp);
+                    actionRow.AddView(badge);
+                }
+                else if (installed)
+                {
+                    LayoutInflater.Inflate(Resource.Layout.model_actions, actionRow, true);
+                    var delBtn = actionRow.FindViewById<MaterialButton>(Resource.Id.modelDeleteBtn)!;
+                    var useBtn = actionRow.FindViewById<MaterialButton>(Resource.Id.modelSwitchBtn)!;
+                    delBtn.Text = L.T("删除");
+                    useBtn.Text = L.T("切换");
+                    delBtn.Enabled = useBtn.Enabled = !busy && downloading == null;
+                    delBtn.Click += (_, _) =>
+                    {
+                        if (Model.DeleteAsrModel(target))
+                        {
+                            ShowToast(L.F("已删除 {0}", L.T(info.NameKey)));
+                            RenderDialog();
+                            RefreshAll();
+                        }
+                    };
+                    useBtn.Click += async (_, _) =>
+                    {
+                        if (Model.IsListening) { ShowToast(L.T("结束当前会议后可切换或删除模型")); return; }
+                        var ok = await Model.SwitchAsrModelAsync(target);
+                        if (!IsAlive()) return;
+                        if (ok) ShowToast(L.F("已切换为 {0}", L.T(info.NameKey)));
+                        RenderDialog();
+                        RefreshAll();
+                    };
+                }
+                else
+                {
+                    var dlBtn = new MaterialButton(ctx)
+                    {
+                        Text = L.T("下载"),
+                        TextSize = 12.5f,
+                        Enabled = !busy && downloading == null,
+                    };
+                    dlBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(new Color(ColorPrimarySoft));
+                    dlBtn.SetTextColor(new Color(ColorPrimary));
+                    dlBtn.CornerRadius = Dp(8);
+                    dlBtn.Click += async (_, _) =>
+                    {
+                        if (Model.IsListening || downloading != null) return;
+                        downloading = target;
+                        downloadPct = 0;
+                        var cts = new CancellationTokenSource();
+                        downloadCts = cts;
+                        RenderDialog();
+                        var lastPct = -1;
+                        var progress = new Progress<(long Done, long Total)>(p =>
+                        {
+                            var pct = (int)Math.Clamp(p.Done * 100L / Math.Max(1, p.Total), 0, 100);
+                            if (pct == lastPct) return;
+                            lastPct = pct;
+                            Model.Ui(() =>
+                            {
+                                if (downloading != target || !IsAlive()) return;
+                                downloadPct = pct;
+                                RenderDialog();
+                            });
+                        });
+                        try
+                        {
+                            var preferChina = Model.Settings.ChinaMirror;
+                            await Task.Run(() => Model.Models.Download(target, progress, cts.Token, preferChina));
+                            if (!cts.IsCancellationRequested && IsAlive())
+                            {
+                                var ok = await Model.SwitchAsrModelAsync(target);
+                                if (ok) ShowToast(L.F("已切换为 {0}", L.T(info.NameKey)));
+                            }
+                        }
+                        catch (System.OperationCanceledException) { }
+                        catch (Exception ex)
+                        {
+                            if (IsAlive()) ShowToast(L.F("切换模型失败：{0}", ex.InnerException?.Message ?? ex.Message));
+                        }
+                        finally
+                        {
+                            if (ReferenceEquals(downloadCts, cts)) downloadCts = null;
+                            cts.Dispose();
+                            downloading = null;
+                            if (IsAlive())
+                            {
+                                RenderDialog();
+                                RefreshAll();
+                            }
+                        }
+                    };
+                    actionRow.AddView(dlBtn);
+                }
+
+                card.AddView(actionRow);
+                cardsHost.AddView(card);
+            }
+
+            langSection.RemoveAllViews();
+            if (AsrModels.IsWhisper(active))
+            {
+                var curCode = Model.Settings.AsrLanguage;
+                var curLang = Languages.WhisperSource.FirstOrDefault(l => l.Code == curCode) ?? Languages.WhisperSource[0];
+                var curLabel = curLang.Code == "auto" ? L.T(curLang.Name) : curLang.Name;
+
+                var langCard = new LinearLayout(ctx)
+                {
+                    Orientation = Orientation.Horizontal,
+                    Clickable = !busy && downloading == null,
+                    Focusable = !busy && downloading == null,
+                };
+                langCard.SetGravity(GravityFlags.CenterVertical);
+                var lBg = new Android.Graphics.Drawables.GradientDrawable();
+                lBg.SetColor(new Color(ColorGround));
+                lBg.SetCornerRadius(10f * dp);
+                langCard.Background = lBg;
+                langCard.SetPadding(Dp(14), Dp(11), Dp(14), Dp(11));
+
+                var langTitle = new TextView(ctx) { Text = L.T("识别语言"), TextSize = 14f };
+                langTitle.SetTextColor(new Color(ColorInk));
+                langTitle.SetTypeface(null, TypefaceStyle.Bold);
+                langTitle.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                langCard.AddView(langTitle);
+
+                var langVal = new TextView(ctx) { Text = curLabel + " ▾", TextSize = 13.5f };
+                langVal.SetTextColor(new Color(ColorPrimary));
+                langCard.AddView(langVal);
+
+                langCard.Click += (_, _) =>
+                {
+                    if (Model.IsListening || downloading != null) return;
+                    var labels = Languages.WhisperSource.Select(l => l.Code == "auto" ? L.T(l.Name) : l.Name).ToArray();
+                    var checkedIdx = Array.FindIndex(Languages.WhisperSource, l => l.Code == Model.Settings.AsrLanguage);
+                    if (checkedIdx < 0) checkedIdx = 0;
+                    new MaterialAlertDialogBuilder(ctx)
+                        .SetTitle(L.T("识别语言"))!
+                        .SetSingleChoiceItems(labels, checkedIdx, async (s, args) =>
+                        {
+                            (s as AndroidX.AppCompat.App.AlertDialog)?.Dismiss();
+                            var pickedLang = Languages.WhisperSource[args.Which].Code;
+                            if (pickedLang == Model.Settings.AsrLanguage) return;
+                            await Model.SwitchAsrModelAsync(Model.ActiveAsrModel, pickedLang);
+                            if (IsAlive()) RenderDialog();
+                        })!
+                        .SetNegativeButton(L.T("取消"), (_, _) => { })!
+                        .Show();
+                };
+                langSection.AddView(langCard);
+
+                var langHint = new TextView(ctx)
+                {
+                    Text = L.T("仅 Whisper 模型生效。听固定小语种会议时指定语种，识别更准"),
+                    TextSize = 11.5f,
+                };
+                langHint.SetTextColor(new Color(ColorMuted));
+                var hLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                hLp.SetMargins(Dp(2), Dp(6), Dp(2), 0);
+                langHint.LayoutParameters = hLp;
+                langSection.AddView(langHint);
+            }
+        }
+
+        RenderDialog();
+
+        activeDialog?.Dismiss();
+        var dialog = new MaterialAlertDialogBuilder(ctx)
+            .SetTitle(L.T("语音识别模型"))!
+            .SetView(scroll)!
+            .SetNeutralButton(L.T("打开模型向导"), (_, _) =>
+            {
+                downloadCts?.Cancel();
+                if (IsAlive()) StartActivity(new Intent(RequireContext(), typeof(SetupActivity)));
+            })!
+            .SetPositiveButton(L.T("确定"), (_, _) => { })!
+            .Create()!;
+        dialog.DismissEvent += (_, _) => downloadCts?.Cancel();
+        activeDialog = dialog;
+        dialog.Show();
+    }
+
+    private void OnBatteryClicked()
+    {
+        if (!IsAlive()) return;
+        var ctx = RequireContext();
+        var pkgUri = Android.Net.Uri.Parse($"package:{ctx.PackageName}");
+
+        if (!IsIgnoringBatteryOptimizations(ctx))
+        {
+            try
+            {
+                StartActivity(new Intent(Android.Provider.Settings.ActionRequestIgnoreBatteryOptimizations, pkgUri));
+                return;
+            }
+            catch (ActivityNotFoundException)
+            {
+                // Some OEM ROMs do not expose the direct exemption dialog; fall back below.
+            }
+        }
+
+        try
+        {
+            StartActivity(new Intent(Android.Provider.Settings.ActionIgnoreBatteryOptimizationSettings));
+        }
+        catch (ActivityNotFoundException)
+        {
+            try
+            {
+                StartActivity(new Intent(Android.Provider.Settings.ActionApplicationDetailsSettings, pkgUri));
+            }
+            catch (ActivityNotFoundException)
+            {
+                ShowToast(L.T("请在系统设置 › 应用 › 电池中允许后台运行"));
+            }
+        }
+    }
+
+    private void OnExportLogClicked()
+    {
+        if (!IsAlive()) return;
+        var logPath = Paths.DebugLog;
+        if (!File.Exists(logPath))
+        {
+            ShowToast(L.T("暂无调试日志"));
+            return;
+        }
+
+        string content;
+        try
+        {
+            content = File.ReadAllText(logPath);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"settings: read debug log failed ({ex.GetType().Name})");
+            ShowToast(L.T("暂无调试日志"));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            ShowToast(L.T("暂无调试日志"));
+            return;
+        }
+
+        try
+        {
+            var fileName = $"flora-debug-{DateTime.Now:yyyyMMdd-HHmmss}.log";
+            AndroidExportHelper.ShareTextFile(RequireContext(), fileName, content, "text/plain");
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"settings: share debug log failed ({ex.GetType().Name})");
+            ShowToast(L.T("打开分享面板失败"));
+        }
+    }
+
+    private async void OnUpdateClicked()
+    {
+        if (!IsAlive()) return;
+        var updater = Model.Updates;
+        if (updater.IsChecking) return;
+
+        if (updater.Available is { } existing)
+        {
+            ShowUpdateDialog(existing);
+            return;
+        }
+
+        var hasNew = await updater.CheckAsync(silent: false);
+        if (!IsAlive()) return;
+
+        if (hasNew && updater.Available is { } found)
+        {
+            ShowUpdateDialog(found);
+        }
+        else if (!string.IsNullOrWhiteSpace(updater.Status))
+        {
+            ShowToast(updater.Status);
+        }
+    }
+
+    private void ShowUpdateDialog(ReleaseInfo release)
+    {
+        if (!IsAlive() || Activity == null) return;
+        activeDialog?.Dismiss();
+        activeDialog = AndroidUpdateDialog.Show(Activity, Model.Updates, release, Model.Ui);
+    }
+
+    private void OnGitHubClicked()
+    {
+        if (!IsAlive()) return;
+        try
+        {
+            StartActivity(new Intent(Intent.ActionView, Android.Net.Uri.Parse(ReleaseCheck.RepoUrl)));
+        }
+        catch (ActivityNotFoundException)
+        {
+            ShowToast(L.T("无法打开浏览器"));
+        }
+    }
+
+    // MARK: Helpers
+
+    private void ShowChoiceDialog(
+        string title,
+        IReadOnlyList<(string Value, string Label)> choices,
+        string currentValue,
+        Action<string> onSelected)
+    {
+        if (!IsAlive()) return;
+        var labels = choices.Select(c => c.Label).ToArray();
+        var selectedIndex = -1;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            if (string.Equals(choices[i].Value, currentValue, StringComparison.Ordinal))
+            {
+                selectedIndex = i;
+                break;
+            }
+        }
+
+        activeDialog?.Dismiss();
+        activeDialog = new MaterialAlertDialogBuilder(RequireContext())
+            .SetTitle(title)!
+            .SetSingleChoiceItems(labels, selectedIndex, (sender, args) =>
+            {
+                if (args.Which >= 0 && args.Which < choices.Count)
+                    onSelected(choices[args.Which].Value);
+                (sender as AndroidX.AppCompat.App.AlertDialog)?.Dismiss();
+            })!
+            .SetNegativeButton(L.T("取消"), (_, _) => { })!
+            .Show();
+    }
+
+    private static bool IsIgnoringBatteryOptimizations(Context ctx)
+    {
+        try
+        {
+            var pm = ctx.GetSystemService(Context.PowerService) as PowerManager;
+            return pm != null && pm.IsIgnoringBatteryOptimizations(ctx.PackageName);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private (string Text, int Fg, int Bg) FormatAiBadge(AiClient ai)
+    {
+        if (ai.Current == null) return (L.T("未设置"), ColorMuted, ColorGround);
+        return ai.State switch
+        {
+            AiClient.KeyState.Ok => (L.F("可用 · {0:0.0}s", ai.CheckSeconds), ColorOnAir, ColorOnAirSoft),
+            AiClient.KeyState.Checking => (L.T("验证中…"), ColorPrimary, ColorPrimarySoft),
+            AiClient.KeyState.Invalid => (L.T("Key 无效"), ColorDanger, ColorDangerSoft),
+            AiClient.KeyState.Unreachable => (L.T("无法连接"), ColorWarn, ColorWarnSoft),
+            AiClient.KeyState.None => (L.T("缺少 Key"), ColorWarn, ColorWarnSoft),
+            _ => (L.T("尚未验证"), ColorMuted, ColorGround),
+        };
+    }
+
+    private (string Text, int Fg, int Bg) FormatSyncBadge(SyncSettings cfg, SyncStatus st)
+    {
+        if (!cfg.Enabled) return (L.T("未开启"), ColorMuted, ColorGround);
+        return st.State switch
+        {
+            SyncState.Syncing => (L.T("同步中…"), ColorPrimary, ColorPrimarySoft),
+            SyncState.Succeeded => (L.T("已同步"), ColorOnAir, ColorOnAirSoft),
+            SyncState.Failed => (L.T("同步异常"), ColorWarn, ColorWarnSoft),
+            _ => (L.T("已开启"), ColorOnAir, ColorOnAirSoft),
+        };
+    }
+
+    private static void ApplyBadge(TextView badge, string text, int fg, int bg, float dp)
+    {
+        badge.Text = text;
+        badge.SetTextColor(new Color(fg));
+        badge.Background = LiveNotesViewBuilder.MakeRounded(bg, 8 * dp);
+    }
+
+    private static string UiLanguageLabel(string code) => code switch
+    {
+        "zh-CN" => "简体中文",
+        "zh-TW" => "繁體中文",
+        "en" => "English",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        _ => L.T("跟随系统"),
+    };
+
+    private static string MachineTranslatorLabel(string id) => id switch
+    {
+        MachineTranslators.Auto => L.T("自动（推荐）"),
+        MachineTranslators.Ai => L.T("AI 大模型"),
+        _ => MachineTranslators.ById(id) is { } e ? L.T(e.Name) : L.T("自动（推荐）"),
+    };
+
+    private static string SilenceModeLabel(MeetingEndWatch.Silence mode) => mode switch
+    {
+        MeetingEndWatch.Silence.End => L.T("直接结束"),
+        MeetingEndWatch.Silence.Off => L.T("不处理"),
+        _ => L.T("先提醒再结束"),
+    };
+
+    private void ShowToast(string message)
+    {
+        if (!IsAlive() || string.IsNullOrWhiteSpace(message)) return;
+        Toast.MakeText(RequireContext(), message, ToastLength.Short)?.Show();
+    }
+}

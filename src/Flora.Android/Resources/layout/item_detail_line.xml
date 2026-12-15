@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:clickable="true"
+              android:focusable="true"
+              android:foreground="?attr/selectableItemBackground"
+              android:orientation="vertical"
+              android:paddingTop="10dp">
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="horizontal">
+
+    <View
+        android:id="@+id/detailLineAccentBar"
+        android:layout_width="3dp"
+        android:layout_height="match_parent"
+        android:layout_marginTop="3dp"
+        android:layout_marginBottom="3dp" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+      <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:gravity="center_vertical"
+          android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/detailLineSpeakerPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp">
+
+          <TextView
+              android:id="@+id/detailLineSpeakerText"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:ellipsize="end"
+              android:maxLines="1"
+              android:textSize="12sp"
+              android:textStyle="bold" />
+
+          <TextView
+              android:id="@+id/detailLineSpeakerEditMark"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:layout_marginStart="4dp"
+              android:text="✎"
+              android:textSize="10.5sp"
+              android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/detailLineTimeText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:fontFeatureSettings="tnum"
+            android:textColor="@color/flora_faint"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/detailLinePlayBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:text="▶"
+            android:textColor="@color/flora_primary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/detailLineEditBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:text="✎"
+            android:textColor="@color/flora_faint"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/detailLineStarBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:text="☆"
+            android:textColor="@color/flora_faint"
+            android:textSize="16sp" />
+      </LinearLayout>
+
+      <app.echonote.mobile.UI.GlossaryTextView
+          android:id="@+id/detailLineSrcText"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="5dp"
+          android:lineSpacingMultiplier="1.38"
+          android:paddingBottom="3dp"
+          android:textColor="@color/flora_ink"
+          android:textSize="15sp" />
+
+      <TextView
+          android:id="@+id/detailLineDstText"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:lineSpacingMultiplier="1.38"
+          android:textColor="@color/flora_muted"
+          android:textSize="14sp"
+          android:visibility="gone" />
+    </LinearLayout>
+  </LinearLayout>
+
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:layout_marginTop="10dp"
+      android:background="@color/flora_line" />
+
+</LinearLayout>

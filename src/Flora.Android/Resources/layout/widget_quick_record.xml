@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+  <LinearLayout
+      android:id="@+id/widgetStartBtn"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="1"
+      android:background="@drawable/bg_widget_btn_primary"
+      android:gravity="center"
+      android:minHeight="40dp"
+      android:orientation="horizontal"
+      android:paddingHorizontal="12dp"
+      android:paddingVertical="8dp">
+
+    <ImageView
+        android:id="@+id/widgetStartIcon"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:contentDescription="@string/shortcut_start_meeting_short"
+        android:src="@drawable/ic_widget_mic_white" />
+
+    <TextView
+        android:id="@+id/widgetStartText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="@string/shortcut_start_meeting_short"
+        android:textColor="#FFFFFF"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+  </LinearLayout>
+
+  <LinearLayout
+      android:id="@+id/widgetRecordsBtn"
+      android:layout_width="44dp"
+      android:layout_height="match_parent"
+      android:layout_marginStart="8dp"
+      android:background="@drawable/bg_widget_btn_secondary"
+      android:gravity="center"
+      android:minHeight="40dp"
+      android:orientation="horizontal">
+
+    <ImageView
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:contentDescription="@string/shortcut_records_short"
+        android:src="@drawable/ic_widget_records_indigo" />
+  </LinearLayout>
+</LinearLayout>
