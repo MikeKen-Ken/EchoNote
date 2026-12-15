@@ -68,6 +68,13 @@ public sealed class MeetingController
             }
         }
     }
+    /// Capture the session and the same audio clock used for transcript timestamps together.
+    public (string Id, double Seconds)? CapturePosition()
+    {
+        lock (gate)
+            return SessionId is { } id ? (id, timeOffsetSeconds + listen.CapturedSeconds) : null;
+    }
+
     /// The language the other side spoke last (for speak-back's "auto" target).
     public string? TheirLanguage { get; private set; }
 
@@ -112,6 +119,8 @@ public sealed class MeetingController
     private TimeSpan totalPausedDuration;
     private double timeOffsetSeconds;
     private double priorDurationSeconds;
+    /// Single-input mobile capture writes straight into the meeting folder, including on resume.
+    public bool KeepLocalWav { get; init; }
     private bool isResumedSession;
     /// Per channel: the line a following piece may join, how it ended.
     private readonly string?[] lastThemId = new string?[2];
@@ -168,7 +177,9 @@ public sealed class MeetingController
         listen.Partial += OnPartial;
         listen.Final += OnFinal;
         listen.Failed += m => Error?.Invoke(m);
-        listen.Audio += Record;
+        listen.Audio += (channel, samples) => { if (!KeepLocalWav) Record(channel, samples); };
+        // Persist mobile microphone blocks before slow transcription can delay or outlive Stop.
+        listen.CapturedAudio += (channel, samples) => { if (KeepLocalWav) Record(channel, samples); };
         translator.Glossary = () => notes.Glossary;
     }
 
@@ -184,7 +195,7 @@ public sealed class MeetingController
     /// Returns the live normalized voiceprint centroid for `voice` in the current meeting, if available.
     public float[]? VoiceCentroid(int voice) => speakers?.CentroidOf(voice);
 
-    public void Start(IAudioSource source, string? resumeSessionId = null)
+    public void Start(IAudioSource source, string? resumeSessionId = null, bool automaticNotes = true)
     {
         lock (lifecycleGate)
         {
@@ -204,10 +215,37 @@ public sealed class MeetingController
                 offsetSec = Math.Round(Math.Max(wallOffset, lastLineEnd + 1.0), 2);
                 priorSec = Math.Max(0, ((before.EndedAt ?? DateTime.UtcNow).ToUniversalTime() - before.StartedAt.ToUniversalTime()).TotalSeconds);
                 s = store.Resume(resumeSessionId!);
+                if (!automaticNotes) store.Mutate(s.Id, current => current.AutomaticNotesDisabled = true);
             }
             else
             {
-                s = store.Begin();
+                s = store.Begin(automaticNotes);
+            }
+            if (KeepLocalWav)
+            {
+                try
+                {
+                    var path = Path.Combine(store.SessionFolder(s.Id), "audio.wav");
+                    var writer = new Pcm16WavWriter(path, Recognizer.SampleRate, append: true);
+                    recording[0] = writer;
+                    recordingPath[0] = path;
+                    if (resuming)
+                    {
+                        // Concatenate takes without adding the time spent away from the meeting.
+                        var recorded = writer.DataBytes / (2d * Recognizer.SampleRate);
+                        if (recorded == 0) s.AudioStart = Math.Max(0, s.Lines.LastOrDefault()?.End ?? s.Lines.LastOrDefault()?.T ?? 0);
+                        priorSec = offsetSec = s.AudioStart + recorded;
+                    }
+                    store.SaveNow(s.Id);
+                }
+                catch
+                {
+                    recording[0]?.Dispose();
+                    recording[0] = null;
+                    store.End();
+                    Error?.Invoke(Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。"));
+                    throw;
+                }
             }
             lock (gate)
             {
@@ -230,7 +268,7 @@ public sealed class MeetingController
             }
             if (resuming) speakers?.Seed(s);
             else speakers?.Reset();
-            if (!resuming) StartRecording(s.Id);
+            if (!resuming && !KeepLocalWav) StartRecording(s.Id);
             notes.Language = NotesLanguage;
             notes.Begin(s.Id);
             listen.Start(source);
@@ -282,25 +320,28 @@ public sealed class MeetingController
                     pausedSinceUtc = null;
                     totalPausedDuration = TimeSpan.Zero;
                 }
-                store.End(at);
                 var audio = StopRecording();
+                var preserveAudio = (KeepLocalWav || settings.KeepAudio && ArchiveAudio != null) && audio.Any(a => a != null);
+                if (KeepLocalWav && preserveAudio && id != null) store.SetHasAudio(id, true);
+                store.End(at, keepRecording: preserveAudio);
                 if (id != null && store.Get(id) != null)
                 {
                     savedSessionId = id;
-                    notes.Finish();
                     namer?.Guess(id, force: true);
                 }
+                notes.Finish();
                 Log.Debug($"meeting: ended {id}");
                 if (id != null && audio.Any(a => a != null))
                 {
-                    var keepAudio = settings.KeepAudio && ArchiveAudio != null && savedSessionId != null;
-                    var wantRedo = Redo != null && settings.RedoSpeakers && settings.SpeakerVoices && savedSessionId != null;
+                    var keepAudio = !KeepLocalWav && preserveAudio && savedSessionId != null;
+                    var wantRedo = Redo != null && settings.RedoSpeakers && settings.SpeakerVoices &&
+                        savedSessionId != null && (!KeepLocalWav || store.Get(id)?.AudioStart == 0);
                     // Freeze the ended meeting before archival can overlap another start or
                     // a resume. Both the channel and the original wording belong to this take.
                     var endedLines = wantRedo ? store.Snapshot(id, freezeLines: true)?.Lines : null;
                     if (!keepAudio && !wantRedo)
                     {
-                        foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
+                        if (!KeepLocalWav) foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
                     }
                     else
                     {
@@ -328,7 +369,7 @@ public sealed class MeetingController
                                         }
                                     }
                                     if (endedLines != null) RedoSpeakers(id, audio, endedLines);
-                                    else foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
+                                    else if (!KeepLocalWav) foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
                                 }
                                 finally
                                 {
@@ -391,7 +432,13 @@ public sealed class MeetingController
         lock (recordingGate)
         {
             if (channel is < 0 or > 1 || recording[channel] is not { } writer) return;
-            writer.Write(chunk);
+            try { writer.Write(chunk); }
+            catch (IOException) when (KeepLocalWav)
+            {
+                recording[channel] = null;
+                try { writer.Dispose(); } catch (IOException) { }
+                Error?.Invoke(Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。"));
+            }
         }
     }
 
@@ -404,9 +451,18 @@ public sealed class MeetingController
             var paths = new string?[2];
             for (var ch = 0; ch < 2; ch++)
             {
-                if (recording[ch] is not { } writer) continue;
+                if (recording[ch] is not { } writer)
+                {
+                    if (KeepLocalWav && recordingPath[ch] is { } partial && new FileInfo(partial) is { Exists: true, Length: > 44 })
+                        paths[ch] = partial;
+                    continue;
+                }
                 var empty = writer.DataBytes == 0;
-                writer.Dispose();
+                try { writer.Dispose(); }
+                catch (IOException) when (KeepLocalWav)
+                {
+                    Error?.Invoke(Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。"));
+                }
                 recording[ch] = null;
                 if (empty) { try { File.Delete(recordingPath[ch]!); } catch { } }
                 else paths[ch] = recordingPath[ch];
@@ -542,7 +598,7 @@ public sealed class MeetingController
         }
         finally
         {
-            try { File.Delete(path); } catch { }
+            if (!KeepLocalWav) try { File.Delete(path); } catch { }
         }
     }
 

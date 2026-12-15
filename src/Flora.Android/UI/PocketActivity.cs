@@ -10,12 +10,13 @@ using Android.Views;
 using Android.Widget;
 using AndroidX.AppCompat.App;
 using AndroidX.Core.Content;
+using AndroidX.Core.View;
+using Google.Android.Material.MaterialSwitch;
 using Flora.App.Platform;
 using Flora.Localization;
 using Google.Android.Material.Button;
 using File = System.IO.File;
 using Path = System.IO.Path;
-using Orientation = Android.Widget.Orientation;
 
 namespace Flora.App.UI;
 
@@ -24,13 +25,15 @@ public sealed partial class PocketActivity : AppCompatActivity
 {
     private const string Peer = PocketJobs.Key;
     private static PocketSync Sync => PocketJobs.Sync;
-    private CheckBox automatic = null!;
+    private MaterialSwitch automatic = null!;
     private TextView syncState = null!;
     private long revision;
-    private bool visible, wasRunning;
+    private bool visible, wasRunning, updatingAutomatic;
     private DateTime nextPoll;
     private MaterialButton record = null!, pair = null!, revoke = null!;
     private TextView status = null!, elapsed = null!, target = null!;
+    private TextView mode = null!, empty = null!, hint = null!;
+    private View library = null!;
     private LinearLayout rows = null!;
     private MediaPlayer? player;
     private string? photo;
@@ -41,39 +44,52 @@ public sealed partial class PocketActivity : AppCompatActivity
     protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
+        pendingExport = state?.GetString("exportId");
         pendingWav = state?.GetString("mediaWav");
         pendingSecond = state?.GetInt("mediaSecond") ?? 0;
         photo = state?.GetString("photo");
-        var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        int dp = (int)(Resources!.DisplayMetrics!.Density * 20);
-        page.SetPadding(dp, dp * 3, dp, dp * 3);
-        var scroll = new ScrollView(this);
-        scroll.AddView(page);
-        SetContentView(scroll);
-        page.AddView(new TextView(this) { Text = L.T("纯录音与手机直传"), TextSize = 23 });
-        elapsed = new TextView(this) { TextSize = 18 };
-        page.AddView(elapsed);
-        record = Add(page, "开始录音", Record);
-        CreateMediaBar(page);
-        target = new TextView(this) { TextSize = 15 };
-        page.AddView(target);
-        pair = Add(page, "扫码配对电脑", Scan);
-        automatic = new CheckBox(this) { Text = L.T("在 Wi-Fi 下自动补传新录音并取回结果") };
-        page.AddView(automatic);
-        automatic.Click += (_, _) =>
+        SetContentView(Resource.Layout.activity_pocket);
+        AndroidTheme.ApplyStatusBar(this);
+        var root = FindViewById<View>(Resource.Id.pocketRoot)!;
+        ViewCompat.SetOnApplyWindowInsetsListener(root, new PocketInsets());
+        ViewCompat.RequestApplyInsets(root);
+
+        var back = FindViewById<ImageButton>(Resource.Id.pocketBack)!;
+        back.ContentDescription = L.T("返回");
+        back.Click += (_, _) => Finish();
+        FindViewById<TextView>(Resource.Id.pocketTitle)!.Text = L.T("录音与电脑转写");
+        hint = FindViewById<TextView>(Resource.Id.pocketHint)!;
+        FindViewById<TextView>(Resource.Id.pocketTransfer)!.Text = L.T("手机直传");
+        FindViewById<TextView>(Resource.Id.pocketLibraryTitle)!.Text = L.T("本机录音");
+        library = FindViewById<View>(Resource.Id.pocketLibrary)!;
+        empty = FindViewById<TextView>(Resource.Id.pocketEmpty)!;
+        empty.Text = L.T("还没有录音。录完后可在这里回听或发送到电脑。");
+        rows = FindViewById<LinearLayout>(Resource.Id.pocketRows)!;
+        status = FindViewById<TextView>(Resource.Id.pocketStatus)!;
+        status.AfterTextChanged += (_, _) =>
+            status.Visibility = string.IsNullOrEmpty(status.Text) ? ViewStates.Gone : ViewStates.Visible;
+        elapsed = FindViewById<TextView>(Resource.Id.pocketElapsed)!;
+        mode = FindViewById<TextView>(Resource.Id.pocketMode)!;
+        record = BindAction(root, Resource.Id.pocketRecord, "结束录音", () => StopService(new Intent(this, typeof(PocketRecorder))));
+        BindMediaBar(root);
+        target = FindViewById<TextView>(Resource.Id.pocketTarget)!;
+        pair = BindAction(root, Resource.Id.pocketPair, "扫码配对电脑", Scan);
+        automatic = FindViewById<MaterialSwitch>(Resource.Id.pocketAutomatic)!;
+        automatic.Text = L.T("在 Wi-Fi 下自动补传新录音并取回结果");
+        automatic.CheckedChange += (_, args) =>
         {
-            if (PocketJobs.Computer is not { } pc) return;
+            if (updatingAutomatic) return;
+            if (PocketJobs.Computer is not { } pc) { Refresh(); return; }
             try
             {
-                PocketJobs.Configure(this, pc, automatic.Checked);
-                status.Text = automatic.Checked ? L.T("仅自动发送开启后新录的文件。") : L.T("自动补传已关闭");
+                PocketJobs.Configure(this, pc, args.IsChecked);
+                status.Text = args.IsChecked ? "" : L.T("自动补传已关闭");
             }
             catch { status.Text = L.T("无法保存设置，请检查磁盘空间和权限。"); }
             Refresh();
         };
-        syncState = new TextView(this) { TextSize = 14 };
-        page.AddView(syncState);
-        revoke = Add(page, "解除配对", () =>
+        syncState = FindViewById<TextView>(Resource.Id.pocketSyncState)!;
+        revoke = BindAction(root, Resource.Id.pocketRevoke, "解除配对", () =>
         {
             transfer?.Cancel();
             try { if (PocketJobs.Computer is { } pc) PocketJobs.Configure(this, pc, false); }
@@ -82,22 +98,44 @@ public sealed partial class PocketActivity : AppCompatActivity
             status.Text = L.T("已解除配对");
             Refresh();
         });
-        status = new TextView(this) { TextSize = 15 };
-        page.AddView(status);
         if (PocketRecorder.Error != null) status.Text = L.T(PocketRecorder.Error);
-        rows = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        page.AddView(rows);
-        Add(page, "返回", Finish);
         Refresh();
         _ = Tick();
     }
 
-    private MaterialButton Add(LinearLayout parent, string label, Action click)
+    private sealed class PocketInsets : Java.Lang.Object, IOnApplyWindowInsetsListener
     {
-        var button = new MaterialButton(this) { Text = L.T(label) };
-        button.Click += (_, _) => click();
-        parent.AddView(button);
+        public WindowInsetsCompat? OnApplyWindowInsets(View? view, WindowInsetsCompat? insets)
+        {
+            var bars = insets?.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.DisplayCutout());
+            if (bars != null) view?.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
+            return insets;
+        }
+    }
+
+    private static MaterialButton BindAction(View parent, int id, string label, Action? click)
+    {
+        var button = parent.FindViewById<MaterialButton>(id)!;
+        button.Visibility = click == null ? ViewStates.Gone : ViewStates.Visible;
+        if (click != null)
+        {
+            button.Text = L.T(label);
+            button.Click += (_, _) => click();
+        }
         return button;
+    }
+
+    private void RenderTimer()
+    {
+        elapsed.Text = recording ? (DateTime.UtcNow - PocketRecorder.Began).ToString(@"hh\:mm\:ss") : "00:00:00";
+    }
+
+    private void RenderSyncState()
+    {
+        syncState.Visibility = automatic.Checked ? ViewStates.Visible : ViewStates.Gone;
+        if (automatic.Checked)
+            syncState.Text = PocketJobs.Running ? L.T("正在同步…")
+                : PocketJobs.Offline ? L.T("等待电脑上线或连接同一 Wi-Fi") : L.T("仅自动发送开启后新录的文件。");
     }
 
     private async Task Tick()
@@ -111,46 +149,15 @@ public sealed partial class PocketActivity : AppCompatActivity
                 nextPoll = DateTime.UtcNow.AddSeconds(15);
                 PocketJobs.Kick(this);
             }
-            syncState.Text = !automatic.Checked ? "" : PocketJobs.Running ? L.T("正在同步…")
-                : PocketJobs.Offline ? L.T("等待电脑上线或连接同一 Wi-Fi") : L.T("仅自动发送开启后新录的文件。");
+            RenderSyncState();
             if (recording != PocketRecorder.Active)
             {
                 if (PocketRecorder.Error != null) status.Text = L.T(PocketRecorder.Error);
                 Refresh();
             }
-            elapsed.Text = recording ? L.T("正在录音") + "  " + (DateTime.UtcNow - PocketRecorder.Began).ToString(@"hh\:mm\:ss")
-                : L.T("录音保存在手机，发送后仍保留原件。");
+            if (recording) RenderTimer();
             await Task.Delay(500);
         }
-    }
-
-    private void Record()
-    {
-        if (PocketRecorder.Active)
-        {
-            StopService(new Intent(this, typeof(PocketRecorder)));
-            return;
-        }
-        if (MeetingForegroundService.IsBusy) { status.Text = L.T("请先结束当前任务。"); return; }
-        if (CheckSelfPermission(Android.Manifest.Permission.RecordAudio) != Permission.Granted)
-        {
-            var permissions = new List<string> { Android.Manifest.Permission.RecordAudio };
-            if (OperatingSystem.IsAndroidVersionAtLeast(33)) permissions.Add(Android.Manifest.Permission.PostNotifications);
-            RequestPermissions(permissions.ToArray(), 55);
-            return;
-        }
-        StopPlaying();
-        PocketRecorder.Begin(this);
-        status.Text = L.T(PocketRecorder.Error ?? "");
-        Refresh();
-    }
-
-    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, [GeneratedEnum] Permission[] grants)
-    {
-        base.OnRequestPermissionsResult(requestCode, permissions, grants);
-        if (requestCode != 55) return;
-        if (grants.Length > 0 && grants[0] == Permission.Granted) Record();
-        else status.Text = L.T("请允许使用麦克风。");
     }
 
     private void Refresh()
@@ -158,25 +165,37 @@ public sealed partial class PocketActivity : AppCompatActivity
         revision = Sync.Changes;
         wasRunning = PocketJobs.Running;
         recording = PocketRecorder.Active;
-        record.Text = L.T(recording ? "结束录音" : "开始录音");
+        RenderTimer();
+        mode.Visibility = elapsed.Visibility = record.Visibility = recording ? ViewStates.Visible : ViewStates.Gone;
+        mode.Text = L.T("正在录音");
         record.Enabled = !sending && !savingMedia;
         UpdateMediaBar();
         var pc = PocketJobs.Computer;
-        automatic.Visibility = pc == null ? ViewStates.Gone : ViewStates.Visible;
-        automatic.Checked = pc != null && Sync.Enabled(pc);
+        automatic.Visibility = pc != null && Sync.Enabled(pc) ? ViewStates.Visible : ViewStates.Gone;
+        updatingAutomatic = true;
+        try { automatic.Checked = pc != null && Sync.Enabled(pc); }
+        finally { updatingAutomatic = false; }
         automatic.Enabled = !sending && !recording;
+        hint.Text = L.T("会议录音仅在点击「发到电脑」时发送。电脑重新转写，不覆盖手机逐字稿。");
+        RenderSyncState();
         var paired = pc != null;
-        target.Text = pc == null ? "" : L.F("发到电脑 {0}", pc.Address + " · " + pc.Fingerprint[..8]);
+        pair.Visibility = paired ? ViewStates.Gone : ViewStates.Visible;
+        target.Text = pc == null ? L.T("在电脑的「录音收件箱」打开「手机直传」，开启接收后扫码配对。")
+            : L.F("发到电脑 {0}", pc.Address + " · " + pc.Fingerprint[..8]);
         pair.Enabled = !recording && !sending && !paired;
         revoke.Visibility = paired ? ViewStates.Visible : ViewStates.Gone;
         revoke.Enabled = !sending;
+        library.Visibility = recording ? ViewStates.Gone : ViewStates.Visible;
+        empty.Visibility = ViewStates.Visible;
         rows.RemoveAllViews();
         if (recording) return;
         try
         {
             PocketRecorder.Recover();
-            if (!Directory.Exists(PocketRecorder.Folder)) return;
-            foreach (var clip in Sync.Files())
+            var store = FloraApplication.CurrentModel.Store;
+            var selected = Intent?.GetStringExtra("meeting");
+            foreach (var clip in PocketRecording.Meetings(store).Concat(Sync.Files())
+                .OrderByDescending(c => selected != null && c.SessionId == selected).ThenByDescending(c => c.Recorded))
             {
                 var file = clip.Path;
                 var date = clip.Recorded;
@@ -196,20 +215,22 @@ public sealed partial class PocketActivity : AppCompatActivity
                 if (File.Exists(file + ".interrupted")) sent += " · " + L.T("录音中断");
                 var count = PocketMedia.List(PocketMedia.Folder(file)).Length;
                 if (count > 0) sent += " · " + L.F("附件 {0} · 已传 {1}", count, receipt?.Media?.Length ?? 0);
-                var line = new TextView(this) { Text = $"{date.ToLocalTime():g}  ·  {sent}", TextSize = 16 };
-                line.SetPadding(0, 32, 0, 6);
-                rows.AddView(line);
-                Add(rows, "回听", () => Play(file));
-                if (count > 0) Add(rows, "录音附件", () => ShowMediaList(file));
+                var row = LayoutInflater!.Inflate(Resource.Layout.item_pocket_recording, rows, false)!;
+                var label = clip.SessionId is { } sid ? store.Get(sid)?.DisplayTitle + "\n" : "";
+                row.FindViewById<TextView>(Resource.Id.pocketDate)!.Text = label + date.ToLocalTime().ToString("g");
+                row.FindViewById<TextView>(Resource.Id.pocketReceipt)!.Text = sent;
+                BindAction(row, Resource.Id.pocketPlay, "回听", () => Play(file));
+                BindAction(row, Resource.Id.pocketExport, "导出 WAV", () => ChooseExport(clip)).Enabled = !sending;
+                BindAction(row, Resource.Id.pocketAttachments, "录音附件", count > 0 ? () => ShowMediaList(file) : null);
                 bool send = !received || receipt?.Missing == true;
-                Add(rows, send ? "发到电脑" : "刷新结果", () => Send(clip, send)).Enabled = paired && !sending && !wasRunning;
-                if (pc != null && receipt?.State == InboxState.Complete)
-                {
-                    Add(rows, "查看逐字稿与纪要", () => ViewResult(clip, pc));
-                    if (receipt.Meeting is { } meeting && FloraApplication.CurrentModel.Store.Get(meeting) != null)
-                        Add(rows, "打开本机会议", () => StartActivity(SessionDetailActivity.CreateIntent(this, meeting)));
-                }
-                Add(rows, "删除", () => new Android.App.AlertDialog.Builder(this)!.SetMessage(L.T("删除手机上的这段录音？"))!
+                BindAction(row, Resource.Id.pocketSend, send ? "发到电脑" : "刷新结果", () => Send(clip, send))
+                    .Enabled = paired && !sending && !wasRunning;
+                bool complete = pc != null && receipt?.State == InboxState.Complete;
+                BindAction(row, Resource.Id.pocketResult, "查看逐字稿与纪要", complete ? () => ViewResult(clip, pc!) : null);
+                BindAction(row, Resource.Id.pocketMeeting, "打开本机会议",
+                    complete && receipt?.Meeting is { } meeting && FloraApplication.CurrentModel.Store.Get(meeting) != null
+                        ? () => StartActivity(SessionDetailActivity.CreateIntent(this, meeting)) : null);
+                BindAction(row, Resource.Id.pocketDelete, "删除", () => new Android.App.AlertDialog.Builder(this)!.SetMessage(L.T("删除手机上的这段录音？"))!
                     .SetNegativeButton(L.T("取消"), (_, _) => { })!
                     .SetPositiveButton(L.T("删除"), async (_, _) =>
                     {
@@ -217,9 +238,16 @@ public sealed partial class PocketActivity : AppCompatActivity
                         try { await Sync.DeleteAsync(clip); if (!lifetime.IsCancellationRequested) Refresh(); }
                         catch { if (!lifetime.IsCancellationRequested) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
                     })!.Show()).Enabled = !sending && !wasRunning;
+                if (clip.SessionId != null) row.FindViewById<View>(Resource.Id.pocketDelete)!.Visibility = ViewStates.Gone;
+                rows.AddView(row);
+                empty.Visibility = ViewStates.Gone;
             }
         }
-        catch { status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
+        catch
+        {
+            empty.Visibility = ViewStates.Gone;
+            status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+        }
     }
 
     private void StopPlaying()
@@ -323,10 +351,7 @@ public sealed partial class PocketActivity : AppCompatActivity
         {
             var folder = Directory.CreateDirectory(Path.Combine(CacheDir!.AbsolutePath, "exports"));
             photo = Path.Combine(folder.FullName, $"pair-{Guid.NewGuid():N}.jpg");
-            var uri = FileProvider.GetUriForFile(this, $"{PackageName}.fileprovider", new Java.IO.File(photo));
-            var camera = new Intent(MediaStore.ActionImageCapture);
-            camera.PutExtra(MediaStore.ExtraOutput, uri);
-            camera.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
+            var camera = MeetingCameraActivity.Create(this, photo);
             StartActivityForResult(camera, code);
         }
         catch { status.Text = L.T("无法调用相机"); }
@@ -334,6 +359,7 @@ public sealed partial class PocketActivity : AppCompatActivity
 
     protected override void OnSaveInstanceState(Bundle state)
     {
+        state.PutString("exportId", pendingExport);
         state.PutString("mediaWav", pendingWav);
         state.PutInt("mediaSecond", pendingSecond);
         state.PutString("photo", photo);
@@ -343,6 +369,11 @@ public sealed partial class PocketActivity : AppCompatActivity
     protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode == ExportRequest)
+        {
+            await ExportRecording(resultCode, data?.Data);
+            return;
+        }
         if (requestCode is 57 or 58)
         {
             await HandleMedia(requestCode, resultCode, data);

@@ -578,6 +578,35 @@ public sealed class NotesBatchIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task DisabledMeetingDoesNotSendOnFinishOrSpeakerCorrectionButCanGenerateManually()
+    {
+        var store = new SessionStore(Path.Combine(folder, "sessions"));
+        var settings = new AppSettings { LiveNotes = true };
+        var choice = MeetingUpdates.Defaults.WithNotes(0);
+        var session = store.Begin(choice.AutomaticNotes(settings));
+        session.Lines = [new() { Id = "a", Src = "private discussion", T = 10 }];
+        var engine = new NotesEngine(client, store) { Language = () => "English", Live = () => choice.LiveNotes(settings) };
+        reply = _ => Good;
+        engine.Begin(session.Id);
+        engine.UpdateNow();
+        await engine.WaitIdleAsync();
+        engine.Finish();
+        await engine.WaitIdleAsync();
+        Assert.Empty(prompts);
+        store.End();
+        Assert.True(new SessionStore(Path.Combine(folder, "sessions")).Snapshot(session.Id)!.AutomaticNotesDisabled);
+        var next = store.Begin(automaticNotes: true);
+        session.Lines[0].Voice = 2;
+        engine.CompleteAutomatically(session.Id);
+        await engine.WaitIdleAsync();
+        Assert.Empty(prompts);
+        Assert.False(next.AutomaticNotesDisabled);
+        engine.Generate(session.Id);
+        await engine.WaitIdleAsync();
+        Assert.Single(prompts);
+    }
+
+    [Fact]
     public async Task AutoFinishAndLiveUseOnlyPriorNotesAndUncoveredLines()
     {
         var store = new SessionStore(Path.Combine(folder, "sessions"));

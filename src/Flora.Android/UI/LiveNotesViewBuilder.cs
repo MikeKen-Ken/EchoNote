@@ -158,11 +158,12 @@ internal static class LiveNotesViewBuilder
         IReadOnlyDictionary<int, string> names,
         bool localizeHeadings,
         bool hasAiKey,
+        bool automaticNotesDisabled,
         bool liveNotesOn,
         int intervalSeconds,
         SpeakerDisplayMode displayMode = SpeakerDisplayMode.Name)
     {
-        var emptyMessage = !hasAiKey
+        var emptyMessage = automaticNotesDisabled ? L.T("本场自动纪要已关闭，结束后可手动生成。") : !hasAiKey
             ? L.T("在「设置 › AI 服务」里接入一个大模型，开会时就会自动整理纪要。")
             : liveNotesOn
                 ? L.F("聊上几句后，AI 会整理纪要。有新发言时约每 {0} 秒更新一次。", intervalSeconds)

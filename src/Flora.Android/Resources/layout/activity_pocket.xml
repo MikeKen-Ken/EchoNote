@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:id="@+id/pocketRoot"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/flora_ground"
+              android:orientation="vertical">
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      android:gravity="center_vertical"
+      android:minHeight="56dp"
+      android:orientation="horizontal"
+      android:paddingStart="4dp"
+      android:paddingEnd="16dp">
+
+    <ImageButton
+        android:id="@+id/pocketBack"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:src="@drawable/ic_arrow_back" />
+
+    <TextView
+        android:id="@+id/pocketTitle"
+        style="@style/PocketHeading"
+        android:textSize="18sp" />
+  </LinearLayout>
+
+  <ScrollView
+      android:id="@+id/pocketScroll"
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1"
+      android:clipToPadding="false">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="24dp">
+
+      <LinearLayout
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:background="@drawable/bg_ready_hero"
+          android:orientation="vertical"
+          android:padding="16dp">
+
+        <TextView
+            android:id="@+id/pocketMode"
+            style="@style/PocketHeading"
+            android:gravity="center"
+            android:textColor="@color/flora_primary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/pocketElapsed"
+            style="@style/PocketHeading"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:textSize="38sp" />
+
+        <TextView
+            android:id="@+id/pocketHint"
+            style="@style/PocketCaption"
+            android:gravity="center" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pocketRecord"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="56dp"
+            android:textColor="?attr/colorOnPrimary"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            app:cornerRadius="16dp"
+            app:icon="@drawable/ic_notification_mic"
+            app:iconGravity="textStart"
+            app:iconSize="20dp"
+            app:iconTint="?attr/colorOnPrimary" />
+
+        <LinearLayout
+            android:id="@+id/pocketMediaBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+          <TextView
+              android:id="@+id/pocketMediaSummary"
+              style="@style/PocketCaption" />
+
+          <androidx.constraintlayout.widget.ConstraintLayout
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_marginTop="6dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/pocketCamera"
+                style="@style/PocketAction" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/pocketImport"
+                style="@style/PocketAction" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/pocketNote"
+                style="@style/PocketAction" />
+
+            <androidx.constraintlayout.helper.widget.Flow
+                style="@style/FloraActionFlow"
+                app:flow_horizontalBias="0"
+                app:flow_horizontalGap="6dp"
+                app:flow_verticalGap="4dp"
+                app:constraint_referenced_ids="pocketCamera,pocketImport,pocketNote" />
+          </androidx.constraintlayout.widget.ConstraintLayout>
+        </LinearLayout>
+      </LinearLayout>
+
+      <com.google.android.material.card.MaterialCardView style="@style/PocketCard">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="10dp">
+
+          <TextView
+              android:id="@+id/pocketTransfer"
+              style="@style/PocketHeading" />
+
+          <TextView
+              android:id="@+id/pocketTarget"
+              style="@style/PocketCaption" />
+
+          <com.google.android.material.button.MaterialButton
+              android:id="@+id/pocketPair"
+              style="@style/Widget.Material3.Button.OutlinedButton"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_marginTop="10dp"
+              android:minHeight="48dp"
+              app:cornerRadius="12dp"
+              app:strokeColor="@color/flora_primary_soft_border" />
+
+          <com.google.android.material.materialswitch.MaterialSwitch
+              android:id="@+id/pocketAutomatic"
+              android:saveEnabled="false"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_marginTop="6dp"
+              android:minHeight="48dp"
+              android:textColor="@color/flora_ink"
+              android:textSize="14sp"
+              app:switchPadding="12dp" />
+
+          <TextView
+              android:id="@+id/pocketSyncState"
+              style="@style/PocketCaption" />
+
+          <com.google.android.material.button.MaterialButton
+              android:id="@+id/pocketRevoke"
+              style="@style/PocketAction"
+              android:layout_gravity="end"
+              android:textColor="@color/flora_danger" />
+        </LinearLayout>
+      </com.google.android.material.card.MaterialCardView>
+
+      <LinearLayout
+          android:id="@+id/pocketLibrary"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="20dp"
+          android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/pocketLibraryTitle"
+            style="@style/PocketHeading" />
+
+        <TextView
+            android:id="@+id/pocketEmpty"
+            style="@style/PocketCaption"
+            android:gravity="center"
+            android:paddingVertical="20dp" />
+
+        <LinearLayout
+            android:id="@+id/pocketRows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+      </LinearLayout>
+    </LinearLayout>
+  </ScrollView>
+
+  <TextView
+      android:id="@+id/pocketStatus"
+      style="@style/PocketCaption"
+      android:accessibilityLiveRegion="polite"
+      android:background="@color/flora_primary_soft"
+      android:padding="12dp"
+      android:textColor="@color/flora_ink"
+      android:visibility="gone" />
+</LinearLayout>

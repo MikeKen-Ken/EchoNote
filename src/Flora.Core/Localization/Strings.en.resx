@@ -6579,4 +6579,82 @@ Bob: I will handle integration testing</value>
   <data name="开会中可先下载，退出拾声后安装。" xml:space="preserve">
     <value>Download now and install when you quit EchoNote after the meeting.</value>
   </data>
+  <data name="本机录音" xml:space="preserve">
+    <value>Recordings on this phone</value>
+  </data>
+  <data name="准备录音" xml:space="preserve">
+    <value>Ready to record</value>
+  </data>
+  <data name="还没有录音。录完后可在这里回听或发送到电脑。" xml:space="preserve">
+    <value>No recordings yet. Once you finish recording, you can play it back here or send it to your PC.</value>
+  </data>
+  <data name="在电脑的「录音收件箱」打开「手机直传」，开启接收后扫码配对。" xml:space="preserve">
+    <value>On your PC, open Phone transfer in the recording inbox. Start receiving, then scan the QR code to pair.</value>
+  </data>
+  <data name="纯录音" xml:space="preserve">
+    <value>Record audio only</value>
+  </data>
+  <data name="导出 WAV" xml:space="preserve">
+    <value>Export WAV</value>
+  </data>
+  <data name="只录音，不转文字。无需配对，录完可导出 WAV 或传到电脑。" xml:space="preserve">
+    <value>Audio only, no transcription or pairing needed. Export a WAV file or send it to your PC when done.</value>
+  </data>
+  <data name="手机不转写。已开启 Wi-Fi 自动补传，电脑接收后转写。" xml:space="preserve">
+    <value>No transcription on this phone. Wi-Fi auto-send is on. Your PC transcribes recordings on receipt.</value>
+  </data>
+  <data name="正在导出 WAV…" xml:space="preserve">
+    <value>Exporting WAV…</value>
+  </data>
+  <data name="WAV 已导出，手机原件已保留。" xml:space="preserve">
+    <value>WAV exported. The original is still on your phone.</value>
+  </data>
+  <data name="自动纪要" xml:space="preserve">
+    <value>Auto notes</value>
+  </data>
+  <data name="录像" xml:space="preserve">
+    <value>Video</value>
+  </data>
+  <data name="相册" xml:space="preserve">
+    <value>Gallery</value>
+  </data>
+  <data name="开始录像（无声）" xml:space="preserve">
+    <value>Record silent video</value>
+  </data>
+  <data name="结束录像" xml:space="preserve">
+    <value>Stop video</value>
+  </data>
+  <data name="录音与电脑转写" xml:space="preserve">
+    <value>Recordings and PC transcription</value>
+  </data>
+  <data name="会议录音仅在点击「发到电脑」时发送。电脑重新转写，不覆盖手机逐字稿。" xml:space="preserve">
+    <value>Meeting audio is sent only when you tap Send to PC. The PC transcript is separate from the one on your phone.</value>
+  </data>
+  <data name="正在处理本机录音…" xml:space="preserve">
+    <value>Processing local audio…</value>
+  </data>
+  <data name="本场自动纪要已关闭，结束后可手动生成。" xml:space="preserve">
+    <value>Auto notes are off. You can generate notes manually after this meeting.</value>
+  </data>
+  <data name="关闭后，会议中和结束时都不会自动生成纪要。可在会前单独选择「仅会后」。" xml:space="preserve">
+    <value>When off, notes are never generated automatically. You can choose After meeting only before starting.</value>
+  </data>
+  <data name="Markdown 与附件 (.zip)" xml:space="preserve">
+    <value>Markdown with media (.zip)</value>
+  </data>
+  <data name="自动保存本机录音 · 自动区分发言人" xml:space="preserve">
+    <value>Audio saved locally · Speakers detected automatically</value>
+  </data>
+  <data name="每场会议自动保存录音，直到手动删除。录音不参与云同步，可自行发送到电脑转写。" xml:space="preserve">
+    <value>Every recording stays on this device until you delete it. Audio is excluded from cloud sync. You can send it to a PC for transcription.</value>
+  </data>
+  <data name="开会时自动区分发言人。开启校对后，结束时再用本机录音核对一次。" xml:space="preserve">
+    <value>Speakers are detected automatically. Enable this to check them again against the recording after the meeting.</value>
+  </data>
+  <data name="合并会删除原录音。需要保留时，请先导出 WAV。" xml:space="preserve">
+    <value>Merging deletes the original recordings. Export the WAV files first to keep them.</value>
+  </data>
+  <data name="首次使用将下载语音检测和发言人模型（约 30 MB）。" xml:space="preserve">
+    <value>First use downloads speech detection and speaker models (about 30 MB).</value>
+  </data>
 </root>

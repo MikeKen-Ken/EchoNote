@@ -34,6 +34,15 @@ public static class AudioArchive
             if (!File.Exists(full)) continue;
             try { File.Delete(full); deleted = true; } catch { }
         }
+        if (deleted)
+        {
+            foreach (var path in Directory.EnumerateFiles(sessionFolder, "audio.wav.*"))
+            {
+                var parts = Path.GetFileName(path).Split('.');
+                if (parts.Length == 4 && Guid.TryParseExact(parts[2], "N", out _) && parts[3] is "echo" or "result")
+                    try { File.Delete(path); } catch { }
+            }
+        }
         return deleted;
     }
 

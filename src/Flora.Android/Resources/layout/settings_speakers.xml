@@ -25,7 +25,6 @@
 
       <TextView
           android:id="@+id/settingsSpeakerVoicesTitle"
-          android:labelFor="@+id/settingsSpeakerVoicesSwitch"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:text="按声音区分不同发言人（发言人 1、发言人 2…）"
@@ -43,10 +42,6 @@
           android:textSize="12sp" />
     </LinearLayout>
 
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/settingsSpeakerVoicesSwitch"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content" />
   </LinearLayout>
 
   <View

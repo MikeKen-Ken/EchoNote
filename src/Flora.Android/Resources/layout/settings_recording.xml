@@ -25,7 +25,6 @@
 
       <TextView
           android:id="@+id/settingsKeepAudioTitle"
-          android:labelFor="@+id/settingsKeepAudioSwitch"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:text="会后保留本机录音"
@@ -43,10 +42,6 @@
           android:textSize="12sp" />
     </LinearLayout>
 
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/settingsKeepAudioSwitch"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content" />
   </LinearLayout>
 
   <View

@@ -51,6 +51,32 @@ public static class AndroidExportHelper
         var path = Path.Combine(exportDir, safeFileName);
         File.WriteAllBytes(path, data);
 
+        ShareFile(context, path, mimeType);
+    }
+
+    public static string WriteExport(Context context, string title, string extension, Action<Stream> write)
+    {
+        var folder = Path.Combine(context.CacheDir!.AbsolutePath, "exports");
+        CleanupStaleExports(folder);
+        Directory.CreateDirectory(folder);
+        var name = SanitizeFileName(title, "") + "-" + Guid.NewGuid().ToString("N")[..8] + "." + extension;
+        var path = Path.Combine(folder, name);
+        try
+        {
+            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            write(output);
+            return path;
+        }
+        catch
+        {
+            try { File.Delete(path); } catch { }
+            throw;
+        }
+    }
+
+    public static void ShareFile(Context context, string path, string mimeType)
+    {
+        var safeFileName = Path.GetFileName(path);
         using var javaFile = new Java.IO.File(path);
         var authority = context.PackageName + ".fileprovider";
         var uri = FileProvider.GetUriForFile(context, authority, javaFile);

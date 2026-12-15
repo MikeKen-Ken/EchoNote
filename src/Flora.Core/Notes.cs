@@ -489,7 +489,8 @@ public sealed class NotesEngine
 
     internal void CompleteAutomatically(string id)
     {
-        _ = Update(id, final: true, automatic: true);
+        if (store.Get(id) is { AutomaticNotesDisabled: false, Lines.Count: > 0 })
+            _ = Update(id, final: true, automatic: true);
     }
 
     public void Show(string id)
@@ -509,7 +510,7 @@ public sealed class NotesEngine
 
     public void UpdateNow()
     {
-        if (sessionId is { } id) _ = Update(id, final: false);
+        if (sessionId is { } id && store.Get(id) is { AutomaticNotesDisabled: false }) _ = Update(id, final: false);
     }
 
     // A faster preference must not shorten the retry delay after a provider failure.
@@ -528,7 +529,7 @@ public sealed class NotesEngine
         var id = sessionId;
         if (id == null || IsBusy || !Live()) return;
         var s = store.Get(id);
-        if (s == null || s.Lines.Count == 0) return;
+        if (s == null || s.AutomaticNotesDisabled || s.Lines.Count == 0) return;
         var interval = TimeSpan.FromSeconds(Math.Clamp(LiveIntervalSeconds(), 15, 120));
         if (s.Lines.Count == Notes.Covered && (DateTime.Now - lastAttempt < interval ||
             !checkpoints.TryGetValue(Notes, out var known) || store.LinesOf(id).All(l => known.Contains(LineStamp.Of(l))))) return;

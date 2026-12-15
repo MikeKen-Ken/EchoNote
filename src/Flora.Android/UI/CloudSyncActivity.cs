@@ -770,11 +770,7 @@ public sealed class CloudSyncActivity : AppCompatActivity
             Directory.CreateDirectory(dir);
             var filePath = System.IO.Path.Combine(dir, $"pair-scan-{Guid.NewGuid():N}.jpg");
             pendingCameraPhotoPath = filePath;
-            var javaFile = new Java.IO.File(filePath);
-            var uri = FileProvider.GetUriForFile(this, $"{PackageName}.fileprovider", javaFile);
-            var intent = new Intent(MediaStore.ActionImageCapture);
-            intent.PutExtra(MediaStore.ExtraOutput, uri);
-            intent.AddFlags(ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantReadUriPermission);
+            var intent = MeetingCameraActivity.Create(this, filePath);
             StartActivityForResult(intent, ReqScanCamera);
         }
         catch

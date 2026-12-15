@@ -1054,7 +1054,7 @@ public sealed class SpeakerNamer(AiClient ai, SessionStore store)
     /// Called when a finished line lands: arms an early guess when a trigger keyword appears, else falls back to the 20-line cadence.
     public void OnLine(string id, string text, bool hasVoice)
     {
-        if (!ai.HasKey || store.Get(id) is not { } s) return;
+        if (!ai.HasKey || store.Get(id) is not { AutomaticNotesDisabled: false } s) return;
         var kw = SpeakerNameGuess.EffectiveKeywords(Keywords?.Invoke());
         var triggerNow = false;
         lock (busy)
@@ -1081,7 +1081,7 @@ public sealed class SpeakerNamer(AiClient ai, SessionStore store)
 
     public void Guess(string id, bool force = false)
     {
-        if (!ai.HasKey || store.Get(id) is not { } s) return;
+        if (!ai.HasKey || store.Get(id) is not { AutomaticNotesDisabled: false } s) return;
         var kw = SpeakerNameGuess.EffectiveKeywords(Keywords?.Invoke());
         lock (busy)
         {

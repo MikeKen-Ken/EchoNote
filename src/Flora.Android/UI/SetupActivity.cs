@@ -255,11 +255,7 @@ public sealed class SetupActivity : AppCompatActivity
         if (aiGetKeyBtn != null) aiGetKeyBtn.Click += (_, _) => OpenKeyUrl();
         if (aiTestSaveBtn != null) aiTestSaveBtn.Click += (_, _) => _ = SaveAndTestAiAsync();
         if (backBtn != null) backBtn.Click += (_, _) => GoToStep(currentStep - 1);
-        if (skipBtn != null) skipBtn.Click += (_, _) =>
-        {
-            if (currentStep < 2) StartActivity(new Intent(this, typeof(PocketActivity)));
-            else FinishOnboarding();
-        };
+        if (skipBtn != null) skipBtn.Click += (_, _) => FinishOnboarding();
         if (primaryBtn != null) primaryBtn.Click += (_, _) => OnPrimaryClicked();
     }
 
@@ -340,7 +336,7 @@ public sealed class SetupActivity : AppCompatActivity
 
         if (currentStep == 0)
         {
-            if (skipBtn != null) { skipBtn.Visibility = ViewStates.Visible; skipBtn.Text = L.T("纯录音与手机直传"); }
+            if (skipBtn != null) skipBtn.Visibility = ViewStates.Gone;
             if (primaryBtn != null)
             {
                 primaryBtn.Visibility = ViewStates.Visible;
@@ -350,7 +346,7 @@ public sealed class SetupActivity : AppCompatActivity
         }
         else if (currentStep == 1)
         {
-            if (skipBtn != null) { skipBtn.Visibility = ViewStates.Visible; skipBtn.Text = L.T("纯录音与手机直传"); }
+            if (skipBtn != null) skipBtn.Visibility = ViewStates.Gone;
             if (primaryBtn != null)
             {
                 primaryBtn.Visibility = ViewStates.Visible;
@@ -503,7 +499,7 @@ public sealed class SetupActivity : AppCompatActivity
         setupRemoteStatusText.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_muted));
         setupRemoteStatusText.Text = Model.Models.IsVadReady
             ? L.T("正在保存并应用…")
-            : L.T("正在下载轻量语音检测模型（约 1.8 MB）…");
+            : L.T("首次使用将下载语音检测和发言人模型（约 30 MB）。");
         try
         {
             var typed = setupRemoteForm.TypedApiKey;

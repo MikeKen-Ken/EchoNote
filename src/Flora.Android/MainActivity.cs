@@ -448,6 +448,7 @@ public sealed class MainActivity : AppCompatActivity
     protected override void OnPause()
     {
         isResumed = false;
+        if (rootLayout != null) rootLayout.KeepScreenOn = false;
         base.OnPause();
     }
 
@@ -573,6 +574,10 @@ public sealed class MainActivity : AppCompatActivity
     private void CoordinateChrome()
     {
         if (IsDestroyed || IsFinishing) return;
+
+        // A resumed recording can start from Records without changing the selected tab.
+        if (rootLayout != null)
+            rootLayout.KeepScreenOn = isResumed && Model.IsListening && !Model.IsPaused;
 
         var darkLiveChrome = currentTabId == Resource.Id.nav_meeting && Model.IsListening;
         var isDark = AndroidTheme.IsDark(this);

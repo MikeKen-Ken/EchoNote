@@ -4,7 +4,26 @@ using System.Text.Json;
 
 namespace Flora;
 
-public sealed record PocketRecording(string Path, Guid Id, DateTime Recorded);
+public sealed record PocketRecording(string Path, Guid Id, DateTime Recorded)
+{
+    public string? SessionId { get; init; }
+
+    // Meeting audio is referenced in place. It never enters the automatic upload folder.
+    public static IEnumerable<PocketRecording> Meetings(SessionStore store)
+    {
+        foreach (var s in store.All)
+        {
+            if (!s.HasAudio || s.EndedAt == null || store.LiveId == s.Id || System.IO.Path.GetFileName(s.Id) != s.Id ||
+                s.Id is "" or "." or "..") continue;
+            var path = System.IO.Path.Combine(store.SessionFolder(s.Id), "audio.wav");
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 44) continue;
+            // A resumed meeting has new audio and must not reuse the receipt of its earlier take.
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant($"meeting:{s.Id}:{info.Length}")));
+            yield return new(path, new Guid(hash.AsSpan(0, 16)), s.StartedAt.ToUniversalTime()) { SessionId = s.Id };
+        }
+    }
+}
 public sealed record PocketStatus(string Pair, string Hash, bool Received = false, InboxState? State = null,
     string? Revision = null, string? Meeting = null, DateTime Checked = default, bool Missing = false, string[]? Media = null);
 
@@ -19,8 +38,9 @@ public sealed class PocketSync(string folder)
     private sealed record Preference(string Pair, DateTime? Since, List<Period> Previous);
     private static string Pair(LanPeer peer) => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(peer.Fingerprint + "|" + peer.Token)));
-    private static string Receipt(PocketRecording clip) => clip.Path + ".echo";
-    private static string ResultPath(PocketRecording clip) => clip.Path + ".result";
+    private static string Sidecar(PocketRecording clip) => clip.SessionId == null ? clip.Path : $"{clip.Path}.{clip.Id:N}";
+    private static string Receipt(PocketRecording clip) => Sidecar(clip) + ".echo";
+    private static string ResultPath(PocketRecording clip) => Sidecar(clip) + ".result";
     private long changes;
     public long Changes => Interlocked.Read(ref changes);
 
@@ -79,6 +99,18 @@ public sealed class PocketSync(string folder)
         return clips.OrderByDescending(c => c.Recorded).ToArray();
     }
 
+    // Resolve the original recording again after returning from the system document picker.
+    public async Task ExportWavAsync(Guid id, Stream destination, CancellationToken token = default, SessionStore? meetings = null)
+    {
+        token.ThrowIfCancellationRequested();
+        var clip = Files().SingleOrDefault(c => c.Id == id)
+            ?? (meetings == null ? null : PocketRecording.Meetings(meetings).SingleOrDefault(c => c.Id == id))
+            ?? throw new FileNotFoundException();
+        using var source = File.OpenRead(clip.Path);
+        await source.CopyToAsync(destination, token).ConfigureAwait(false);
+        await destination.FlushAsync(token).ConfigureAwait(false);
+    }
+
     public PocketStatus? Status(PocketRecording clip, LanPeer peer)
     {
         var receipt = Read<PocketStatus>(Receipt(clip));
@@ -101,7 +133,7 @@ public sealed class PocketSync(string folder)
     public bool Eligible(PocketRecording clip, LanPeer peer)
     {
         var pref = Read<Preference>(Setting);
-        if (pref?.Since == null || pref.Pair != Pair(peer) || File.Exists(clip.Path + ".interrupted")) return false;
+        if (clip.SessionId != null || pref?.Since == null || pref.Pair != Pair(peer) || File.Exists(clip.Path + ".interrupted")) return false;
         return clip.Recorded >= pref.Since || pref.Previous.Any(p => clip.Recorded >= p.Start && clip.Recorded < p.End);
     }
 
@@ -181,7 +213,7 @@ public sealed class PocketSync(string folder)
             if (reply.Result != null || status.State == InboxState.Complete)
                 Save(Receipt(clip), status with { Checked = DateTime.UtcNow });
         }
-        if (status.Received && !status.Missing && (send || status.Meeting != null))
+        if (clip.SessionId == null && status.Received && !status.Missing && (send || status.Meeting != null))
         {
             foreach (var entry in PocketMedia.List(PocketMedia.Folder(clip.Path)))
             {
@@ -196,6 +228,7 @@ public sealed class PocketSync(string folder)
 
     public async Task DeleteAsync(PocketRecording clip)
     {
+        if (clip.SessionId != null) throw new InvalidOperationException();
         await serial.WaitAsync().ConfigureAwait(false);
         try
         {

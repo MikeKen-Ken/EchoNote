@@ -78,6 +78,11 @@ public sealed class Session
     public DateTime? EndedAt { get; set; }
     public List<TranscriptLine> Lines { get; set; } = [];
     public bool HasAudio { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double AudioStart { get; set; }
+    // Bound to this meeting, including late speaker correction and resume.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutomaticNotesDisabled { get; set; }
     public MeetingNotes? Notes { get; set; }
     public bool? Renamed { get; set; }
     /// The notes template picked for this meeting; nil follows the default.
@@ -209,13 +214,16 @@ public sealed partial class SessionStore
         sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
     }
 
-    public Session Begin()
+    public Session Begin() => Begin(automaticNotes: true);
+
+    public Session Begin(bool automaticNotes)
     {
         var now = DateTime.UtcNow;
         var s = new Session
         {
             // Include a 4-hex suffix so two devices starting a meeting in the same second never collide during cloud sync.
             Id = now.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..4],
+            AutomaticNotesDisabled = !automaticNotes,
             Title = Session.DefaultTitle(now),
             StartedAt = now,
         };
@@ -232,7 +240,7 @@ public sealed partial class SessionStore
     }
 
     /// `at`: when the meeting really ended, for one that ended by itself after a hang-up or silence.
-    public void End(DateTime? at = null)
+    public void End(DateTime? at = null, bool keepRecording = false)
     {
         string? id;
         lock (gate)
@@ -243,7 +251,7 @@ public sealed partial class SessionStore
             if (s == null) return;
             var now = DateTime.UtcNow;
             s.EndedAt = at is { } a ? new DateTime(Math.Min(now.Ticks, Math.Max(s.StartedAt.Ticks, a.ToUniversalTime().Ticks)), DateTimeKind.Utc) : now;
-            if (s.Lines.Count == 0 && s.Snapshots is not { Count: > 0 } && !HasCoachHistory(s.Id) &&
+            if (!keepRecording && !s.HasAudio && s.Lines.Count == 0 && string.IsNullOrWhiteSpace(s.UserNotes) && s.Snapshots is not { Count: > 0 } && !HasCoachHistory(s.Id) &&
                 !Directory.Exists(Path.Combine(Folder(s.Id), "pocket-media")))
             {
                 // A silent capture can still contain material saved by the user.
@@ -422,6 +430,15 @@ public sealed partial class SessionStore
         SaveNow(id);
     }
 
+    public void AppendTimedNote(string id, double seconds, string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var line = $"[{TranscriptExport.Clock(seconds)}] {text.Trim()}";
+        Mutate(id, s => s.UserNotes = string.IsNullOrWhiteSpace(s.UserNotes)
+            ? line : s.UserNotes.TrimEnd() + "\n" + line);
+        SaveNow(id);
+    }
+
     public void Rename(string id, string title) => Mutate(id, s =>
     {
         s.Title = title.Trim();
@@ -579,10 +596,11 @@ public sealed partial class SessionStore
             return s == null ? null : new Session
             {
                 Id = s.Id, Title = s.Title, StartedAt = s.StartedAt, EndedAt = s.EndedAt, Lines = freezeLines ? s.Lines.Select(l => l.ForNotes()).ToList() : s.Lines.ToList(),
-                HasAudio = s.HasAudio, Notes = s.Notes, Renamed = s.Renamed, TemplateId = s.TemplateId,
+                HasAudio = s.HasAudio, AudioStart = s.AudioStart, Notes = s.Notes, Renamed = s.Renamed, TemplateId = s.TemplateId,
                 VoiceNames = s.VoiceNames == null ? null : new(s.VoiceNames),
                 VoiceGuesses = s.VoiceGuesses == null ? null : new(s.VoiceGuesses),
                 SpeakerDisplay = s.SpeakerDisplay,
+                AutomaticNotesDisabled = s.AutomaticNotesDisabled,
                 UserNotes = s.UserNotes,
                 VoiceVectors = s.VoiceVectors == null ? null : s.VoiceVectors.ToDictionary(kv => kv.Key, kv => (float[])kv.Value.Clone()),
                 Snapshots = s.Snapshots?.Select(x => new MeetingSnapshot
@@ -731,7 +749,7 @@ public sealed partial class SessionStore
 }
 
 /// Plain text and Markdown exports of a meeting.
-public static class TranscriptExport
+public static partial class TranscriptExport
 {
     public static string Clock(double t)
     {
@@ -739,12 +757,16 @@ public static class TranscriptExport
         return s >= 3600 ? $"{s / 3600}:{s % 3600 / 60:00}:{s % 60:00}" : $"{s / 60:00}:{s % 60:00}";
     }
 
-    public static string Markdown(Session s, SpeakerDisplayMode defaultDisplay = SpeakerDisplayMode.Name)
+    public static string Markdown(Session s, SpeakerDisplayMode defaultDisplay = SpeakerDisplayMode.Name) =>
+        Markdown(s, defaultDisplay, false, []);
+
+    private static string Markdown(Session s, SpeakerDisplayMode defaultDisplay, bool inline, PocketMedia[] videos,
+        HashSet<string>? availablePhotos = null)
     {
         var sb = new System.Text.StringBuilder();
         var start = s.StartedAt.ToLocalTime();
         var mode = SpeakerLabels.DisplayModeOf(s, defaultDisplay);
-        // Every time is a real clock time: the meeting's start plus the seconds in.
+        // Show the elapsed position alongside the original clock labels.
         string At(double seconds) => NotesPrompt.ClockAt(start, seconds);
         sb.AppendLine($"# {s.DisplayTitle}");
         sb.AppendLine();
@@ -822,11 +844,23 @@ public static class TranscriptExport
             sb.AppendLine();
             foreach (var snap in s.Snapshots.OrderBy(x => x.T))
             {
-                sb.AppendLine($"- **{At(snap.T)}** `snapshots/{snap.FileName}`");
-                sb.AppendLine($"  ![{At(snap.T)}](snapshots/{snap.FileName})");
+                var time = Clock(snap.T);
+                sb.AppendLine($"- **{time}** · {At(snap.T)}  ");
+                if (availablePhotos != null && !availablePhotos.Contains(snap.FileName))
+                    sb.AppendLine("  （本机缺少原图）");
+                else
+                    sb.AppendLine(inline ? $"  ![{time}][photo-{snap.FileName}]" : $"  ![{time}](snapshots/{snap.FileName})");
                 if (!string.IsNullOrWhiteSpace(snap.Caption))
                     sb.AppendLine($"  > {snap.Caption.Replace("\n", "\n  > ")}");
             }
+            sb.AppendLine();
+        }
+        if (videos.Length > 0)
+        {
+            sb.AppendLine("## 会议视频");
+            sb.AppendLine();
+            foreach (var video in videos)
+                sb.AppendLine($"- **{Clock(video.Second)}** · {At(video.Second)} [播放视频](pocket-media/{video.Name})");
             sb.AppendLine();
         }
         sb.AppendLine("## 逐字稿");
@@ -837,7 +871,7 @@ public static class TranscriptExport
         {
             var who = SpeakerLabels.Who(l, numbers, names, mode);
             var star = l.Starred == true ? "★ " : "";
-            sb.AppendLine($"{star}**{At(l.T)} {who}** {l.Src}  ");
+            sb.AppendLine($"{Clock(l.T)} · {star}**{At(l.T)} {who}** {l.Src}  ");
             if (!string.IsNullOrEmpty(l.Dst)) sb.AppendLine($"> {l.Dst}");
             sb.AppendLine();
         }

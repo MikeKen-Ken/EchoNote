@@ -98,13 +98,11 @@ public sealed class SettingsFragment : Fragment
     private MaterialSwitch? liveNotesSwitch;
     private TextView? speakerVoicesTitle;
     private TextView? speakerVoicesSub;
-    private MaterialSwitch? speakerVoicesSwitch;
     private TextView? redoSpeakersTitle;
     private TextView? redoSpeakersSub;
     private MaterialSwitch? redoSpeakersSwitch;
     private TextView? keepAudioTitle;
     private TextView? keepAudioSub;
-    private MaterialSwitch? keepAudioSwitch;
     private TextView? speakerDisplayTitle;
     private TextView? speakerDisplaySub;
     private TextView? speakerDisplayValue;
@@ -239,13 +237,11 @@ public sealed class SettingsFragment : Fragment
         liveNotesSwitch = null;
         speakerVoicesTitle = null;
         speakerVoicesSub = null;
-        speakerVoicesSwitch = null;
         redoSpeakersTitle = null;
         redoSpeakersSub = null;
         redoSpeakersSwitch = null;
         keepAudioTitle = null;
         keepAudioSub = null;
-        keepAudioSwitch = null;
         speakerDisplayTitle = null;
         speakerDisplaySub = null;
         speakerDisplayValue = null;
@@ -430,13 +426,11 @@ public sealed class SettingsFragment : Fragment
         root.FindViewById<TextView>(Resource.Id.settingsFocusInterval)!.Click += (_, _) => PickInterval(true);
         speakerVoicesTitle = root.FindViewById<TextView>(Resource.Id.settingsSpeakerVoicesTitle);
         speakerVoicesSub = root.FindViewById<TextView>(Resource.Id.settingsSpeakerVoicesSub);
-        speakerVoicesSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsSpeakerVoicesSwitch);
         redoSpeakersTitle = root.FindViewById<TextView>(Resource.Id.settingsRedoSpeakersTitle);
         redoSpeakersSub = root.FindViewById<TextView>(Resource.Id.settingsRedoSpeakersSub);
         redoSpeakersSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsRedoSpeakersSwitch);
         keepAudioTitle = root.FindViewById<TextView>(Resource.Id.settingsKeepAudioTitle);
         keepAudioSub = root.FindViewById<TextView>(Resource.Id.settingsKeepAudioSub);
-        keepAudioSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsKeepAudioSwitch);
         speakerDisplayTitle = root.FindViewById<TextView>(Resource.Id.settingsSpeakerDisplayTitle);
         speakerDisplaySub = root.FindViewById<TextView>(Resource.Id.settingsSpeakerDisplaySub);
         speakerDisplayValue = root.FindViewById<TextView>(Resource.Id.settingsSpeakerDisplayValue);
@@ -498,30 +492,12 @@ public sealed class SettingsFragment : Fragment
                 SaveIntervals(args.IsChecked, s.FocusIntervalSeconds, s.NotesIntervalSeconds);
             };
         }
-        if (speakerVoicesSwitch != null)
-        {
-            speakerVoicesSwitch.CheckedChange += (_, args) =>
-            {
-                if (suppressEvents) return;
-                Model.Settings.SpeakerVoices = args.IsChecked;
-                Model.SaveSettings();
-            };
-        }
         if (redoSpeakersSwitch != null)
         {
             redoSpeakersSwitch.CheckedChange += (_, args) =>
             {
                 if (suppressEvents) return;
                 Model.Settings.RedoSpeakers = args.IsChecked;
-                Model.SaveSettings();
-            };
-        }
-        if (keepAudioSwitch != null)
-        {
-            keepAudioSwitch.CheckedChange += (_, args) =>
-            {
-                if (suppressEvents) return;
-                Model.Settings.KeepAudio = args.IsChecked;
                 Model.SaveSettings();
             };
         }
@@ -690,9 +666,9 @@ public sealed class SettingsFragment : Fragment
         if (floatingOpacityValue != null)
             floatingOpacityValue.Text = $"{Math.Round(AppSettings.ClampOpacity(s.OverlayOpacity) * 100):0}%";
 
-        if (liveNotesTitle != null) liveNotesTitle.Text = L.T("开会时实时整理纪要");
+        if (liveNotesTitle != null) liveNotesTitle.Text = L.T("自动纪要");
         if (liveNotesSub != null)
-            liveNotesSub.Text = L.T("这里设置默认值。每次可在「会前配置」单独调整，实时重点需按场开启。");
+            liveNotesSub.Text = L.T("关闭后，会议中和结束时都不会自动生成纪要。可在会前单独选择「仅会后」。");
         if (View?.FindViewById<TextView>(Resource.Id.settingsNotesInterval) is { } notesRow)
         {
             notesRow.Text = L.T("纪要更新间隔") + "  ·  " + L.F("{0} 秒", s.NotesIntervalSeconds) + "  ▾";
@@ -706,10 +682,10 @@ public sealed class SettingsFragment : Fragment
             speakerVoicesSub.Text = L.T("同一个声音说过两句后开始编号（之前的句子会一起补上）；太短的话（如“嗯”“好的”）不计入。");
         if (redoSpeakersTitle != null) redoSpeakersTitle.Text = L.T("会议结束后，用整场录音重新校对发言人");
         if (redoSpeakersSub != null)
-            redoSpeakersSub.Text = L.T("开会时只能根据已经听到的声音判断，开头几分钟和抢话容易分错；会后会拿整场的声音重新核对一遍，并更新纪要。录音只临时存在本机，校对完立即删除。");
+            redoSpeakersSub.Text = L.T("开会时自动区分发言人。开启校对后，结束时再用本机录音核对一次。");
         if (keepAudioTitle != null) keepAudioTitle.Text = L.T("会后保留本机录音");
         if (keepAudioSub != null)
-            keepAudioSub.Text = L.T("默认关闭；开启后仅保存在本机并按期自动清理，永不参与云同步。");
+            keepAudioSub.Text = L.T("每场会议自动保存录音，直到手动删除。录音不参与云同步，可自行发送到电脑转写。");
 
         if (speakerDisplayTitle != null) speakerDisplayTitle.Text = L.T("发言人显示");
         if (speakerDisplaySub != null)
@@ -730,9 +706,7 @@ public sealed class SettingsFragment : Fragment
 
         suppressEvents = true;
         if (liveNotesSwitch != null) liveNotesSwitch.Checked = s.LiveNotes;
-        if (speakerVoicesSwitch != null) speakerVoicesSwitch.Checked = s.SpeakerVoices;
         if (redoSpeakersSwitch != null) redoSpeakersSwitch.Checked = s.RedoSpeakers;
-        if (keepAudioSwitch != null) keepAudioSwitch.Checked = s.KeepAudio;
         if (floatingSubSwitch != null) floatingSubSwitch.Checked = s.AndroidFloatingSubtitles && FloatingSubtitleOverlay.HasOverlayPermission(ctx);
         if (mirrorSwitch != null) mirrorSwitch.Checked = s.ChinaMirror;
         suppressEvents = false;

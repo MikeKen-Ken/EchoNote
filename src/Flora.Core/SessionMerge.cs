@@ -294,6 +294,7 @@ public sealed partial class SessionStore
             Id = mergedId,
             Title = cleanTitle,
             Renamed = true,
+            AutomaticNotesDisabled = ordered.Any(s => s.AutomaticNotesDisabled),
             StartedAt = first.StartedAt.ToUniversalTime(),
             EndedAt = endedAt,
             HasAudio = false,
@@ -342,7 +343,7 @@ public sealed partial class SessionStore
             }
 
             if (!string.IsNullOrWhiteSpace(src.UserNotes))
-                userNotesParts.Add(src.UserNotes.Trim());
+                userNotesParts.Add(TimedNote.Shift(src.UserNotes.Trim(), offsetSec));
 
             // Media must survive deletion of the absorbed folders, even across calendar days.
             foreach (var media in PocketMedia.List(Path.Combine(Folder(src.Id), "pocket-media")))

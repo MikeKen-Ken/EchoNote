@@ -17,13 +17,12 @@ public sealed partial class PocketActivity
     private int pendingSecond;
     private bool savingMedia;
 
-    private void CreateMediaBar(LinearLayout page)
+    private void BindMediaBar(View root)
     {
-        mediaBar = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
-        mediaSummary = new TextView(this) { TextSize = 15 };
-        mediaBar.AddView(mediaSummary);
-        Add(mediaBar, "拍照", () => { if (Mark()) Camera(57); });
-        Add(mediaBar, "选择图片或 MP4", () =>
+        mediaBar = root.FindViewById<LinearLayout>(Resource.Id.pocketMediaBar)!;
+        mediaSummary = root.FindViewById<TextView>(Resource.Id.pocketMediaSummary)!;
+        BindAction(root, Resource.Id.pocketCamera, "拍照", () => { if (Mark()) Camera(57); });
+        BindAction(root, Resource.Id.pocketImport, "选择图片或 MP4", () =>
         {
             if (!Mark()) return;
             try
@@ -35,7 +34,7 @@ public sealed partial class PocketActivity
             }
             catch { status.Text = L.T("无法打开相册"); }
         });
-        Add(mediaBar, "添加文字备注", () =>
+        BindAction(root, Resource.Id.pocketNote, "添加文字备注", () =>
         {
             if (!Mark()) return;
             var input = new EditText(this);
@@ -48,7 +47,6 @@ public sealed partial class PocketActivity
                     if (text.Length > 0) await SaveMedia("txt", () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
                 })!.Show();
         });
-        page.AddView(mediaBar);
     }
 
     private void UpdateMediaBar()

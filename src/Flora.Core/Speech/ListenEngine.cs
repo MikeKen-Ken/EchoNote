@@ -28,6 +28,7 @@ public sealed class ListenEngine : IDisposable
     public event Action<string>? Failed;
     /// Every chunk heard, 16 kHz mono, per channel, on that channel's thread (for keeping the recording).
     public event Action<int, float[]>? Audio;
+    internal event Action<int, float[]>? CapturedAudio;
 
     public bool IsRunning { get; private set; }
     public bool IsPaused => isPaused;
@@ -38,6 +39,10 @@ public sealed class ListenEngine : IDisposable
     public Func<float[], Recognized, IReadOnlyList<int>>? Turns { get; set; }
     /// Seconds of audio processed since Start (the first channel's clock).
     public double FedSeconds => channels.Count == 0 ? 0 : Interlocked.Read(ref channels[0].Fed) / (double)Recognizer.SampleRate;
+
+    // Source time stays aligned with the saved WAV even if transcription falls behind.
+    public double CapturedSeconds => channels.Count == 0 ? 0 :
+        Interlocked.Read(ref channels[0].Captured) / (double)Recognizer.SampleRate;
 
     private const float MaxSpeech = 12f;
     private static readonly TimeSpan DefaultPartialEvery = TimeSpan.FromMilliseconds(600);
@@ -91,6 +96,7 @@ public sealed class ListenEngine : IDisposable
         /// The last 30 s heard, as a ring; the microphone channel reads the PC's to tell its echo.
         public readonly float[] History = new float[HistorySeconds * Recognizer.SampleRate];
         public long Fed;
+        public long Captured;
         public long QueuedSamples;
         public long DroppedChunks;
         public Thread? Worker;
@@ -147,6 +153,8 @@ public sealed class ListenEngine : IDisposable
                 // Silence mic during push-to-talk (becomes a 我 line) and silence loopback/mic during
                 // local speak-back monitor playback so translated audio isn't re-captured as a speaker.
                 if (mute?.Invoke() == true) samples = new float[samples.Length];
+                Interlocked.Add(ref c.Captured, samples.Length);
+                CapturedAudio?.Invoke(c.Index, samples);
                 Feed(c, samples);
             };
             c.Source.Samples += c.Feed;

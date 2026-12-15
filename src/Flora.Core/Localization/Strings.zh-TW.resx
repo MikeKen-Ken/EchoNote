@@ -6579,4 +6579,82 @@
   <data name="开会中可先下载，退出拾声后安装。" xml:space="preserve">
     <value>開會中可先下載，結束拾聲後安裝。</value>
   </data>
+  <data name="本机录音" xml:space="preserve">
+    <value>本機錄音</value>
+  </data>
+  <data name="准备录音" xml:space="preserve">
+    <value>準備錄音</value>
+  </data>
+  <data name="还没有录音。录完后可在这里回听或发送到电脑。" xml:space="preserve">
+    <value>還沒有錄音。錄完後可在這裡回聽或傳送到電腦。</value>
+  </data>
+  <data name="在电脑的「录音收件箱」打开「手机直传」，开启接收后扫码配对。" xml:space="preserve">
+    <value>在電腦的「錄音收件匣」開啟「手機直傳」，開啟接收後掃碼配對。</value>
+  </data>
+  <data name="纯录音" xml:space="preserve">
+    <value>純錄音</value>
+  </data>
+  <data name="导出 WAV" xml:space="preserve">
+    <value>匯出 WAV</value>
+  </data>
+  <data name="只录音，不转文字。无需配对，录完可导出 WAV 或传到电脑。" xml:space="preserve">
+    <value>只錄音，不轉文字。無需配對，錄完可匯出 WAV 或傳到電腦。</value>
+  </data>
+  <data name="手机不转写。已开启 Wi-Fi 自动补传，电脑接收后转写。" xml:space="preserve">
+    <value>手機不轉寫。已開啟 Wi-Fi 自動補傳，電腦接收後轉寫。</value>
+  </data>
+  <data name="正在导出 WAV…" xml:space="preserve">
+    <value>正在匯出 WAV…</value>
+  </data>
+  <data name="WAV 已导出，手机原件已保留。" xml:space="preserve">
+    <value>WAV 已匯出，手機原件已保留。</value>
+  </data>
+  <data name="自动纪要" xml:space="preserve">
+    <value>自動紀要</value>
+  </data>
+  <data name="录像" xml:space="preserve">
+    <value>錄影</value>
+  </data>
+  <data name="相册" xml:space="preserve">
+    <value>相簿</value>
+  </data>
+  <data name="开始录像（无声）" xml:space="preserve">
+    <value>開始錄影（無聲）</value>
+  </data>
+  <data name="结束录像" xml:space="preserve">
+    <value>結束錄影</value>
+  </data>
+  <data name="录音与电脑转写" xml:space="preserve">
+    <value>錄音與電腦轉寫</value>
+  </data>
+  <data name="会议录音仅在点击「发到电脑」时发送。电脑重新转写，不覆盖手机逐字稿。" xml:space="preserve">
+    <value>會議錄音僅在點擊「傳到電腦」時傳送。電腦重新轉寫，不覆蓋手機逐字稿。</value>
+  </data>
+  <data name="正在处理本机录音…" xml:space="preserve">
+    <value>正在處理本機錄音…</value>
+  </data>
+  <data name="本场自动纪要已关闭，结束后可手动生成。" xml:space="preserve">
+    <value>本場自動紀要已關閉，結束後可手動產生。</value>
+  </data>
+  <data name="关闭后，会议中和结束时都不会自动生成纪要。可在会前单独选择「仅会后」。" xml:space="preserve">
+    <value>關閉後，會議中和結束時都不會自動產生紀要。可在會前單獨選擇「僅會後」。</value>
+  </data>
+  <data name="Markdown 与附件 (.zip)" xml:space="preserve">
+    <value>Markdown 與附件 (.zip)</value>
+  </data>
+  <data name="自动保存本机录音 · 自动区分发言人" xml:space="preserve">
+    <value>自動儲存本機錄音 · 自動區分發言人</value>
+  </data>
+  <data name="每场会议自动保存录音，直到手动删除。录音不参与云同步，可自行发送到电脑转写。" xml:space="preserve">
+    <value>每場會議自動儲存錄音，直到手動刪除。錄音不參與雲端同步，可自行傳送到電腦轉寫。</value>
+  </data>
+  <data name="开会时自动区分发言人。开启校对后，结束时再用本机录音核对一次。" xml:space="preserve">
+    <value>開會時自動區分發言人。開啟校對後，結束時再用本機錄音核對一次。</value>
+  </data>
+  <data name="合并会删除原录音。需要保留时，请先导出 WAV。" xml:space="preserve">
+    <value>合併會刪除原錄音。需要保留時，請先匯出 WAV。</value>
+  </data>
+  <data name="首次使用将下载语音检测和发言人模型（约 30 MB）。" xml:space="preserve">
+    <value>首次使用將下載語音偵測和發言人模型（約 30 MB）。</value>
+  </data>
 </root>

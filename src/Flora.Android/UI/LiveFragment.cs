@@ -98,14 +98,7 @@ public sealed partial class LiveFragment : Fragment
     private TextView? readyTemplateLabel;
     private TextView? readyTemplateValue;
     private TextView? readyTemplateDesc;
-    private View? readyTranslateRow;
-    private TextView? readyTranslateTitle;
-    private TextView? readyTranslateSub;
     private MaterialSwitch? readyTranslateSwitch;
-    private View? readySpeakersRow;
-    private TextView? readySpeakersTitle;
-    private TextView? readySpeakersSub;
-    private MaterialSwitch? readySpeakersSwitch;
     private View? readyRecentCard;
     private TextView? readyRecentLabel;
     private TextView? readyRecentTitle;
@@ -172,6 +165,9 @@ public sealed partial class LiveFragment : Fragment
         base.OnCreate(savedInstanceState);
         if (savedInstanceState != null)
         {
+            captureSession = savedInstanceState.GetString("capture_id");
+            captureTime = savedInstanceState.GetDouble("capture_time");
+            capturePath = savedInstanceState.GetString("capture_path");
             selectedTab = (LiveTab)savedInstanceState.GetInt(StateTab, 0);
             quickPermissionRequest = savedInstanceState.GetBoolean("quick_permission_request");
         }
@@ -180,7 +176,7 @@ public sealed partial class LiveFragment : Fragment
             new ActivityResultContracts.RequestMultiplePermissions(),
             new PermissionResultCallback(this));
         snapshotPickerLauncher = RegisterForActivityResult(
-            new ActivityResultContracts.GetContent(),
+            new ActivityResultContracts.StartActivityForResult(),
             new SnapshotPickerCallback(this));
     }
 
@@ -192,7 +188,7 @@ public sealed partial class LiveFragment : Fragment
         base.OnViewCreated(view, savedInstanceState);
         BindViews(view);
         var pocket = view.FindViewById<MaterialButton>(Resource.Id.pocketAction)!;
-        pocket.Text = L.T("纯录音与手机直传");
+        pocket.Text = L.T("录音与电脑转写");
         pocket.Click += (_, _) => StartActivity(new Intent(RequireContext(), typeof(PocketActivity)));
         StyleDrawables();
         SetupRecycler();
@@ -258,6 +254,9 @@ public sealed partial class LiveFragment : Fragment
     public override void OnSaveInstanceState(Bundle outState)
     {
         base.OnSaveInstanceState(outState);
+        outState.PutString("capture_id", captureSession);
+        outState.PutString("capture_path", capturePath);
+        outState.PutDouble("capture_time", captureTime);
         outState.PutInt(StateTab, (int)selectedTab);
         outState.PutBoolean("quick_permission_request", quickPermissionRequest);
     }
@@ -298,14 +297,7 @@ public sealed partial class LiveFragment : Fragment
         readyTemplateLabel = null;
         readyTemplateValue = null;
         readyTemplateDesc = null;
-        readyTranslateRow = null;
-        readyTranslateTitle = null;
-        readyTranslateSub = null;
         readyTranslateSwitch = null;
-        readySpeakersRow = null;
-        readySpeakersTitle = null;
-        readySpeakersSub = null;
-        readySpeakersSwitch = null;
         readyRecentCard = null;
         readyRecentLabel = null;
         readyRecentTitle = null;
@@ -360,7 +352,7 @@ public sealed partial class LiveFragment : Fragment
     public void RefreshLocalization()
     {
         if (!IsAdded || View == null) return;
-        View.FindViewById<MaterialButton>(Resource.Id.pocketAction)!.Text = L.T("纯录音与手机直传");
+        View.FindViewById<MaterialButton>(Resource.Id.pocketAction)!.Text = L.T("录音与电脑转写");
         SyncAll();
     }
 
@@ -398,14 +390,7 @@ public sealed partial class LiveFragment : Fragment
         readyTemplateLabel = root.FindViewById<TextView>(Resource.Id.readyTemplateLabel);
         readyTemplateValue = root.FindViewById<TextView>(Resource.Id.readyTemplateValue);
         readyTemplateDesc = root.FindViewById<TextView>(Resource.Id.readyTemplateDesc);
-        readyTranslateRow = root.FindViewById<View>(Resource.Id.readyTranslateRow);
-        readyTranslateTitle = root.FindViewById<TextView>(Resource.Id.readyTranslateTitle);
-        readyTranslateSub = root.FindViewById<TextView>(Resource.Id.readyTranslateSub);
         readyTranslateSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.readyTranslateSwitch);
-        readySpeakersRow = root.FindViewById<View>(Resource.Id.readySpeakersRow);
-        readySpeakersTitle = root.FindViewById<TextView>(Resource.Id.readySpeakersTitle);
-        readySpeakersSub = root.FindViewById<TextView>(Resource.Id.readySpeakersSub);
-        readySpeakersSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.readySpeakersSwitch);
         readyRecentCard = root.FindViewById<View>(Resource.Id.readyRecentCard);
         readyRecentLabel = root.FindViewById<TextView>(Resource.Id.readyRecentLabel);
         readyRecentTitle = root.FindViewById<TextView>(Resource.Id.readyRecentTitle);
@@ -441,6 +426,17 @@ public sealed partial class LiveFragment : Fragment
         liveTabNotes = root.FindViewById<TextView>(Resource.Id.liveTabNotes);
         liveScratchpadBtn = root.FindViewById<TextView>(Resource.Id.liveScratchpadBtn);
         liveSnapshotBtn = root.FindViewById<TextView>(Resource.Id.liveSnapshotBtn);
+        foreach (var (id, label, kind) in new[]
+        {
+            (Resource.Id.liveVideoBtn, "录像", "video"),
+            (Resource.Id.liveGalleryBtn, "相册", "gallery")
+        })
+        {
+            var button = root.FindViewById<TextView>(id)!;
+            button.Text = L.T(label);
+            button.Click += (_, _) => Capture(kind);
+            button.Background = MakeRounded(ColorNightRaised, 9 * Resources.DisplayMetrics!.Density);
+        }
         liveNotesStateText = root.FindViewById<TextView>(Resource.Id.liveNotesStateText);
         liveLinesPane = root.FindViewById<View>(Resource.Id.liveLinesPane);
         liveLinesRecycler = root.FindViewById<RecyclerView>(Resource.Id.liveLinesRecycler);
@@ -558,30 +554,10 @@ public sealed partial class LiveFragment : Fragment
         if (readyTemplateRow != null)
             readyTemplateRow.Click += (_, _) => ShowTemplatePicker();
 
-        if (readyTranslateRow != null)
-            readyTranslateRow.Click += (_, _) =>
-            {
-                if (readyTranslateSwitch != null) readyTranslateSwitch.Checked = !readyTranslateSwitch.Checked;
-            };
-
         if (readyTranslateSwitch != null)
             readyTranslateSwitch.CheckedChange += (_, args) =>
             {
                 if (!updatingUi) Model.SetTranslation(args.IsChecked);
-            };
-
-        if (readySpeakersRow != null)
-            readySpeakersRow.Click += (_, _) =>
-            {
-                if (readySpeakersSwitch != null) readySpeakersSwitch.Checked = !readySpeakersSwitch.Checked;
-            };
-
-        if (readySpeakersSwitch != null)
-            readySpeakersSwitch.CheckedChange += (_, args) =>
-            {
-                if (updatingUi) return;
-                Model.Settings.SpeakerVoices = args.IsChecked;
-                Model.SaveSettings();
             };
 
         if (readyRecentCard != null)
@@ -644,7 +620,7 @@ public sealed partial class LiveFragment : Fragment
             liveScratchpadBtn.Click += (_, _) => ShowLiveScratchpadDialog();
 
         if (liveSnapshotBtn != null)
-            liveSnapshotBtn.Click += (_, _) => PickLiveSnapshot();
+            liveSnapshotBtn.Click += (_, _) => Capture("photo");
     }
 
     private void SubscribeEvents(bool subscribe)
@@ -840,11 +816,12 @@ public sealed partial class LiveFragment : Fragment
         if (readyPostProcessCard != null)
             readyPostProcessCard.Visibility = postProcessing ? ViewStates.Visible : ViewStates.Gone;
         if (readyPostProcessText != null)
-            readyPostProcessText.Text = L.T("正在校对发言人与生成纪要…");
+            readyPostProcessText.Text = Model.Notes.IsBusy ? L.T("纪要整理中…") : L.T("正在处理本机录音…");
 
         var active = Model.ActiveAsrModel;
         var ready = Model.ModelsReady;
 
+        var useRemoteAsr = Model.Settings.UseRemoteAsr;
         // Hero banner
         if (readyHeroTitle != null)
             readyHeroTitle.Text = ready ? L.T("随时开始记录") : L.T("需要下载语音模型");
@@ -860,7 +837,7 @@ public sealed partial class LiveFragment : Fragment
         if (readyModelDetail != null)
         {
             readyModelDetail.Text = ready
-                ? L.T("本机离线转写 · 实时双语字幕与纪要")
+                ? (useRemoteAsr ? L.T("远程 ASR") : L.T("本机离线转写 · 实时双语字幕与纪要"))
                 : L.F("约 {0:0} MB · 可随时在设置中切换或增删模型", Model.Models.TotalBytesFor(active) / 1_000_000.0);
         }
         if (readyModelActionBtn != null)
@@ -871,7 +848,6 @@ public sealed partial class LiveFragment : Fragment
 
         // Tile 1: Speech Model
         if (readyTileModelLabel != null) readyTileModelLabel.Text = L.T("语音模型");
-        var useRemoteAsr = Model.Settings.UseRemoteAsr;
         if (readyTileModelValue != null)
             readyTileModelValue.Text = useRemoteAsr
                 ? L.T(RemoteAsrPresets.Find(Model.Settings.RemoteAsr.Provider).NameKey)
@@ -929,15 +905,13 @@ public sealed partial class LiveFragment : Fragment
             readyTemplateDesc.Visibility = desc.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
         }
 
-        if (readyTranslateTitle != null) readyTranslateTitle.Text = L.T("翻译字幕");
-        if (readyTranslateSub != null) readyTranslateSub.Text = L.T("把对方说的话实时翻译成你的语言");
-
-        if (readySpeakersTitle != null) readySpeakersTitle.Text = L.T("区分发言人");
-        if (readySpeakersSub != null) readySpeakersSub.Text = L.T("按声音自动标注不同发言人");
-
+        if (readyTranslateSwitch != null)
+        {
+            readyTranslateSwitch.Text = L.T("翻译字幕");
+            readyTranslateSwitch.TooltipText = L.T("把对方说的话实时翻译成你的语言");
+        }
         updatingUi = true;
         if (readyTranslateSwitch != null) readyTranslateSwitch.Checked = Model.Settings.TranslationOn;
-        if (readySpeakersSwitch != null) readySpeakersSwitch.Checked = Model.Settings.SpeakerVoices;
         updatingUi = false;
 
         // Recent meeting quick resume card
@@ -954,11 +928,14 @@ public sealed partial class LiveFragment : Fragment
 
         if (readyStartBtn != null)
         {
-            readyStartBtn.Enabled = !startingMeeting;
-            readyStartBtn.Text = startingMeeting ? L.T("正在加载模型…") : L.T("开始会议");
+            readyStartBtn.Enabled = !PreparingRecording;
+            readyStartBtn.Text = PreparingRecording ? L.T("正在加载模型…") : L.T("开始会议");
         }
         if (readyPrivacyHint != null)
-            readyPrivacyHint.Text = L.T("本机离线识别 · 录音仅存本机");
+        {
+            readyPrivacyHint.Text = L.T("自动保存本机录音 · 自动区分发言人");
+            readyPrivacyHint.Visibility = ready ? ViewStates.Visible : ViewStates.Gone;
+        }
     }
 
     private static string ShortAsrName(AsrModel model) => model switch
@@ -1053,7 +1030,7 @@ public sealed partial class LiveFragment : Fragment
 
     private void OnStartClicked(bool quick = false)
     {
-        if (Model.IsListening || startingMeeting || !IsAdded) return;
+        if (Model.IsListening || PreparingRecording || !IsAdded) return;
 
         if (!Model.ModelsReady)
         {
@@ -1496,58 +1473,23 @@ public sealed partial class LiveFragment : Fragment
 
         if (liveScratchpadBtn != null)
         {
-            liveScratchpadBtn.Text = hasNotes ? "✎•" : "✎";
+            liveScratchpadBtn.Text = L.T("随手记") + (hasNotes ? " •" : "");
             liveScratchpadBtn.ContentDescription = L.T("随手记");
             liveScratchpadBtn.SetTextColor(new Color(hasNotes ? ColorOnAir : ColorNightText));
         }
         if (liveSnapshotBtn != null)
         {
-            liveSnapshotBtn.Text = snapCount > 0 ? $"📷 {snapCount}" : "📷";
-            liveSnapshotBtn.ContentDescription = L.T("会议截图");
+            liveSnapshotBtn.Text = L.T("拍照") + (snapCount > 0 ? $" {snapCount}" : "");
+            liveSnapshotBtn.ContentDescription = L.T("拍照");
             liveSnapshotBtn.SetTextColor(new Color(snapCount > 0 ? ColorPrimary : ColorNightText));
         }
     }
 
-    private void PickLiveSnapshot()
-    {
-        if (!IsAdded || Model.LiveSessionId == null || snapshotPickerLauncher == null) return;
-        try
-        {
-            snapshotPickerLauncher.Launch("image/*");
-        }
-        catch
-        {
-            Model.Say(L.T("无法打开相册"));
-        }
-    }
-
-    private void HandleSnapshotPicked(Uri? uri)
-    {
-        if (uri == null || !IsAdded || Context == null || Model.LiveSessionId is not { } sid) return;
-        var ctx = Context.ApplicationContext ?? Context;
-        var session = Model.Store.Snapshot(sid);
-        var secondsIn = session != null
-            ? Math.Max(0, (DateTime.UtcNow - session.StartedAt.ToUniversalTime()).TotalSeconds)
-            : 0;
-        _ = Task.Run(() =>
-        {
-            var bytes = AndroidAppModel.CompressUriToJpeg(ctx, uri);
-            if (bytes is not { Length: > 0 })
-            {
-                Model.Say(L.T("无法打开相册"));
-                return;
-            }
-            Model.AttachSnapshot(sid, secondsIn, bytes, ".jpg");
-            Model.Ui(() => { if (IsAdded) RenderLiveActionButtons(); });
-        });
-    }
-
     private void ShowLiveScratchpadDialog()
     {
-        if (!IsAdded || Model.LiveSessionId is not { } sid) return;
+        if (!IsAdded || Model.Meeting?.CapturePosition() is not { } mark) return;
         var ctx = RequireContext();
         var dp = Resources.DisplayMetrics!.Density;
-        var snap = Model.Store.Snapshot(sid);
 
         var wrap = new LinearLayout(ctx) { Orientation = Android.Widget.Orientation.Vertical };
         wrap.SetPadding((int)(20 * dp), (int)(12 * dp), (int)(20 * dp), (int)(4 * dp));
@@ -1571,7 +1513,6 @@ public sealed partial class LiveFragment : Fragment
 
         var input = new EditText(ctx)
         {
-            Text = snap?.UserNotes ?? "",
             Hint = L.T("输入随手记…"),
             TextSize = 14f,
             Gravity = GravityFlags.Top | GravityFlags.Start,
@@ -1629,12 +1570,12 @@ public sealed partial class LiveFragment : Fragment
 
         activeDialog?.Dismiss();
         activeDialog = new MaterialAlertDialogBuilder(ctx)
-            .SetTitle(L.T("随手记"))!
+            .SetTitle($"{L.T("随手记")} · {TranscriptExport.Clock(mark.Seconds)}")!
             .SetView(wrap)!
             .SetNegativeButton(L.T("取消"), (_, _) => { })!
             .SetPositiveButton(L.T("保存"), (_, _) =>
             {
-                Model.Store.SetUserNotes(sid, input.Text);
+                Model.Store.AppendTimedNote(mark.Id, mark.Seconds, input.Text);
                 RenderLiveActionButtons();
             })!
             .Show();
@@ -1669,6 +1610,7 @@ public sealed partial class LiveFragment : Fragment
                 NotesEngine.State.Failed => L.T("纪要这次没刷新"),
                 _ => "",
             };
+            liveNotesStateText.Visibility = string.IsNullOrEmpty(liveNotesStateText.Text) ? ViewStates.Gone : ViewStates.Visible;
         }
 
         var shownSession = n.ShownId is { } shown ? Model.Store.Snapshot(shown) : null;
@@ -1684,6 +1626,7 @@ public sealed partial class LiveFragment : Fragment
             names,
             localizeHeadings,
             Model.Ai.HasKey,
+            shownSession?.AutomaticNotesDisabled == true,
             Model.LiveNotes,
             Model.NotesInterval,
             Model.SpeakerDisplayFor(shownSession));
@@ -2056,6 +1999,6 @@ public sealed partial class LiveFragment : Fragment
     private sealed class SnapshotPickerCallback(LiveFragment owner)
         : Java.Lang.Object, IActivityResultCallback
     {
-        public void OnActivityResult(Java.Lang.Object? result) => owner.HandleSnapshotPicked(result as Uri);
+        public void OnActivityResult(Java.Lang.Object? result) => owner.CompleteCapture(result as ActivityResult);
     }
 }

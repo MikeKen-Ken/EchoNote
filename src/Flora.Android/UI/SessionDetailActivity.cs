@@ -180,7 +180,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
         else if (Model.Store.Snapshot(sessionId) is { } initial)
         {
-            showNotes = initial.Notes is { IsEmpty: false } || IsNotesBusyForSession();
+            showNotes = initial.Notes is { IsEmpty: false } || IsNotesBusyForSession() ||
+                !string.IsNullOrWhiteSpace(initial.UserNotes) || initial.Snapshots is { Count: > 0 } ||
+                Model.Store.Videos(sessionId).Length != 0;
         }
 
         BindViews();
@@ -919,6 +921,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         var builtIn = Model.TemplateFor(session).BuiltIn;
         var isBusy = IsNotesBusyForSession();
         var serializedNotes = session.Notes is { IsEmpty: false } ? JsonSerializer.Serialize(session.Notes, Json.Options) : "";
+        var videos = Model.Store.Videos(session.Id);
         var snapshotsKey = session.Snapshots is { Count: > 0 }
             ? string.Join(";", session.Snapshots.Select(s => $"{s.Id}:{s.FileName}:{s.Caption}"))
             : "";
@@ -933,7 +936,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             displayMode,
             searchQuery,
             session.UserNotes ?? "",
-            snapshotsKey,
+            snapshotsKey, string.Join(",", videos.Select(v => v.Name)),
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
             serializedNotes);
 
@@ -961,6 +964,13 @@ public sealed class SessionDetailActivity : AppCompatActivity
         // Prepend personal scratchpad and meeting snapshots cards at the top of Notes pane.
         notesContainer.AddView(CreateUserNotesCard(session.UserNotes), 0);
         notesContainer.AddView(CreateSnapshotsCard(session), 1);
+        int index = 2;
+        foreach (var video in videos)
+        {
+            var button = new MaterialButton(this) { Text = L.T("播放视频") + " · " + video.Time };
+            button.Click += (_, _) => ShowVideo(video);
+            notesContainer.AddView(button, index++);
+        }
     }
 
     private View CreateUserNotesCard(string? userNotes)
@@ -1016,11 +1026,56 @@ public sealed class SessionDetailActivity : AppCompatActivity
         };
         body.SetTextColor(new Color(string.IsNullOrWhiteSpace(userNotes) ? ColorSpeakerFallback : ColorInk));
         body.SetPadding(0, (int)(6 * dp), 0, 0);
+        if (!string.IsNullOrWhiteSpace(userNotes))
+        {
+            var text = new SpannableString(userNotes.Trim());
+            foreach (var mark in TimedNote.Positions(userNotes.Trim()))
+                text.SetSpan(new PositionLink(() => Locate(mark.Seconds)), mark.Index, mark.Index + mark.Length,
+                    SpanTypes.ExclusiveExclusive);
+            body.TextFormatted = text;
+            body.MovementMethod = Android.Text.Method.LinkMovementMethod.Instance;
+        }
         box.AddView(body);
 
         card.AddView(box);
         card.Click += (_, _) => ShowUserNotesDialog();
         return card;
+    }
+
+    private sealed class PositionLink(Action jump) : Android.Text.Style.ClickableSpan
+    {
+        public override void OnClick(View widget) => jump();
+    }
+
+    private void Locate(double seconds)
+    {
+        activeDialog?.Dismiss();
+        if (currentLineItems.Count > 0)
+        {
+            SelectTab(notes: false, byUser: true);
+            ScrollLinesToPosition(Math.Max(0, currentLineItems.FindLastIndex(line => line.Seconds <= seconds)));
+        }
+        var offset = seconds - (Model.Store.Get(sessionId)?.AudioStart ?? 0);
+        if (loadedAudioPath != null && offset >= 0 && offset * 1000 < probedAudioDurationMs)
+            PlayAudioFrom(offset);
+    }
+
+    private void ShowVideo(PocketMedia video)
+    {
+        PauseAudioPlayback();
+        var player = new VideoView(this);
+        player.SetVideoPath(video.Path);
+        player.SetMediaController(new MediaController(this));
+        activeDialog?.Dismiss();
+        var dialog = new MaterialAlertDialogBuilder(this)
+            .SetTitle(video.Time)!
+            .SetView(player)!
+            .SetPositiveButton(L.T("定位逐字稿并回听"), (_, _) => Locate(video.Second))!
+            .SetNegativeButton(L.T("关闭"), (_, _) => { })!
+            .Show()!;
+        activeDialog = dialog;
+        dialog.DismissEvent += (_, _) => player.StopPlayback();
+        player.Start();
     }
 
     private View CreateSnapshotsCard(Session session)
@@ -1101,7 +1156,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             var strip = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var folder = System.IO.Path.Combine(Model.Store.SessionFolder(session.Id), "snapshots");
 
-            foreach (var snap in snaps)
+            foreach (var snap in snaps.OrderBy(x => x.T))
             {
                 var captured = snap;
                 var tile = new FrameLayout(this)
@@ -1194,7 +1249,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (uri == null || IsFinishing || IsDestroyed) return;
         var ctx = ApplicationContext ?? this;
         var snap = Model.Store.Snapshot(sessionId);
-        var t = snap?.Lines.LastOrDefault()?.T ?? 0;
+        var mark = Model.Meeting?.CapturePosition();
+        var t = mark is { } live && live.Id == sessionId ? live.Seconds :
+            audioPlayer != null ? audioPlayer.CurrentPosition / 1000d + (snap?.AudioStart ?? 0)
+            : snap?.Lines.LastOrDefault()?.T ?? 0;
         _ = Task.Run(() =>
         {
             var bytes = AndroidAppModel.CompressUriToJpeg(ctx, uri);
@@ -1250,7 +1308,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
             TextSize = 12f,
             LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f),
         };
-        timeLabel.SetTextColor(new Color(ColorMuted));
+        timeLabel.Text += " · " + L.T("定位逐字稿并回听");
+        timeLabel.SetTextColor(new Color(ColorPrimary));
+        timeLabel.SetMinHeight((int)(48 * dp));
+        timeLabel.Gravity = GravityFlags.CenterVertical;
+        timeLabel.Click += (_, _) => Locate(snap.T);
         toolsRow.AddView(timeLabel);
 
         var captionInput = new EditText(this)
@@ -1385,13 +1447,13 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void OnDetailPlayClicked(DetailLineItem item)
     {
         if (!item.CanReplay) return;
-        PlayAudioFrom(item.Seconds);
+        PlayAudioFrom(item.Seconds - (Model.Store.Get(sessionId)?.AudioStart ?? 0));
     }
 
     private void RefreshAudioBar()
     {
         if (audioBar == null || audioDivider == null) return;
-        var path = AudioArchive.FindAudioFile(Model.Store.SessionFolder(sessionId));
+        var path = Model.Store.LiveId == sessionId ? null : AudioArchive.FindAudioFile(Model.Store.SessionFolder(sessionId));
         var hasAudio = !string.IsNullOrEmpty(path);
         audioBar.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
         audioDivider.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
@@ -1451,7 +1513,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private bool EnsureAudioPlayerReady()
     {
         if (audioPlayer != null) return true;
-        var path = AudioArchive.FindAudioFile(Model.Store.SessionFolder(sessionId));
+        var path = Model.Store.LiveId == sessionId ? null : AudioArchive.FindAudioFile(Model.Store.SessionFolder(sessionId));
         if (string.IsNullOrEmpty(path)) return false;
         try
         {
@@ -1675,7 +1737,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     {
         if (session.Lines.Count == 0) return [];
 
-        var hasAudio = !string.IsNullOrEmpty(AudioArchive.FindAudioFile(Model.Store.SessionFolder(session.Id)));
+        var hasAudio = loadedAudioPath != null;
         var numbers = SpeakerLabels.Numbers(session);
         var names = SpeakerLabels.Names(session);
         var displayMode = Model.SpeakerDisplayFor(session);
@@ -1707,7 +1769,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 line.Id,
                 hasAudio ? TranscriptExport.Clock(line.T) : NotesPrompt.ClockAt(localStart, line.T),
                 line.T,
-                hasAudio,
+                hasAudio && line.T >= session.AudioStart,
                 who,
                 color,
                 isMe,
@@ -2206,7 +2268,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
                         var overrideId = chosen.Id == Model.Settings.DefaultTemplateId ? null : chosen.Id;
                         Model.Store.SetTemplate(sessionId, overrideId);
 
-                        if (sessionId == Model.LiveSessionId)
+                        if (session.AutomaticNotesDisabled || (sessionId == Model.LiveSessionId && !Model.LiveNotes))
+                        {
+                            ShowToast(L.T("已保存"));
+                        }
+                        else if (sessionId == Model.LiveSessionId)
                         {
                             ShowToast(L.T("下一次更新起按新模板整理"));
                             Model.Notes.UpdateNow();
@@ -2263,7 +2329,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
         activePopup?.Dismiss();
         var menu = new PopupMenu(this, exportBtn);
         menu.Menu.Add(0, 1, 0, L.T("Word 文档 (.docx)"));
-        menu.Menu.Add(0, 2, 1, L.T("Markdown (.md)"));
+        var hasVideo = Model.Store.Videos(sessionId).Length != 0;
+        if (!hasVideo) menu.Menu.Add(0, 2, 1, L.T("Markdown (.md)"));
+        if (hasVideo || Model.Store.Get(sessionId)?.Snapshots is { Count: > 0 })
+            menu.Menu.Add(0, 8, 1, L.T("Markdown 与附件 (.zip)"));
+        if (Model.Store.Get(sessionId) is { HasAudio: true, EndedAt: not null } && loadedAudioPath != null)
+            menu.Menu.Add(0, 9, 7, L.T("录音与电脑转写"));
         menu.Menu.Add(0, 3, 2, L.T("纯文本 (.txt)"));
         menu.Menu.Add(0, 5, 3, L.T("双语字幕 (.srt)"));
         menu.Menu.Add(0, 6, 4, L.T("原文字幕 (.srt)"));
@@ -2271,10 +2342,16 @@ public sealed class SessionDetailActivity : AppCompatActivity
         menu.Menu.Add(0, 4, 6, L.T("会话包 (.zip)"));
         menu.MenuItemClick += (_, args) =>
         {
+            if (args.Item?.ItemId == 9)
+            {
+                StartActivity(new Intent(this, typeof(PocketActivity)).PutExtra("meeting", sessionId));
+                return;
+            }
             var format = args.Item?.ItemId switch
             {
                 1 => ExportFormat.Docx,
                 2 => ExportFormat.Markdown,
+                8 => ExportFormat.MarkdownBundle,
                 3 => ExportFormat.Text,
                 4 => ExportFormat.Zip,
                 5 => ExportFormat.SrtBilingual,
@@ -2306,10 +2383,20 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             var title = LocalizedDisplayTitle(snapshot);
             var defaultDisplay = Model.Settings.SpeakerDisplay;
+            if (format is ExportFormat.Markdown or ExportFormat.MarkdownBundle)
+            {
+                var bundle = format == ExportFormat.MarkdownBundle;
+                var store = Model.Store;
+                var ctx = ApplicationContext!;
+                var path = await Task.Run(() => AndroidExportHelper.WriteExport(ctx, title, bundle ? "zip" : "md",
+                    stream => TranscriptExport.WriteMarkdown(stream, snapshot, store.SessionFolder(snapshot.Id),
+                        defaultDisplay, store.Videos(snapshot.Id), bundle)));
+                if (IsAlive()) AndroidExportHelper.ShareFile(this, path, bundle ? "application/zip" : "text/markdown");
+                return;
+            }
             var (ext, mimeType, bytes) = await Task.Run(() => format switch
             {
                 ExportFormat.Docx => ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", WordExport.Create(snapshot, defaultDisplay)),
-                ExportFormat.Markdown => ("md", "text/markdown", Encoding.UTF8.GetBytes(TranscriptExport.Markdown(snapshot, defaultDisplay))),
                 ExportFormat.Text => ("txt", "text/plain", Encoding.UTF8.GetBytes(TranscriptExport.Markdown(snapshot, defaultDisplay))),
                 ExportFormat.SrtBilingual => ("srt", "application/x-subrip", Encoding.UTF8.GetBytes(TranscriptExport.Srt(snapshot, TranscriptExport.SubtitleTrack.Bilingual, false, defaultDisplay))),
                 ExportFormat.SrtSource => ("srt", "application/x-subrip", Encoding.UTF8.GetBytes(TranscriptExport.Srt(snapshot, TranscriptExport.SubtitleTrack.SourceOnly, false, defaultDisplay))),
@@ -2819,6 +2906,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         None,
         Docx,
         Markdown,
+        MarkdownBundle,
         Text,
         Zip,
         SrtBilingual,

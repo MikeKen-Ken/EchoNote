@@ -29,6 +29,79 @@ public sealed class PocketSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task ArchivedMeetingStaysManualAndCanBeTranscribedSeparately()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var queue = new RecordingInbox(Queue);
+        using var server = Server(queue, new SessionStore(Path.Combine(dir, "desktop")));
+        var peer = Peer(server);
+        var sync = new PocketSync(Phone);
+        sync.SetAutomatic(peer, true);
+        var store = new SessionStore(Library);
+        var s = store.Begin(automaticNotes: false);
+        s.Lines.Add(new() { Src = "phone text", T = 0 });
+        var path = Path.Combine(store.Folder(s.Id), "audio.wav");
+        using (var wav = new Pcm16WavWriter(path)) wav.Write(Enumerable.Repeat(.3f, 16000).ToArray());
+        store.SetHasAudio(s.Id, true);
+        Assert.Empty(PocketRecording.Meetings(store));
+        store.End();
+        var meeting = Assert.Single(PocketRecording.Meetings(store));
+        Assert.False(sync.Eligible(meeting, peer));
+        await sync.RunAsync(peer, timeout.Token);
+        Assert.Empty(queue.Items);
+        await sync.ManualAsync(meeting, peer, true, null, timeout.Token);
+        var reloaded = new SessionStore(Library);
+        var again = Assert.Single(PocketRecording.Meetings(reloaded));
+        Assert.Equal(meeting.Id, again.Id);
+        await sync.ManualAsync(again, peer, true, null, timeout.Token);
+        Assert.Single(queue.Items);
+        Assert.True(sync.Status(again, peer)!.Received);
+        Assert.Equal("phone text", reloaded.Snapshot(s.Id)!.Lines.Single().Src);
+        using var exported = new MemoryStream();
+        await sync.ExportWavAsync(again.Id, exported, timeout.Token, reloaded);
+        Assert.Equal(File.ReadAllBytes(path), exported.ToArray());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sync.DeleteAsync(meeting));
+        Assert.True(AudioArchive.DeleteAudioFiles(store.Folder(s.Id)));
+        Assert.Empty(PocketRecording.Meetings(store));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => sync.ExportWavAsync(again.Id, exported, timeout.Token, reloaded));
+    }
+
+    [Fact]
+    public async Task ExportWithoutPairingPreservesOriginalEvenIfListOrderChanges()
+    {
+        var clip = Record(DateTime.UtcNow.AddMinutes(-1));
+        var original = File.ReadAllBytes(clip.Path);
+        Record(value: 0.8f);
+        var sync = new PocketSync(Phone);
+        using var exported = new MemoryStream();
+
+        await sync.ExportWavAsync(clip.Id, exported);
+
+        Assert.Equal(original, exported.ToArray());
+        Assert.Equal(original, File.ReadAllBytes(clip.Path));
+        Assert.Equal(2, Directory.GetFiles(Phone).Length);
+        Assert.Equal(0, sync.Changes);
+    }
+
+    [Fact]
+    public async Task ExportFailureOrCancellationNeverDeletesOrSubstitutesARecording()
+    {
+        var clip = Record();
+        var sync = new PocketSync(Phone);
+        using var readOnly = new MemoryStream([], writable: false);
+        await Assert.ThrowsAsync<NotSupportedException>(() => sync.ExportWavAsync(clip.Id, readOnly));
+        using var output = new MemoryStream();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            sync.ExportWavAsync(clip.Id, output, new CancellationToken(true)));
+        Assert.True(File.Exists(clip.Path));
+
+        await sync.DeleteAsync(clip);
+        Record();
+        await Assert.ThrowsAsync<FileNotFoundException>(() => sync.ExportWavAsync(clip.Id, output));
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
     public async Task MergeCarriesAttachmentsAcrossDaysBeforeRemovingSourceDirectories()
     {
         var store = new SessionStore(Library);
@@ -60,6 +133,9 @@ public sealed class PocketSyncTests : IDisposable
         var reloaded = new SessionStore(Library);
         Assert.NotNull(reloaded.Get(meeting.Id));
         Assert.Single(PocketMedia.List(folder));
+        var audioOnly = reloaded.Begin();
+        reloaded.End(keepRecording: true);
+        Assert.NotNull(new SessionStore(Library).Get(audioOnly.Id));
         var empty = reloaded.Begin();
         reloaded.End();
         Assert.Null(reloaded.Get(empty.Id));

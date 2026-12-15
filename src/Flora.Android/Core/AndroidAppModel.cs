@@ -71,7 +71,8 @@ public sealed partial class AndroidAppModel
     // Draft survives fragment replacement but never an app restart or a completed start.
     internal MeetingUpdates Preparation { get; set; } = MeetingUpdates.Defaults;
     private volatile MeetingUpdates activeUpdates = MeetingUpdates.Defaults;
-    public bool LiveNotes => activeUpdates.LiveNotes(Settings);
+    public bool LiveNotes => activeUpdates.LiveNotes(Settings) &&
+        (LiveSessionId is not { } id || Store.Get(id)?.AutomaticNotesDisabled == false);
     public int NotesInterval => activeUpdates.NotesInterval(Settings);
     public int FocusInterval => activeUpdates.FocusInterval(Settings);
     private Task<bool>? loading;
@@ -81,14 +82,19 @@ public sealed partial class AndroidAppModel
     private ListenEngine? listenEngine;
     private Voiceprints? voiceprints;
     private bool printsFailed;
+    private Task? speakerDownload;
 
     public AndroidAppModel()
     {
         Settings = AppSettings.Load();
+        // Android always records locally and separates speakers, including existing installations.
+        Settings.KeepAudio = true;
+        Settings.SpeakerVoices = true;
         L.SetLanguage(L.Resolve(Settings.UiLanguage, SystemLanguages().FirstOrDefault()));
 
         Store = new SessionStore();
         Models = new ModelStore { PreferChinaMirror = Settings.ChinaMirror };
+        if (Settings.UseRemoteAsr && Models.IsVadReady) PrepareSpeakerModel();
         Ai = new AiClient { Provider = Settings.ActiveProvider };
         Ai.Refresh();
 
@@ -154,7 +160,6 @@ public sealed partial class AndroidAppModel
         });
 
         CleanupOrphanedRecordings();
-        _ = Task.Run(() => AudioArchive.PruneExpired(Store, Settings.AudioRetentionDays));
         if (Ai.State == AiClient.KeyState.Unchecked) _ = Ai.Check();
         Sync.RequestAutoSync(2500);
     }
@@ -193,9 +198,35 @@ public sealed partial class AndroidAppModel
         ? (Models.IsVadReady && Settings.RemoteAsr.IsConfigured())
         : Models.IsReady(ActiveAsrModel);
 
+    // Remote-only installations may have downloaded only VAD. Keep recording available while
+    // the shared speaker model downloads, and allow retry after a failed download.
+    private void PrepareSpeakerModel()
+    {
+        lock (engineGate)
+        {
+            if (speakerDownload is { IsCompleted: false } ||
+                (File.Exists(Models.Speaker) && File.Exists(Models.Speaker + ".ok"))) return;
+            speakerDownload = Task.Run(async () =>
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                    await Models.EnsureSpeakerAsync(timeout.Token);
+                    lock (engineGate) printsFailed = false;
+                }
+                catch (Exception e)
+                {
+                    Log.Debug($"speaker: setup failed ({e.GetType().Name})");
+                    Say(L.T("声纹模型不可用，本次仅转写。"));
+                }
+            });
+        }
+    }
+
     /// Ensures the speech recognizer and meeting controller are loaded; returns false when models are missing or fail to load.
     public async Task<bool> EnsureEnginesAsync()
     {
+        if (Settings.UseRemoteAsr) PrepareSpeakerModel();
         Task<bool> task;
         lock (engineGate)
         {
@@ -282,11 +313,12 @@ public sealed partial class AndroidAppModel
             {
                 lock (engineGate)
                 {
-                    if (voiceprints != null || printsFailed) return voiceprints;
+                    if (voiceprints != null || printsFailed || speakerDownload is { IsCompleted: false }) return voiceprints;
                     try { voiceprints = new Voiceprints(Models, threads: threads); }
                     catch (Exception e)
                     {
                         printsFailed = true;
+                        Say(L.T("声纹模型不可用，本次仅转写。"));
                         Log.Debug($"voiceprint model failed to load: {e.Message}");
                     }
                     return voiceprints;
@@ -300,7 +332,7 @@ public sealed partial class AndroidAppModel
                 return finder.Points(samples, heard.SentenceEnds());
             };
             var meeting = new MeetingController(Settings, Store, Translator, Notes, listen, SystemLanguages,
-                tagger, new SpeakerNamer(Ai, Store), Voices);
+                tagger, new SpeakerNamer(Ai, Store), Voices) { KeepLocalWav = true };
             meeting.SubtitleChanged += s => Ui(() =>
             {
                 CurrentSubtitle = s.Live ? s : null;
@@ -326,11 +358,6 @@ public sealed partial class AndroidAppModel
             meeting.Redo = (slice, lines, step) => Prints() is { } vp
                 ? MeetingRedo.Run(slice, lines, vp.Embed, rec.Recognize, step)
                 : null;
-            meeting.ArchiveAudio = (id, paths) =>
-            {
-                var outWav = Path.Combine(Store.SessionFolder(id), "audio.wav");
-                return AudioArchive.MixWavsToMonoPcm16(paths, outWav, createDirectory: false) ? outWav : null;
-            };
             meeting.CheckLine = CheckLine;
             meeting.RefineLine = RefineLineAsync;
             meeting.Redone += (_, relabelled, split) => Ui(() => Toast?.Invoke(
@@ -560,7 +587,7 @@ public sealed partial class AndroidAppModel
             if (!string.IsNullOrWhiteSpace(resumeId) && Store.Get(resumeId) == null) resumeId = null;
             previousSpeech = resumeId == null ? null : Store.LinesOf(resumeId).Select(l => l.Id).ToHashSet();
             activeUpdates = request.Updates;
-            meeting.Start(source, resumeId);
+            meeting.Start(source, resumeId, activeUpdates.AutomaticNotes(Settings));
 
             var stoppedDuringStart = false;
             lock (engineGate)
@@ -743,8 +770,8 @@ public sealed partial class AndroidAppModel
         var snap = Store.AddSnapshot(sessionId, secondsIn, imageBytes, ext);
         if (snap == null) return null;
         Ui(() => NotesChanged?.Invoke());
-        Say(L.T("已保存会议截图"));
-        if (Settings.SnapshotVisionOn && Ai.HasKey)
+        Say(L.T("已保存会议截图") + " · " + TranscriptExport.Clock(secondsIn));
+        if (Settings.SnapshotVisionOn && Ai.HasKey && Store.Get(sessionId)?.AutomaticNotesDisabled == false)
         {
             var mime = ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
             _ = DescribeSnapshotAsync(sessionId, snap.Id, imageBytes, mime);
@@ -819,6 +846,31 @@ public sealed partial class AndroidAppModel
                         bmp = scaled;
                     }
                 }
+                // Re-encoding strips EXIF. Bake the camera orientation into the shared JPEG first.
+                try
+                {
+                    using var original = context.ContentResolver?.OpenInputStream(uri);
+                    if (original != null)
+                    {
+                        using var exif = new global::Android.Media.ExifInterface(original);
+                        var rotation = exif.GetAttributeInt(global::Android.Media.ExifInterface.TagOrientation!, 1) switch
+                        {
+                            3 => 180, 6 => 90, 8 => 270, _ => 0
+                        };
+                        if (rotation != 0)
+                        {
+                            using var matrix = new Android.Graphics.Matrix();
+                            matrix.PostRotate(rotation);
+                            var rotated = Android.Graphics.Bitmap.CreateBitmap(bmp, 0, 0, bmp.Width, bmp.Height, matrix, true);
+                            if (rotated != null && !ReferenceEquals(rotated, bmp))
+                            {
+                                bmp.Dispose();
+                                bmp = rotated;
+                            }
+                        }
+                    }
+                }
+                catch (Exception) { /* Some content providers have no readable EXIF. */ }
                 using var ms = new MemoryStream();
                 bmp.Compress(Android.Graphics.Bitmap.CompressFormat.Jpeg!, 85, ms);
                 return ms.ToArray();

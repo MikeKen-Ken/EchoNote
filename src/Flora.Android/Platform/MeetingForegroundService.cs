@@ -1117,7 +1117,7 @@ public sealed class MeetingForegroundService : Service
     {
         return CreateBaseNotificationBuilder(
                 title: Brand.Name,
-                text: L.T("正在校对发言人与生成纪要…"),
+                text: Model.Notes.IsBusy ? L.T("纪要整理中…") : L.T("正在处理本机录音…"),
                 accentColorHex: "#4F5BD5",
                 category: NotificationCompat.CategoryProgress)
             .SetProgress(0, 0, true)!

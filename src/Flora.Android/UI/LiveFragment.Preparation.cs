@@ -19,17 +19,17 @@ public sealed partial class LiveFragment
         root.FindViewById<TextView>(Resource.Id.readyUpdatesHint)!.Text =
             L.T("以下两项仅对本场生效。更新越频繁，AI 用量越多。");
         root.FindViewById<TextView>(Resource.Id.readyFocusLabel)!.Text = L.T("实时重点");
-        root.FindViewById<TextView>(Resource.Id.readyLiveNotesLabel)!.Text = L.T("实时纪要");
+        root.FindViewById<TextView>(Resource.Id.readyLiveNotesLabel)!.Text = L.T("自动纪要");
         void Value(int id, string label)
         {
             var text = root.FindViewById<TextView>(id)!;
-            text.Text = setup ? L.T("去配置") : label;
-            text.Background = MakeRounded(ColorPrimarySoft, 8 * Resources.DisplayMetrics!.Density);
+            text.Text = setup && (id == Resource.Id.readyFocusValue || draft.AutomaticNotes(settings))
+                ? L.T("去配置") : label;
         }
         Value(Resource.Id.readyFocusValue, draft.ApprovedTarget == null
             ? L.T("关闭") : L.F("{0} 秒", draft.FocusInterval(settings)));
         Value(Resource.Id.readyLiveNotesValue, draft.LiveNotes(settings)
-            ? L.F("{0} 秒", draft.NotesInterval(settings)) : L.T("仅会后"));
+            ? L.F("{0} 秒", draft.NotesInterval(settings)) : draft.AutomaticNotes(settings) ? L.T("仅会后") : L.T("关闭"));
         root.FindViewById<View>(Resource.Id.readyFocusRow)!.Enabled = !PreparingRecording;
         root.FindViewById<View>(Resource.Id.readyLiveNotesRow)!.Enabled = !PreparingRecording;
     }
@@ -48,12 +48,12 @@ public sealed partial class LiveFragment
         var draft = Model.Preparation;
         var settings = Model.Settings;
         var options = focus ? MeetingUpdates.FocusIntervals : MeetingUpdates.NotesIntervals;
-        int current = focus ? draft.FocusSeconds ?? 0 : draft.LiveNotes(settings) ? draft.NotesInterval(settings) : 0;
+        int current = focus ? draft.FocusSeconds ?? 0 : draft.NotesSeconds ?? (settings.LiveNotes ? settings.NotesIntervalSeconds : 0);
         int preferred = focus ? settings.FocusIntervalSeconds : settings.LiveNotes ? settings.NotesIntervalSeconds : 0;
-        var values = options.Prepend(0).ToArray();
+        var values = focus ? options.Prepend(0).ToArray() : [0, MeetingUpdates.AfterMeeting, .. options];
         var labels = values.Select(n =>
         {
-            var label = n == 0 ? (focus ? L.T("关闭") : L.T("仅会后")) : L.F("{0} 秒", n);
+            var label = n == 0 ? L.T("关闭") : n == MeetingUpdates.AfterMeeting ? L.T("仅会后") : L.F("{0} 秒", n);
             return n == preferred ? label + " · " + L.T("默认") : label;
         }).ToArray();
 
@@ -67,7 +67,7 @@ public sealed partial class LiveFragment
 
         activeDialog?.Dismiss();
         activeDialog = new MaterialAlertDialogBuilder(RequireContext())
-            .SetTitle((focus ? L.T("实时重点") : L.T("实时纪要")) + " · " + L.T("仅本场"))!
+            .SetTitle((focus ? L.T("实时重点") : L.T("自动纪要")) + " · " + L.T("仅本场"))!
             .SetSingleChoiceItems(labels, Array.IndexOf(values, current), (sender, args) =>
             {
                 (sender as AndroidX.AppCompat.App.AlertDialog)?.Dismiss();

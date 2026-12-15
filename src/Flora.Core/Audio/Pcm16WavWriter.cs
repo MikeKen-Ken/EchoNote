@@ -9,11 +9,11 @@ public sealed class Pcm16WavWriter : IDisposable
     private readonly FileStream stream;
     private bool disposed;
 
-    public Pcm16WavWriter(string path, int sampleRate = 16000)
+    public Pcm16WavWriter(string path, int sampleRate = 16000, bool append = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
 
-        stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        stream = new FileStream(path, append ? FileMode.OpenOrCreate : FileMode.Create, FileAccess.ReadWrite, FileShare.None);
         try
         {
             Span<byte> header = stackalloc byte[HeaderBytes];
@@ -30,7 +30,17 @@ public sealed class Pcm16WavWriter : IDisposable
             BinaryPrimitives.WriteUInt16LittleEndian(header[34..36], 16);
             "data"u8.CopyTo(header[36..40]);
             BinaryPrimitives.WriteUInt32LittleEndian(header[40..44], 0);
-            stream.Write(header);
+            if (append && stream.Length > 0)
+            {
+                // Only append to our own fixed-format mono WAV. Never truncate an incompatible file.
+                Span<byte> existing = stackalloc byte[HeaderBytes];
+                stream.ReadExactly(existing);
+                if (!existing[..4].SequenceEqual(header[..4]) || !existing[8..40].SequenceEqual(header[8..40]) ||
+                    stream.Length % 2 != 0) throw new InvalidDataException();
+                DataBytes = stream.Length - HeaderBytes;
+                stream.Position = stream.Length;
+            }
+            else stream.Write(header);
         }
         catch
         {

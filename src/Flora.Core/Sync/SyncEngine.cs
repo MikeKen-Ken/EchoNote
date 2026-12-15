@@ -1015,6 +1015,7 @@ public sealed class SyncEngine : IDisposable
 
         copy.TemplateId ??= secondary.TemplateId;
         copy.SpeakerDisplay ??= secondary.SpeakerDisplay;
+        copy.AutomaticNotesDisabled |= secondary.AutomaticNotesDisabled;
         if (string.IsNullOrWhiteSpace(copy.UserNotes) && !string.IsNullOrWhiteSpace(secondary.UserNotes))
             copy.UserNotes = secondary.UserNotes;
         // Preserve starred highlights from either side.

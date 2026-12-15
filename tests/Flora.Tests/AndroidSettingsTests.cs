@@ -16,6 +16,34 @@ public class AndroidSettingsTests
     }
 
     [Fact]
+    public void MainActivityKeepsScreenOnOnlyWhileResumedAndRecording()
+    {
+        var main = File.ReadAllText(Path.Combine(Project(), "MainActivity.cs"));
+        Assert.Contains("rootLayout.KeepScreenOn = isResumed && Model.IsListening && !Model.IsPaused;", main);
+        Assert.Matches(@"protected override void OnPause\(\)[^}]*rootLayout\.KeepScreenOn = false;", main);
+    }
+
+    [Fact]
+    public void AndroidMeetingsHaveOneCaptureFlowAndNoRecordingOrSpeakerOptOut()
+    {
+        var dir = Project();
+        var layouts = Path.Combine(dir, "Resources", "layout");
+        var live = File.ReadAllText(Path.Combine(layouts, "fragment_live.xml"));
+        foreach (var button in new[] { "liveSnapshotBtn", "liveGalleryBtn", "liveVideoBtn", "liveScratchpadBtn" })
+            Assert.Contains("@+id/" + button, live);
+        Assert.DoesNotContain("readySpeakersSwitch", live);
+        Assert.DoesNotContain("readyKeepAudio", live);
+        Assert.DoesNotContain("settingsSpeakerVoicesSwitch", File.ReadAllText(Path.Combine(layouts, "settings_speakers.xml")));
+        Assert.DoesNotContain("settingsKeepAudioSwitch", File.ReadAllText(Path.Combine(layouts, "settings_recording.xml")));
+        foreach (var page in new[] { "SetupActivity", "LiveFragment", "PocketActivity" })
+            Assert.DoesNotContain("纯录音", File.ReadAllText(Path.Combine(dir, "UI", page + ".cs")));
+        var model = File.ReadAllText(Path.Combine(dir, "Core", "AndroidAppModel.cs"));
+        Assert.Contains("KeepLocalWav = true", model);
+        Assert.Contains("Settings.SpeakerVoices = true", model);
+        Assert.DoesNotContain("PruneExpired(", model);
+    }
+
+    [Fact]
     public void AllSettingsHaveOneHomeAndEachCategoryHasAnEntry()
     {
         var layouts = Path.Combine(Project(), "Resources", "layout");

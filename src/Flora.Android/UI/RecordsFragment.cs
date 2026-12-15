@@ -1114,7 +1114,7 @@ public sealed class RecordsFragment : Fragment
             Text = hasAi
                 ? L.T("合并后立即生成完整 AI 纪要")
                 : L.T("合并后立即生成完整 AI 纪要（需先在设置中配置 AI 服务）"),
-            Checked = hasAi,
+            Checked = hasAi && ids.All(id => Model.Store.Get(id)?.AutomaticNotesDisabled == false),
             Enabled = hasAi,
             TextSize = 12.5f,
         };
@@ -1123,7 +1123,9 @@ public sealed class RecordsFragment : Fragment
 
         var warnTv = new TextView(ctx)
         {
-            Text = L.T("提示：合并后原有多条片段将被删除且不可撤销；原局部纪要会清空，合并完成后可重新生成完整纪要。"),
+            Text = L.T("提示：合并后原有多条片段将被删除且不可撤销；原局部纪要会清空，合并完成后可重新生成完整纪要。") +
+                (ids.Any(id => Model.Store.Get(id)?.HasAudio == true)
+                    ? "\n" + L.T("合并会删除原录音。需要保留时，请先导出 WAV。") : ""),
             TextSize = 12f,
         };
         warnTv.SetTextColor(new Color(ColorWarn));

@@ -24,6 +24,14 @@ public sealed class LiveUpdateSettingsTests
         defaults.LiveNotes = true;
         Assert.False(draft.WithNotes(0).LiveNotes(defaults));
         Assert.True(initial.LiveNotes(defaults));
+        Assert.False(draft.WithNotes(0).AutomaticNotes(defaults));
+        var after = draft.WithNotes(MeetingUpdates.AfterMeeting);
+        Assert.True(after.AutomaticNotes(defaults));
+        Assert.False(after.LiveNotes(defaults));
+        defaults.LiveNotes = false;
+        Assert.False(initial.AutomaticNotes(defaults));
+        Assert.True(after.AutomaticNotes(defaults));
+        Assert.True(draft.AutomaticNotes(defaults));
         Assert.Equal("A", draft.WithNotes(0).ApprovedTarget);
     }
 
