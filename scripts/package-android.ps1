@@ -237,7 +237,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 [xml]$projXml = Get-Content $proj
 $appId = ($projXml.Project.PropertyGroup | Where-Object { $_.ApplicationId } | Select-Object -First 1).ApplicationId
-if (-not $appId) { $appId = "app.echonote.mobile" }
+if (-not $appId) { $appId = "app.echonote.personal.ci" }
 
 New-Item -ItemType Directory -Force $artifacts | Out-Null
 

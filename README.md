@@ -4,6 +4,13 @@
 
 [开发与构建](#开发与构建) · [微信导出联动](docs/WECHAT_LINK.md) · [会议 MCP](docs/MEETING_MCP.md) · [许可](LICENSE)
 
+## 下载与应用内更新
+
+- **Windows x64**　首次使用请运行 [EchoNote-Setup.exe](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-Setup.exe)，或将[可更新的便携版](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-win-x64.zip)完整解压到可写目录并从顶层程序启动。请先退出正在运行的旧版，原有 Flora 资料目录继续使用。不要只复制 `current` 目录。
+- **Android ARM64**　首次安装或从 3.6.0 及更早的云端个人版升级，请用 [EchoNote-Android-arm64.apk](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-Android-arm64.apk) 覆盖安装。不要先卸载。其他包名的试用版独立保存数据。
+- 从 3.7.0 起，Windows 启动约 30 秒后检查一次，此后每 6 小时检查。Android 进入主界面后检查。也可以在 Windows「设置 → 通用」或 Android「设置 → 通用与关于」里点「检查更新」。发现新版本后由你决定何时下载。Windows 会重启应用，Android 需要确认系统安装，首次可能要允许本应用安装更新。
+- 检查会连接 GitHub 获取版本信息，不附带会议、录音或密钥。Android 下载可能通过镜像，安装前校验官方清单中的 SHA-256。Windows 使用 Velopack 校验更新包。Windows 安装程序暂无代码签名。macOS 暂未开放在线更新。
+
 ## 使用前的隐私设置
 
 - 录音前请征得参与者同意。系统音频可能包含其他应用的声音。共享屏幕前，请检查字幕和会议窗口是否可见。
@@ -179,7 +186,7 @@
 
 只读 UTF-8 的 `*_parsed.json`，范围是所选目录、直接子目录，以及会话下的 `delta_*`、`range_*`、`full_*` 分批目录。不跟随目录链接。按会话目录和消息 ID 去重，优先有语音转写的记录，无可靠 ID 的旧消息可能重复。损坏、占用或超过 32 MiB 的单文件会提示跳过。每次最多检查 50,000 个目录项、2,048 个候选文件，最多载入 128 MiB 的文件和 20 万条原始消息。达到限制时可改选更小的会话目录。
 
-本机搜索仅在手动预览时打开关联媒体，不写回原工具，不会自动将聊天发送到 AI 或云同步。手动保存的待办与记忆是独立副本。微信导出和语音识别仍由原工具完成，拾声不接管微信客户端或 MCP。应用默认关闭在线更新。
+本机搜索仅在手动预览时打开关联媒体，不写回原工具，不会自动将聊天发送到 AI 或云同步。手动保存的待办与记忆是独立副本。微信导出和语音识别仍由原工具完成，拾声不接管微信客户端或 MCP。
 
 ## 用 Windows 记录微信和企业微信通话
 
@@ -199,7 +206,9 @@ git pull --ff-only
 
 首次下载后，后续在仓库目录执行最后一条命令即可同步主分支。更新源码后需重新构建。提交前用 `git diff --cached` 检查拟公开的内容。
 
-[GitHub Actions](.github/workflows/build.yml) 在推送时构建 Windows 和 Android 工程，运行 Windows 与 Core 测试。工作流不发布安装包。Android 应用 ID 为 `app.echonote.mobile`，macOS Bundle ID 和 Keychain 服务为 `app.echonote.desktop`。与其他标识的构建之间不会自动迁移 Android 数据或 macOS 密钥。Windows 沿用 Flora 资料目录。
+[GitHub Actions](.github/workflows/build.yml) 在分支推送时构建 Windows 和 Android 并运行 Windows 与 Core 测试。发布时推送递增的 `v主版本.次版本.修订号` 标签，使用当前提交标题作为更新说明。标签构建生成 Velopack 更新包、安装程序、便携版及签名 APK。工作流校验文件和哈希后发布 GitHub Release。请保留所有更新附件。
+
+Android 沿用 `app.echonote.personal.ci` 和原发布证书。签名材料只通过 GitHub Actions Secrets 注入。macOS Bundle ID 和 Keychain 服务为 `app.echonote.desktop`。
 
 ### Windows
 

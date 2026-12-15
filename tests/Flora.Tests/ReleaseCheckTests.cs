@@ -88,28 +88,51 @@ public class ReleaseCheckTests
     }
 
     [Fact]
-    public void MetadataUrlsPrioritizeFreshProxyBeforeCdnInChinaModeAndGitHubApiOtherwise()
+    public void WindowsDownloadsStayPinnedToTheVersionShown()
     {
-        var china = ReleaseCheck.MetadataUrls(preferChinaMirror: true);
-        Assert.Equal(ReleaseCheck.MetaRawFallbackUrl, china[0]);
-        Assert.Equal(ReleaseCheck.MetaHkRawUrl, china[1]);
-        Assert.Equal(ReleaseCheck.MetaFastlyJsDelivrUrl, china[2]);
-        Assert.Equal(ReleaseCheck.LatestReleaseApiUrl, china[^1]);
-
-        var direct = ReleaseCheck.MetadataUrls(preferChinaMirror: false);
-        Assert.Equal(ReleaseCheck.LatestReleaseApiUrl, direct[0]);
-        Assert.Contains(ReleaseCheck.MetaRawFallbackUrl, direct);
-        Assert.Contains(ReleaseCheck.MetaCdnJsDelivrUrl, direct);
+        Assert.Equal(ReleaseCheck.ReleasesPageUrl + "/download/v3.7.0/",
+            ReleaseCheck.WindowsPackageFeed("3.7.0", "Flora.App-3.7.0-full.nupkg"));
+        Assert.Throws<InvalidDataException>(() => ReleaseCheck.WindowsPackageFeed("3.7.0", "Flora.App-3.8.0-full.nupkg"));
+        Assert.Throws<InvalidDataException>(() => ReleaseCheck.WindowsPackageFeed("3.7.0", "../bad.nupkg"));
     }
 
     [Fact]
-    public void IsPotentiallyStaleMetadataEndpointFlagsJsDelivrOnly()
+    public void UpdatesUseOnlyOfficialMetadataEvenWhenTheApiIsRateLimited()
     {
-        Assert.True(ReleaseCheck.IsPotentiallyStaleMetadataEndpoint(ReleaseCheck.MetaFastlyJsDelivrUrl));
-        Assert.True(ReleaseCheck.IsPotentiallyStaleMetadataEndpoint(ReleaseCheck.MetaCdnJsDelivrUrl));
-        Assert.False(ReleaseCheck.IsPotentiallyStaleMetadataEndpoint(ReleaseCheck.MetaRawFallbackUrl));
-        Assert.False(ReleaseCheck.IsPotentiallyStaleMetadataEndpoint(ReleaseCheck.MetaHkRawUrl));
-        Assert.False(ReleaseCheck.IsPotentiallyStaleMetadataEndpoint(ReleaseCheck.LatestReleaseApiUrl));
+        Assert.Equal(OperatingSystem.IsWindows() || OperatingSystem.IsAndroid(), ReleaseCheck.OnlineUpdatesEnabled);
+        Assert.Equal("https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/", ReleaseCheck.DownloadFeed);
+        Assert.Equal([ReleaseCheck.DownloadFeed + "latest.json", ReleaseCheck.LatestReleaseApiUrl], ReleaseCheck.MetadataUrls());
+    }
+
+    [Theory]
+    [InlineData("digest", "sha256:")]
+    [InlineData("sha256", "")]
+    public void OnlyOfficialVersionedApksWithValidHashesCanBeInstalled(string field, string prefix)
+    {
+        var hash = new string('a', 64);
+        const string tag = "v3.7.0";
+        const string file = "EchoNote-Android-arm64.apk";
+        var url = ReleaseCheck.ReleasesPageUrl + "/download/" + tag + "/" + file;
+        var json = System.Text.Json.JsonSerializer.Serialize(new {
+            tag_name = tag, html_url = ReleaseCheck.ReleasesPageUrl + "/tag/" + tag,
+            assets = new[] { new Dictionary<string, object> {
+                ["name"] = file, ["size"] = 123, ["browser_download_url"] = url, [field] = prefix + hash
+            } }
+        });
+        var found = ReleaseCheck.ParseLatestRelease(json, "3.6.0", ["arm64-v8a"]);
+        Assert.NotNull(found);
+        Assert.False(ReleaseCheck.TryParseReleasePayload(json, "unknown", ["arm64-v8a"], out _));
+        Assert.True(ReleaseCheck.ValidAndroidRelease(found));
+        Assert.Null(ReleaseCheck.ParseLatestRelease(json, "3.7.0", ["arm64-v8a"]));
+        Assert.False(ReleaseCheck.ValidAndroidRelease(found with { ApkAsset = null }));
+        var apk = found.ApkAsset!;
+        foreach (var invalid in new[] { apk with { Sha256 = null }, apk with { Sha256 = "bad" },
+            apk with { Sha256 = new string('x', 64) }, apk with { Size = 0 },
+            apk with { DownloadUrl = "https://example.com/" + file } })
+            Assert.False(ReleaseCheck.ValidAndroidRelease(found with { ApkAsset = invalid }));
+        Assert.False(ReleaseCheck.ValidAndroidRelease(found with { Tag = "v4.0.0" }));
+        Assert.False(ReleaseCheck.ValidAndroidRelease(found with { HtmlUrl = "file:///bad" }));
+        Assert.False(ReleaseCheck.TryParseReleasePayload("""{"tag_name":5}""", "3.6.0", [], out _));
     }
 
     [Fact]

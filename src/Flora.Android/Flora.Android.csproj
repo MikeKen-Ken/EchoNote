@@ -11,11 +11,11 @@
     <RootNamespace>Flora.App</RootNamespace>
     <AssemblyName>Flora.Android</AssemblyName>
 
-    <!-- TODO(release:REL-003): Confirm final company ApplicationId before store release. -->
-    <ApplicationId>app.echonote.mobile</ApplicationId>
+    <!-- Keep the published application ID stable across signing and namespace changes. -->
+    <ApplicationId>app.echonote.personal.ci</ApplicationId>
     <ApplicationTitle>拾声 · EchoNote</ApplicationTitle>
-    <ApplicationVersion>3200</ApplicationVersion>
-    <ApplicationDisplayVersion>3.2.0</ApplicationDisplayVersion>
+    <ApplicationVersion>200000</ApplicationVersion>
+    <ApplicationDisplayVersion>3.7.0</ApplicationDisplayVersion>
   </PropertyGroup>
 
   <ItemGroup>

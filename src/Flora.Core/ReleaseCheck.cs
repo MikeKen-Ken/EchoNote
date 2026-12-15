@@ -18,17 +18,34 @@ public sealed record ReleaseInfo(
 /// Pure parsing, mirror-routing, and version-comparison helpers for checking GitHub Releases.
 public static class ReleaseCheck
 {
-    // TODO(release:REL-001): Keep network update checks off until a personal release feed is verified.
-    public static bool OnlineUpdatesEnabled => false;
+    public static bool OnlineUpdatesEnabled => OperatingSystem.IsWindows() || OperatingSystem.IsAndroid();
     public const string RepoUrl = "https://github.com/MikeKen-Ken/EchoNote";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/MikeKen-Ken/EchoNote/releases/latest";
     public const string ReleasesPageUrl = "https://github.com/MikeKen-Ken/EchoNote/releases";
 
-    public const string MetaBranch = "release-meta";
-    public const string MetaRawFallbackUrl = "https://gh-proxy.com/https://raw.githubusercontent.com/MikeKen-Ken/EchoNote/release-meta/latest.json";
-    public const string MetaHkRawUrl = "https://hk.gh-proxy.org/https://raw.githubusercontent.com/MikeKen-Ken/EchoNote/release-meta/latest.json";
-    public const string MetaFastlyJsDelivrUrl = "https://fastly.jsdelivr.net/gh/MikeKen-Ken/EchoNote@release-meta/latest.json";
-    public const string MetaCdnJsDelivrUrl = "https://cdn.jsdelivr.net/gh/MikeKen-Ken/EchoNote@release-meta/latest.json";
+    public const string DownloadFeed = ReleasesPageUrl + "/latest/download/";
+    public const string AndroidManifestUrl = DownloadFeed + "latest.json";
+
+    // The public release includes its own manifest, so an anonymous API rate limit
+    // cannot block checking. Mirrors may serve bytes but never choose the digest.
+    public static IReadOnlyList<string> MetadataUrls() => [AndroidManifestUrl, LatestReleaseApiUrl];
+
+    public static string WindowsPackageFeed(string version, string fileName)
+    {
+        if (ParseVersion(version)?.ToString(3) != version || fileName != $"Flora.App-{version}-full.nupkg")
+            throw new InvalidDataException("Unexpected Windows release package.");
+        return $"{ReleasesPageUrl}/download/v{version}/";
+    }
+
+    public static bool ValidAndroidRelease(ReleaseInfo release)
+    {
+        var asset = release.ApkAsset;
+        return release.Tag == "v" + release.Version
+            && release.HtmlUrl == ReleasesPageUrl + "/tag/" + release.Tag
+            && asset is { Name: "EchoNote-Android-arm64.apk", Size: > 0 and <= 536870912, Sha256.Length: 64 }
+            && asset.Sha256.All(Uri.IsHexDigit)
+            && asset.DownloadUrl == ReleasesPageUrl + "/download/" + release.Tag + "/" + asset.Name;
+    }
 
     /// Built-in GitHub Release acceleration prefixes (remote `mirrors` in latest.json take priority so
     /// dead proxies can be rotated without shipping a new APK).
@@ -38,18 +55,6 @@ public static class ReleaseCheck
         "https://hk.gh-proxy.org/",
         "https://ghfast.top/",
     ];
-
-    /// Ordered metadata endpoints for update checking. In China-mirror mode, low-TTL raw proxies
-    /// (1–5 min cache) come before jsDelivr (whose branch CDN edges cache up to 12 hours), avoiding
-    /// both stale "already up to date" false negatives and GitHub API anonymous rate limits.
-    public static IReadOnlyList<string> MetadataUrls(bool preferChinaMirror) => preferChinaMirror
-        ? [MetaRawFallbackUrl, MetaHkRawUrl, MetaFastlyJsDelivrUrl, MetaCdnJsDelivrUrl, LatestReleaseApiUrl]
-        : [LatestReleaseApiUrl, MetaRawFallbackUrl, MetaHkRawUrl, MetaFastlyJsDelivrUrl, MetaCdnJsDelivrUrl];
-
-    /// True for long-TTL CDN endpoints (e.g. jsDelivr @branch with 12h s-maxage) where a valid
-    /// "same version" payload may still be stale and should not short-circuit fresher sources.
-    public static bool IsPotentiallyStaleMetadataEndpoint(string url) =>
-        url.Contains("jsdelivr.net/", StringComparison.OrdinalIgnoreCase);
 
     /// Validates an HTTPS proxy prefix and normalizes it with a single trailing '/'. Returns null if invalid.
     public static string? NormalizeMirrorPrefix(string? raw)
@@ -242,7 +247,7 @@ public static class ReleaseCheck
 
             var tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString()?.Trim() ?? "" : "";
             var parsed = ParseVersion(tag);
-            if (parsed == null) return false;
+            if (parsed == null || ParseVersion(currentVersion) == null) return false;
             if (!IsNewer(tag, currentVersion)) return true; // valid release payload, already up to date
 
             var displayVersion = parsed.Revision > 0
@@ -277,6 +282,10 @@ public static class ReleaseCheck
                     var sha = item.TryGetProperty("sha256", out var hEl) && hEl.ValueKind == JsonValueKind.String
                         ? hEl.GetString()?.Trim().ToLowerInvariant()
                         : null;
+                    if (sha == null && item.TryGetProperty("digest", out var digest)
+                        && digest.ValueKind == JsonValueKind.String && digest.GetString() is { } value
+                        && value.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                        sha = value[7..].ToLowerInvariant();
                     if (string.IsNullOrWhiteSpace(sha)) sha = null;
                     if (name.Length > 0 && url.Length > 0)
                         assets.Add(new ReleaseAsset(name, url, size, sha));
@@ -292,7 +301,7 @@ public static class ReleaseCheck
                 Mirrors: mirrors);
             return true;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
             return false;
         }

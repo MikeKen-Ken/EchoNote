@@ -68,6 +68,5 @@ public sealed class WeChatSnapshotTests : IDisposable
     public void PersonalEditionBrand(string language, string expected)
     {
         Assert.Equal(expected, L.For(language, "拾声 · EchoNote"));
-        Assert.False(ReleaseCheck.OnlineUpdatesEnabled);
     }
 }

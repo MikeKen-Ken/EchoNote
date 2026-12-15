@@ -36,7 +36,7 @@ public sealed record ApkDownloadProgress(
     string? Error = null,
     string? StageMessage = null);
 
-/// Checks GitHub Releases (with China-friendly jsDelivr static metadata + multi-mirror failover and
+/// Checks GitHub Releases (with official metadata, multi-mirror download failover and
 /// SHA-256 verification), downloads the matching ABI APK, and hands it to Android's package installer.
 public sealed class AndroidUpdater
 {
@@ -47,8 +47,6 @@ public sealed class AndroidUpdater
     private readonly object gate = new();
 
     private Func<string> status = () => "";
-    private string? downloadedVersion;
-    private string? downloadedApkPath;
     private bool checking;
     private bool downloading;
 
@@ -83,7 +81,7 @@ public sealed class AndroidUpdater
 
     private void NotifyChanged() => ui(() => Changed?.Invoke());
 
-    /// Queries static CDN metadata (when China mirror is preferred) with automatic fallback to GitHub API.
+    /// Queries the release asset with automatic fallback to the GitHub API.
     public async Task<bool> CheckAsync(bool silent = false, CancellationToken ct = default)
     {
         if (!ReleaseCheck.OnlineUpdatesEnabled)
@@ -97,7 +95,7 @@ public sealed class AndroidUpdater
         }
         lock (gate)
         {
-            if (checking) return Available != null;
+            if (checking || downloading) return false;
             checking = true;
         }
 
@@ -109,10 +107,8 @@ public sealed class AndroidUpdater
 
         try
         {
-            var endpoints = ReleaseCheck.MetadataUrls(PreferChinaMirror);
+            var endpoints = ReleaseCheck.MetadataUrls();
             Exception? lastError = null;
-            var sawValidUpToDate = false;
-            string? upToDateHost = null;
 
             foreach (var url in endpoints)
             {
@@ -145,20 +141,11 @@ public sealed class AndroidUpdater
 
                     if (found != null)
                     {
-                        lock (gate) Available = found;
+                        if (!ReleaseCheck.ValidAndroidRelease(found)) continue;
+                        lock (gate) Available = found with { Mirrors = null };
                         SetStatus(() => L.F("发现新版本 {0}", found.Version));
                         Log.Debug($"updates: {found.Version} available via {HostOf(url)} (apk={found.ApkAsset?.Name ?? "none"}, sha={(found.ApkAsset?.Sha256 != null ? "yes" : "no")})");
                         return true;
-                    }
-
-                    // A long-TTL CDN edge (jsDelivr) may still serve the previous tag for hours after a
-                    // release; keep probing fresher endpoints before concluding we are already up to date.
-                    sawValidUpToDate = true;
-                    upToDateHost ??= HostOf(url);
-                    if (ReleaseCheck.IsPotentiallyStaleMetadataEndpoint(url))
-                    {
-                        Log.Debug($"updates: meta {HostOf(url)} returned same/older tag, verifying against fresher source");
-                        continue;
                     }
 
                     lock (gate) Available = null;
@@ -178,17 +165,6 @@ public sealed class AndroidUpdater
                     lastError = e;
                     Log.Debug($"updates: meta {HostOf(url)} failed ({e.GetType().Name})");
                 }
-            }
-
-            if (sawValidUpToDate)
-            {
-                lock (gate) Available = null;
-                if (!silent)
-                {
-                    SetStatus(() => L.T("已是最新版本"));
-                }
-                Log.Debug($"updates: up to date ({CurrentVersion}) via cached {upToDateHost}");
-                return false;
             }
 
             if (lastError != null) Log.Debug($"updates: all meta endpoints failed (last={lastError.GetType().Name})");
@@ -217,34 +193,31 @@ public sealed class AndroidUpdater
         CancellationToken ct = default)
     {
         var asset = release.ApkAsset;
-        if (asset == null) return null;
+        if (asset == null || !ReleaseCheck.ValidAndroidRelease(release)) return null;
 
         lock (gate)
         {
-            if (downloadedVersion == release.Version
-                && !string.IsNullOrEmpty(downloadedApkPath)
-                && File.Exists(downloadedApkPath)
-                && (asset.Size <= 0 || new FileInfo(downloadedApkPath).Length == asset.Size))
-            {
-                var cachedSize = new FileInfo(downloadedApkPath).Length;
-                onProgress?.Invoke(new ApkDownloadProgress(ApkDownloadStage.Ready, 100, cachedSize, cachedSize, 0));
-                return downloadedApkPath;
-            }
-            if (downloading) return null;
+            if (downloading || checking) return null;
             downloading = true;
         }
 
         NotifyChanged();
         var updatesDir = Path.Combine(appContext.CacheDir?.AbsolutePath ?? Paths.Local, "updates");
-        Directory.CreateDirectory(updatesDir);
-        var safeName = Path.GetFileName(asset.Name);
-        if (string.IsNullOrWhiteSpace(safeName)) safeName = $"Flora-Android-{release.Version}.apk";
+
+        var safeName = asset.Name;
         var targetPath = Path.Combine(updatesDir, safeName);
         var partPath = targetPath + ".part";
 
         try
         {
+            Directory.CreateDirectory(updatesDir);
             CleanOldApks(updatesDir, safeName);
+            // A retry after Android grants install permission can reuse verified bytes.
+            if (File.Exists(targetPath) && await VerifyDownloadedApkAsync(targetPath, asset.Size, asset.Sha256, ct) == null)
+            {
+                onProgress?.Invoke(new ApkDownloadProgress(ApkDownloadStage.Ready, 100, asset.Size, asset.Size, 0));
+                return targetPath;
+            }
             var candidates = ReleaseCheck.BuildDownloadCandidates(asset.DownloadUrl, PreferChinaMirror, release.Mirrors);
             if (candidates.Count == 0) return null;
 
@@ -314,6 +287,7 @@ public sealed class AndroidUpdater
                                 }
                                 if (read <= 0) break;
 
+                                if (downloaded + read > asset.Size) throw new InvalidDataException();
                                 await output.WriteAsync(buffer.AsMemory(0, read), ct);
                                 downloaded += read;
                                 var pct = totalBytes > 0 ? (int)Math.Clamp(downloaded * 100L / totalBytes, 0, 100) : 0;
@@ -342,11 +316,6 @@ public sealed class AndroidUpdater
                     File.Move(partPath, targetPath);
 
                     var finalSize = new FileInfo(targetPath).Length;
-                    lock (gate)
-                    {
-                        downloadedVersion = release.Version;
-                        downloadedApkPath = targetPath;
-                    }
                     SetStatus(() => L.F("新版本 {0} 已下载", release.Version));
                     Log.Debug($"updates: downloaded {safeName} ({finalSize} B) via {host}");
                     onProgress?.Invoke(new ApkDownloadProgress(ApkDownloadStage.Ready, 100, finalSize, finalSize, 0));
@@ -393,16 +362,9 @@ public sealed class AndroidUpdater
         if (await fs.ReadAsync(magic, ct) < 4 || magic[0] != 0x50 || magic[1] != 0x4B || magic[2] != 0x03 || magic[3] != 0x04)
             return "not-apk-zip";
 
-        if (!string.IsNullOrWhiteSpace(expectedSha256))
-        {
-            fs.Position = 0;
-            var hash = await SHA256.HashDataAsync(fs, ct);
-            var actual = Convert.ToHexString(hash).ToLowerInvariant();
-            if (!string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-                return "sha256-mismatch";
-        }
-
-        return null;
+        fs.Position = 0;
+        var actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct));
+        return string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase) ? null : "sha256-mismatch";
     }
 
     private static string HostOf(string url) =>
@@ -475,7 +437,7 @@ public sealed class AndroidUpdater
             }
         }
         catch { }
-        return "0.4.0";
+        return "unknown";
     }
 
     private static IReadOnlyList<string> ReadSupportedAbis()

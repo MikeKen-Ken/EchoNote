@@ -291,7 +291,7 @@ public static class AndroidUpdateDialog
             browserBtn.Click += (_, _) =>
             {
                 var url = release.ApkAsset is { DownloadUrl: var direct }
-                    ? ReleaseCheck.BuildBrowserDownloadUrl(direct, updater.PreferChinaMirror, release.Mirrors)
+                    ? direct
                     : release.HtmlUrl;
                 AndroidUpdater.OpenReleasePage(activity, url);
             };

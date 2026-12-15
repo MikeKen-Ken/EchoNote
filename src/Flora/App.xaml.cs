@@ -186,7 +186,7 @@ public partial class App : Application
     private System.Windows.Threading.DispatcherTimer? updateTimer;
     private string? toldAbout;
 
-    /// Half a minute after start, then every six hours: check GitHub, download quietly, say so once.
+    /// Half a minute after start, then every six hours: check GitHub and ask before downloading.
     private void StartUpdateChecks()
     {
         if (!Updates.Installed) return;
@@ -195,7 +195,7 @@ public partial class App : Application
         {
             updateTimer.Interval = TimeSpan.FromHours(6);
             // Found a newer version: ask once per version per run (下次提醒 means "next time I start").
-            if (await Updates.Check() && Updates.AvailableVersion != toldAbout)
+            if (await Updates.Check() && !Model.IsListening && Updates.AvailableVersion != toldAbout)
             {
                 toldAbout = Updates.AvailableVersion;
                 UpdateWindow.ShowFor(Model, Updates);

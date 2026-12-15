@@ -81,7 +81,7 @@ public sealed class UpdateWindow : Window
 
         bar = new ProgressBar { Height = 6, Minimum = 0, Maximum = 100, Margin = new Thickness(0, 18, 0, 0), Visibility = Visibility.Collapsed, Foreground = Theme.Primary };
         status = new TextBlock { FontSize = 12, Foreground = grey, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
-        if (model.IsListening) UiText.Set(status, "Text", () => L.T("正在记录会议：更新会先结束本场会议（记录会保存），再重启拾声。"));
+        if (model.IsListening) UiText.Set(status, "Text", () => L.T("开会中可先下载，退出拾声后安装。"));
 
         later = UiText.Bind(new Button { Content = L.T("下次提醒"), Style = (Style)Application.Current.FindResource("Btn"), Padding = new Thickness(20, 7, 20, 7), Margin = new Thickness(0, 0, 10, 0), IsCancel = true }, ("Content", () => L.T("下次提醒")));
         later.Click += (_, _) => Close();
@@ -135,6 +135,7 @@ public sealed class UpdateWindow : Window
 
     private async Task UpdateNow()
     {
+        if (!now.IsEnabled) return;
         later.IsEnabled = now.IsEnabled = false;
         UiText.Set(now, "Content", () => L.T("下载中…"));
         bar.Visibility = Visibility.Visible;
@@ -144,6 +145,9 @@ public sealed class UpdateWindow : Window
             bar.Value = p;
             UiText.Set(status, "Text", () => L.F("正在下载新版本… {0}%", p));
         }));
+        // Closing the dialog leaves a verified update for normal exit. A meeting
+        // started during the download must not be stopped by the delayed restart.
+        if (!IsVisible) return;
         if (!ok)
         {
             bar.Visibility = Visibility.Collapsed;
@@ -152,9 +156,12 @@ public sealed class UpdateWindow : Window
             later.IsEnabled = now.IsEnabled = true;
             return;
         }
+        if (model.IsListening) { Close(); return; }
         bar.Value = 100;
         UiText.Set(status, "Text", () => L.T("下载完成，正在安装，拾声会自动重新打开…"));
         await Task.Delay(600);
+        if (!IsVisible) return;
+        if (model.IsListening) { Close(); return; }
         ((App)Application.Current).RestartToUpdate();
     }
 

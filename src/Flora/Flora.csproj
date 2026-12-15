@@ -12,7 +12,7 @@
     <SelfContained>false</SelfContained>
     <AssemblyName>Flora</AssemblyName>
     <RootNamespace>Flora.App</RootNamespace>
-    <Version>3.5.2</Version>
+    <Version>3.7.0</Version>
     <!-- Program.Main runs Velopack's install / update hooks before WPF starts. -->
     <StartupObject>Flora.App.Program</StartupObject>
     <!-- Regenerate with Flora.exe and the export-icon switch (see Icons.SaveIco) when the mark changes. -->

@@ -18,6 +18,7 @@ public sealed class Updates
     private UpdateInfo? available;
     private UpdateInfo? ready;
     private bool checking;
+    private bool downloading;
 
     public event Action? Changed;
 
@@ -31,10 +32,22 @@ public sealed class Updates
             if (!ReleaseCheck.OnlineUpdatesEnabled && string.IsNullOrWhiteSpace(feed)) return;
             IUpdateSource source = !string.IsNullOrWhiteSpace(feed)
                 ? new SimpleFileSource(new System.IO.DirectoryInfo(feed))
-                : new GithubSource(Repo, null, false);
+                : new ReleaseSource();
             manager = new UpdateManager(source);
         }
-        catch (Exception e) { Log.Debug($"updates: unavailable {e.Message}"); }
+        catch (Exception e) { Log.Debug($"updates: unavailable {e.GetType().Name}"); }
+    }
+
+    // "latest" can move between showing the prompt and the user approving it.
+    // Download only the version shown, even if another release has since shipped.
+    private sealed class ReleaseSource() : SimpleWebSource(ReleaseCheck.DownloadFeed)
+    {
+        public override Task DownloadReleaseEntry(Velopack.Logging.IVelopackLogger logger, VelopackAsset asset,
+            string localFile, Action<int> progress, CancellationToken cancelToken)
+        {
+            var source = new SimpleWebSource(ReleaseCheck.WindowsPackageFeed(asset.Version.ToString(), asset.FileName));
+            return source.DownloadReleaseEntry(logger, asset, localFile, progress, cancelToken);
+        }
     }
 
     public bool Installed => manager?.IsInstalled == true;
@@ -57,25 +70,25 @@ public sealed class Updates
     {
         if (manager == null || !Installed)
         {
-            SetStatus(() => L.T("个人版未启用在线更新"));
+            SetStatus(() => L.T(ReleaseCheck.OnlineUpdatesEnabled ? "当前不是安装版（开发版），不能自动更新" : "个人版未启用在线更新"));
             Changed?.Invoke();
             return false;
         }
-        if (checking) return available != null;
+        if (checking || downloading || ready != null) return false;
         checking = true;
         SetStatus(() => L.T("正在检查更新…"));
         Changed?.Invoke();
         try
         {
             var info = await manager.CheckForUpdatesAsync();
-            available = info ?? available;
-            SetStatus(() => info != null ? L.F("发现新版本 {0}", AvailableVersion) : available != null ? L.F("发现新版本 {0}", AvailableVersion) : L.T("已是最新版本"));
+            available = info;
+            SetStatus(() => info != null ? L.F("发现新版本 {0}", AvailableVersion) : L.T("已是最新版本"));
             if (info != null) Log.Debug($"updates: {AvailableVersion} available");
             return available != null;
         }
         catch (Exception e)
         {
-            Log.Debug($"updates: check failed {e.Message}");
+            Log.Debug($"updates: check failed {e.GetType().Name}");
             SetStatus(() => L.T("检查更新失败，请检查网络后再试"));
             return false;
         }
@@ -89,8 +102,9 @@ public sealed class Updates
     /// Downloads the available version, reporting 0–100. True when it's ready to apply.
     public async Task<bool> Download(Action<int> progress)
     {
-        if (manager == null || available == null) return false;
+        if (manager == null || available == null || downloading || checking) return false;
         if (ready?.TargetFullRelease.Version == available.TargetFullRelease.Version) return true;
+        downloading = true;
         try
         {
             var shown = -1;
@@ -108,12 +122,13 @@ public sealed class Updates
         }
         catch (Exception e)
         {
-            Log.Debug($"updates: download failed {e.Message}");
+            Log.Debug($"updates: download failed {e.GetType().Name}");
             SetStatus(() => L.T("下载失败，请检查网络后再试"));
             return false;
         }
         finally
         {
+            downloading = false;
             Changed?.Invoke();
         }
     }
@@ -135,7 +150,7 @@ public sealed class Updates
         }
         catch (Exception e)
         {
-            Log.Debug($"updates: notes unavailable {e.Message}");
+            Log.Debug($"updates: notes unavailable {e.GetType().Name}");
             return [];
         }
     }
@@ -175,6 +190,6 @@ public sealed class Updates
     {
         if (manager == null || ready == null) return;
         try { manager.WaitExitThenApplyUpdates(ready.TargetFullRelease, silent: true, restart: false); }
-        catch (Exception e) { Log.Debug($"updates: apply on exit failed {e.Message}"); }
+        catch (Exception e) { Log.Debug($"updates: apply on exit failed {e.GetType().Name}"); }
     }
 }

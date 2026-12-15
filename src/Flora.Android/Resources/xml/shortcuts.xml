@@ -8,7 +8,7 @@
       android:shortcutLongLabel="@string/shortcut_start_meeting_long">
     <intent
         android:action="app.echonote.mobile.ACTION_START_MEETING"
-        android:targetPackage="app.echonote.mobile"
+        android:targetPackage="app.echonote.personal.ci"
         android:targetClass="app.echonote.mobile.MainActivity" />
   </shortcut>
 
@@ -20,7 +20,7 @@
       android:shortcutLongLabel="@string/shortcut_records_long">
     <intent
         android:action="app.echonote.mobile.ACTION_OPEN_RECORDS"
-        android:targetPackage="app.echonote.mobile"
+        android:targetPackage="app.echonote.personal.ci"
         android:targetClass="app.echonote.mobile.MainActivity" />
   </shortcut>
 </shortcuts>

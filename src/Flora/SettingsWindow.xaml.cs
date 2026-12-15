@@ -1580,7 +1580,7 @@ public partial class SettingsWindow : Window
         UiText.Set(UpdateBtn, "Content", () => found != null ? L.F("查看新版本 {0}", found) : L.T("检查更新"));
         UpdateBtn.Style = (Style)FindResource(found != null ? "PrimaryBtn" : "Btn");
         UiText.Set(UpdateText, "Text", () => u.Status.Length > 0 ? u.Status
-            : u.Installed ? L.T("每 6 小时自动检查一次新版本，发现后会问你要不要更新。") : L.T("个人版未启用在线更新"));
+            : u.Installed ? L.T("每 6 小时自动检查一次新版本，发现后会问你要不要更新。") : L.T("当前不是安装版（开发版），不能自动更新。"));
     }
 
     /// Checks GitHub; a newer version opens the 发现新版本 box, where the user decides.

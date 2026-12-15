@@ -6576,4 +6576,7 @@
   <data name="{0}暂时连不上，字幕先只显示原文。可在「{1}」切换翻译源。" xml:space="preserve">
     <value>{0}에 연결할 수 없어 자막에 원문만 표시합니다. {1}에서 번역 서비스를 변경하세요.</value>
   </data>
+  <data name="开会中可先下载，退出拾声后安装。" xml:space="preserve">
+    <value>회의 중에 다운로드하고 회의가 끝나 앱을 종료하면 설치됩니다.</value>
+  </data>
 </root>
