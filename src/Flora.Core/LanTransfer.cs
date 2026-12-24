@@ -206,7 +206,17 @@ public sealed partial class LanReceiver : IDisposable
                     continue;
                 }
 
-                if (!LanPeer.Local(((IPEndPoint)client.Client.RemoteEndPoint!).Address))
+                bool isLocal = false;
+                try
+                {
+                    isLocal = client.Client.RemoteEndPoint is IPEndPoint ep && LanPeer.Local(ep.Address);
+                }
+                catch (Exception e)
+                {
+                    if (!stop.IsCancellationRequested)
+                        Log.Debug($"inbox: remote endpoint error ({e.GetType().Name})");
+                }
+                if (!isLocal)
                 {
                     client.Dispose();
                     continue;
