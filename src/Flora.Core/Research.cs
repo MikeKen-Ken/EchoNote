@@ -106,8 +106,14 @@ public sealed record ResearchData(LinkedAction[] Actions, Dictionary<string, str
 // the currently linked source, so unlinking or deleting an export removes access to its text.
 public sealed class ResearchBook(string profile)
 {
+    private readonly object gate = new();
     private string FileName => Path.Combine(profile, "research.json");
     public ResearchData Read()
+    {
+        lock (gate) return ReadLocked();
+    }
+
+    private ResearchData ReadLocked()
     {
         if (!File.Exists(FileName)) return new([], new());
         var data = JsonSerializer.Deserialize<ResearchData>(File.ReadAllBytes(FileName));
@@ -120,64 +126,86 @@ public sealed class ResearchBook(string profile)
     private void Write(ResearchData data)
     {
         Directory.CreateDirectory(profile);
-        File.WriteAllBytes(FileName + ".tmp", JsonSerializer.SerializeToUtf8Bytes(data));
-        File.Move(FileName + ".tmp", FileName, true);
+        if (Directory.Exists(FileName + ".tmp"))
+            throw new IOException("Temporary research file path is blocked by a directory.");
+        var tmp = $"{FileName}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(data));
+            File.Move(tmp, FileName, true);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
     }
 
     public LinkedAction Confirm(string? id, string title, string owner, string due, ActionState state,
         IEnumerable<string> keys, DateTime now, string? quoteLineId = null, LinkedAction? expected = null)
     {
-        var data = Read();
-        var sources = keys.Distinct().Order().ToArray();
-        if (string.IsNullOrWhiteSpace(title) || sources.Length == 0 || sources.Any(string.IsNullOrWhiteSpace))
-            throw new ArgumentException();
-        var old = data.Actions.SingleOrDefault(x => x.Id == id);
-        if (expected != null && !LinkedAction.SameVersion(old, expected)) throw new StaleActionException();
-        if (id != null && old == null) throw new InvalidOperationException();
-        var conflict = data.Actions.FirstOrDefault(x => x.Id != id && x.Sources.Intersect(sources).Any());
-        if (conflict != null) throw new InvalidOperationException();
-        if (sources.Length != 1) quoteLineId = null;
-        else if (old?.QuoteLineId != null && old.Sources.SequenceEqual(sources))
+        lock (gate)
         {
-            if (quoteLineId != null && old.QuoteLineId != quoteLineId) throw new InvalidOperationException();
-            quoteLineId = old.QuoteLineId;
+            var data = ReadLocked();
+            var sources = keys.Distinct().Order().ToArray();
+            if (string.IsNullOrWhiteSpace(title) || sources.Length == 0 || sources.Any(string.IsNullOrWhiteSpace))
+                throw new ArgumentException();
+            var old = data.Actions.SingleOrDefault(x => x.Id == id);
+            if (expected != null && !LinkedAction.SameVersion(old, expected)) throw new StaleActionException();
+            if (id != null && old == null) throw new InvalidOperationException();
+            var conflict = data.Actions.FirstOrDefault(x => x.Id != id && x.Sources.Intersect(sources).Any());
+            if (conflict != null) throw new InvalidOperationException();
+            if (sources.Length != 1) quoteLineId = null;
+            else if (old?.QuoteLineId != null && old.Sources.SequenceEqual(sources))
+            {
+                if (quoteLineId != null && old.QuoteLineId != quoteLineId) throw new InvalidOperationException();
+                quoteLineId = old.QuoteLineId;
+            }
+            title = title.Trim(); owner = owner.Trim(); due = due.Trim();
+            if (old != null && old.Title == title && old.Owner == owner && old.Due == due &&
+                old.State == state && old.Sources.SequenceEqual(sources) && old.QuoteLineId == quoteLineId) return old;
+            var saved = new LinkedAction(id ?? Guid.NewGuid().ToString("N"), title, owner, due, state, sources, now) { QuoteLineId = quoteLineId };
+            Write(data with { Actions = data.Actions.Where(x => x.Id != id).Prepend(saved).ToArray() });
+            return saved;
         }
-        title = title.Trim(); owner = owner.Trim(); due = due.Trim();
-        if (old != null && old.Title == title && old.Owner == owner && old.Due == due &&
-            old.State == state && old.Sources.SequenceEqual(sources) && old.QuoteLineId == quoteLineId) return old;
-        var saved = new LinkedAction(id ?? Guid.NewGuid().ToString("N"), title, owner, due, state, sources, now) { QuoteLineId = quoteLineId };
-        Write(data with { Actions = data.Actions.Where(x => x.Id != id).Prepend(saved).ToArray() });
-        return saved;
     }
 
     public void Remove(string id, LinkedAction? expected = null)
     {
-        var data = Read();
-        if (expected != null && !LinkedAction.SameVersion(data.Actions.SingleOrDefault(a => a.Id == id), expected))
-            throw new StaleActionException();
-        Write(data with { Actions = data.Actions.Where(x => x.Id != id).ToArray() });
+        lock (gate)
+        {
+            var data = ReadLocked();
+            if (expected != null && !LinkedAction.SameVersion(data.Actions.SingleOrDefault(a => a.Id == id), expected))
+                throw new StaleActionException();
+            Write(data with { Actions = data.Actions.Where(x => x.Id != id).ToArray() });
+        }
     }
 
     public void LinkMessages(IEnumerable<Evidence> entries, string? group)
     {
-        var data = Read();
-        foreach (var e in entries.Where(e => e.Meeting == null))
-            if (group == null && string.IsNullOrEmpty(e.ConversationId)) data.ChatProjects.Remove(e.Key);
-            else data.ChatProjects[e.Key] = group ?? "";
-        Write(data);
+        lock (gate)
+        {
+            var data = ReadLocked();
+            foreach (var e in entries.Where(e => e.Meeting == null))
+                if (group == null && string.IsNullOrEmpty(e.ConversationId)) data.ChatProjects.Remove(e.Key);
+                else data.ChatProjects[e.Key] = group ?? "";
+            Write(data);
+        }
     }
 
     // Legacy references had no directory identity. Rebind just the chosen message after confirmation.
     public void Reconnect(Evidence entry)
     {
         if (entry.LegacyKey is not { } old || string.IsNullOrEmpty(entry.ConversationId)) throw new ArgumentException();
-        var data = Read();
-        if (data.ChatProjects.ContainsKey(entry.Key) || data.Actions.Any(a => a.Sources.Contains(entry.Key)))
-            throw new InvalidOperationException();
-        if (data.ChatProjects.Remove(old, out var project)) data.ChatProjects[entry.Key] = project;
-        var actions = data.Actions.Select(a => a.Sources.Contains(old)
-            ? a with { Sources = a.Sources.Select(k => k == old ? entry.Key : k).Order().ToArray() } : a).ToArray();
-        Write(data with { Actions = actions });
+        lock (gate)
+        {
+            var data = ReadLocked();
+            if (data.ChatProjects.ContainsKey(entry.Key) || data.Actions.Any(a => a.Sources.Contains(entry.Key)))
+                throw new InvalidOperationException();
+            if (data.ChatProjects.Remove(old, out var project)) data.ChatProjects[entry.Key] = project;
+            var actions = data.Actions.Select(a => a.Sources.Contains(old)
+                ? a with { Sources = a.Sources.Select(k => k == old ? entry.Key : k).Order().ToArray() } : a).ToArray();
+            Write(data with { Actions = actions });
+        }
     }
 
     public static (DateTime Start, DateTime End) Period(DateTime date, bool week)

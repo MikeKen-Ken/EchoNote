@@ -18,8 +18,7 @@ public static class LocalSearch
             foreach (var session in store.All)
             {
                 token.ThrowIfCancellationRequested();
-                var s = store.Snapshot(session.Id);
-                if (s == null) continue;
+                var s = store.SnapshotForSearch(session);
                 string title = displayTitle?.Invoke(s) ?? s.DisplayTitle;
                 string time = s.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
                 bool Has(string? text) => text?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;

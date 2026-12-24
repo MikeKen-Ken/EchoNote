@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Flora;
 
@@ -59,6 +60,10 @@ public sealed class LineFix
 /// One screen capture attached to a meeting (stored locally under the meeting folder's snapshots/).
 public sealed class MeetingSnapshot
 {
+    private static readonly Regex SafeFileNameRegex = new(
+        @"\A[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public string Id { get; set; } = "";
     /// Seconds since the start of the meeting when the screenshot was taken.
     public double T { get; set; }
@@ -66,12 +71,56 @@ public sealed class MeetingSnapshot
     /// Optional AI vision description or user caption fused into AI meeting notes.
     public string? Caption { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    internal static bool IsValidFileName(string? name) =>
+        !string.IsNullOrEmpty(name) && name.Length <= 128 && SafeFileNameRegex.IsMatch(name);
+
+    internal static string? NormalizeExtension(string? ext)
+    {
+        if (string.IsNullOrWhiteSpace(ext)) return ".png";
+        var clean = ext.Trim();
+        if (!clean.StartsWith('.')) clean = "." + clean;
+        clean = clean.ToLowerInvariant();
+        return clean is ".png" or ".jpg" or ".jpeg" or ".webp" ? clean : null;
+    }
+
+    internal static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    internal static string? TryResolvePath(string sessionFolder, string? fileName)
+    {
+        if (!IsValidFileName(fileName)) return null;
+        if (IsReparsePoint(sessionFolder)) return null;
+        var snapDir = Path.Combine(sessionFolder, "snapshots");
+        if (IsReparsePoint(snapDir)) return null;
+        var fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapDir));
+        var fullPath = Path.GetFullPath(Path.Combine(fullDir, fileName!));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetDirectoryName(fullPath), fullDir, comparison)) return null;
+        if (IsReparsePoint(fullPath)) return null;
+        return fullPath;
+    }
+
+    internal static void Sanitize(Session session)
+    {
+        if (session.Snapshots == null) return;
+        var valid = session.Snapshots.Where(x => x != null && IsValidFileName(x.FileName)).ToList();
+        session.Snapshots = valid.Count > 0 ? valid : null;
+    }
 }
 
 public sealed class Session
 {
     [JsonIgnore] internal int NextLiveVoice { get; set; }
     [JsonIgnore] internal bool TagsUnreadable { get; set; }
+    [JsonIgnore] internal long EditVersion { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public DateTime StartedAt { get; set; }
@@ -151,6 +200,7 @@ public sealed partial class SessionStore
     private readonly object gate = new();
     private readonly List<Session> sessions = [];
     private readonly string root;
+    private readonly string fullRoot;
     private Timer? saveTimer;
     private readonly HashSet<string> dirty = [];
 
@@ -160,12 +210,22 @@ public sealed partial class SessionStore
     public SessionStore(string? rootFolder = null)
     {
         root = rootFolder ?? Paths.Sessions;
+        fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         Directory.CreateDirectory(root);
         Load();
         LoadOrganization();
     }
 
-    public string Folder(string id) => Path.Combine(root, id);
+    public string Folder(string id)
+    {
+        if (!MeetingAccess.Valid(id))
+            throw new ArgumentException("Invalid meeting id.", nameof(id));
+        var full = Path.GetFullPath(Path.Combine(fullRoot, id));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetDirectoryName(full), fullRoot, comparison))
+            throw new ArgumentException("Invalid meeting id.", nameof(id));
+        return full;
+    }
 
     public IReadOnlyList<Session> All
     {
@@ -201,7 +261,7 @@ public sealed partial class SessionStore
                 var file = Path.Combine(dir, "session.json");
                 if (!File.Exists(file)) continue;
                 var s = JsonSerializer.Deserialize<Session>(File.ReadAllText(file), Json.Options);
-                if (s == null) continue;
+                if (s == null || !MeetingAccess.Valid(s.Id)) continue;
                 s.EndedAt ??= s.Lines.Count > 0 ? s.StartedAt.AddSeconds(s.Lines[^1].T + 5) : s.StartedAt;
                 LoadTags(dir, s);
                 sessions.Add(s);
@@ -251,6 +311,7 @@ public sealed partial class SessionStore
             if (s == null) return;
             var now = DateTime.UtcNow;
             s.EndedAt = at is { } a ? new DateTime(Math.Min(now.Ticks, Math.Max(s.StartedAt.Ticks, a.ToUniversalTime().Ticks)), DateTimeKind.Utc) : now;
+            s.EditVersion++;
             if (!keepRecording && !s.HasAudio && s.Lines.Count == 0 && string.IsNullOrWhiteSpace(s.UserNotes) && s.Snapshots is not { Count: > 0 } && !HasCoachHistory(s.Id) &&
                 !Directory.Exists(Path.Combine(Folder(s.Id), "pocket-media")))
             {
@@ -277,6 +338,7 @@ public sealed partial class SessionStore
             var s = sessions.FirstOrDefault(x => x.Id == id);
             if (s == null) return;
             change(s);
+            s.EditVersion++;
             dirty.Add(id);
         }
         ScheduleSave();
@@ -349,15 +411,22 @@ public sealed partial class SessionStore
     public MeetingSnapshot? AddSnapshot(string id, double t, byte[] imageBytes, string ext = ".png", string? caption = null)
     {
         if (imageBytes == null || imageBytes.Length == 0) return null;
-        var cleanExt = string.IsNullOrWhiteSpace(ext) ? ".png" : (ext.StartsWith('.') ? ext : "." + ext);
+        var cleanExt = MeetingSnapshot.NormalizeExtension(ext);
+        if (cleanExt == null) return null;
         var snapId = Guid.NewGuid().ToString("N")[..10];
-        var fileName = $"{snapId}{cleanExt.ToLowerInvariant()}";
+        var fileName = $"{snapId}{cleanExt}";
+        if (!MeetingSnapshot.IsValidFileName(fileName)) return null;
         lock (saveGate)
         {
             if (Get(id) == null) return null;
-            var dir = Path.Combine(Folder(id), "snapshots");
+            var folder = Folder(id);
+            if (MeetingSnapshot.IsReparsePoint(folder)) return null;
+            var dir = Path.Combine(folder, "snapshots");
+            if (MeetingSnapshot.IsReparsePoint(dir)) return null;
             Directory.CreateDirectory(dir);
-            File.WriteAllBytes(Path.Combine(dir, fileName), imageBytes);
+            var dest = MeetingSnapshot.TryResolvePath(folder, fileName);
+            if (dest == null) return null;
+            File.WriteAllBytes(dest, imageBytes);
         }
 
         var entry = new MeetingSnapshot
@@ -408,7 +477,8 @@ public sealed partial class SessionStore
         if (fileName != null)
         {
             SaveNow(id);
-            try { File.Delete(Path.Combine(Folder(id), "snapshots", fileName)); } catch { }
+            if (MeetingSnapshot.TryResolvePath(Folder(id), fileName) is { } path)
+                try { File.Delete(path); } catch { }
         }
     }
 
@@ -535,6 +605,7 @@ public sealed partial class SessionStore
             if (changed)
             {
                 line.ManualText = true;
+                s!.EditVersion++;
                 dirty.Add(id);
             }
         }
@@ -554,7 +625,11 @@ public sealed partial class SessionStore
             var s = sessions.FirstOrDefault(x => x.Id == id);
             if (s == null) return false;
             removed = s.Lines.RemoveAll(l => l.Id == lineId) > 0;
-            if (removed) dirty.Add(id);
+            if (removed)
+            {
+                s.EditVersion++;
+                dirty.Add(id);
+            }
         }
         if (!removed) return false;
         SaveNow(id);
@@ -593,20 +668,42 @@ public sealed partial class SessionStore
         lock (gate)
         {
             var s = sessions.FirstOrDefault(x => x.Id == id);
-            return s == null ? null : new Session
+            return s == null ? null : SnapshotLocked(s, freezeLines);
+        }
+    }
+
+    private static Session SnapshotLocked(Session s, bool freezeLines) => new()
+    {
+        Id = s.Id, Title = s.Title, StartedAt = s.StartedAt, EndedAt = s.EndedAt,
+        Lines = freezeLines ? s.Lines.Select(l => l.ForNotes()).ToList() : s.Lines.ToList(),
+        HasAudio = s.HasAudio, AudioStart = s.AudioStart, Notes = s.Notes, Renamed = s.Renamed, TemplateId = s.TemplateId,
+        VoiceNames = s.VoiceNames == null ? null : new(s.VoiceNames),
+        VoiceGuesses = s.VoiceGuesses == null ? null : new(s.VoiceGuesses),
+        SpeakerDisplay = s.SpeakerDisplay,
+        AutomaticNotesDisabled = s.AutomaticNotesDisabled,
+        UserNotes = s.UserNotes,
+        VoiceVectors = s.VoiceVectors == null ? null : s.VoiceVectors.ToDictionary(kv => kv.Key, kv => (float[])kv.Value.Clone()),
+        Snapshots = s.Snapshots?.Select(x => new MeetingSnapshot
+        {
+            Id = x.Id, T = x.T, FileName = x.FileName, Caption = x.Caption, CreatedAt = x.CreatedAt,
+        }).ToList(),
+    };
+
+    /// Lightweight thread-safe snapshot for search and todo scanning without O(S^2) lookup or voiceprint/snapshot clones.
+    internal Session SnapshotForSearch(Session s)
+    {
+        lock (gate)
+        {
+            return new Session
             {
-                Id = s.Id, Title = s.Title, StartedAt = s.StartedAt, EndedAt = s.EndedAt, Lines = freezeLines ? s.Lines.Select(l => l.ForNotes()).ToList() : s.Lines.ToList(),
+                Id = s.Id, Title = s.Title, StartedAt = s.StartedAt, EndedAt = s.EndedAt,
+                Lines = s.Lines.ToList(),
                 HasAudio = s.HasAudio, AudioStart = s.AudioStart, Notes = s.Notes, Renamed = s.Renamed, TemplateId = s.TemplateId,
                 VoiceNames = s.VoiceNames == null ? null : new(s.VoiceNames),
                 VoiceGuesses = s.VoiceGuesses == null ? null : new(s.VoiceGuesses),
                 SpeakerDisplay = s.SpeakerDisplay,
                 AutomaticNotesDisabled = s.AutomaticNotesDisabled,
                 UserNotes = s.UserNotes,
-                VoiceVectors = s.VoiceVectors == null ? null : s.VoiceVectors.ToDictionary(kv => kv.Key, kv => (float[])kv.Value.Clone()),
-                Snapshots = s.Snapshots?.Select(x => new MeetingSnapshot
-                {
-                    Id = x.Id, T = x.T, FileName = x.FileName, Caption = x.Caption, CreatedAt = x.CreatedAt,
-                }).ToList(),
             };
         }
     }
@@ -644,24 +741,29 @@ public sealed partial class SessionStore
         ArgumentNullException.ThrowIfNull(session);
         if (string.IsNullOrWhiteSpace(session.Id) || session.EndedAt == null || session.Lines.Count == 0)
             return false;
-        if (session.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || session.Id.Contains('/') || session.Id.Contains('\\'))
+        if (!MeetingAccess.Valid(session.Id))
             return false;
+        string folder;
+        try { folder = Folder(session.Id); }
+        catch (ArgumentException) { return false; }
 
         var copy = JsonSerializer.Deserialize<Session>(JsonSerializer.Serialize(session, Json.Options), Json.Options)!;
+        MeetingSnapshot.Sanitize(copy);
         lock (saveGate)
         lock (gate)
         {
             if (LiveId == copy.Id) return false;
+            if (MeetingSnapshot.IsReparsePoint(folder)) return false;
             // Deletion can occur while a remote download or conflict merge is in flight.
             if (Get(copy.Id)?.VoiceVectors is { Count: 0 }) copy.VoiceVectors = new();
             var json = JsonSerializer.Serialize(copy, Json.Options);
-            Directory.CreateDirectory(Folder(copy.Id));
-            var file = Path.Combine(Folder(copy.Id), "session.json");
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "session.json");
             File.WriteAllText(file + ".tmp", json);
             File.Move(file + ".tmp", file, true);
             if (Get(copy.Id) is { } prior && coachLogs.TryGetValue(prior, out var journal))
                 coachLogs.Add(copy, journal);
-            LoadTags(Folder(copy.Id), copy);
+            LoadTags(folder, copy);
             sessions.RemoveAll(s => s.Id == copy.Id);
             sessions.Add(copy);
             sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
@@ -674,13 +776,16 @@ public sealed partial class SessionStore
     /// Removes a meeting deleted on another synced device; ignores missing or currently live meetings.
     public bool DeleteSynced(string id)
     {
+        if (!MeetingAccess.Valid(id)) return false;
+        string folder;
+        try { folder = Folder(id); }
+        catch (ArgumentException) { return false; }
         var removed = false;
         lock (saveGate)
         lock (gate)
         {
             if (LiveId == id) return false;
             if (!sessions.Any(s => s.Id == id)) return false;
-            var folder = Folder(id);
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
             sessions.RemoveAll(s => s.Id == id);
             dirty.Remove(id);
@@ -744,6 +849,16 @@ public sealed partial class SessionStore
         catch (Exception e)
         {
             Log.Debug($"store: save failed {e.GetType().Name}");
+            var retry = false;
+            lock (gate)
+            {
+                if (sessions.Any(x => x.Id == id))
+                {
+                    dirty.Add(id);
+                    retry = true;
+                }
+            }
+            if (retry) ScheduleSave();
         }
     }
 }

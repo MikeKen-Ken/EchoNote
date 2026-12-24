@@ -10,11 +10,13 @@ public static class SessionSearch
         bool Contains(string? text) => text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
         if (Contains(session.DisplayTitle) || session.Lines.Any(l => Contains(l.Src) || Contains(l.Dst))) return true;
         if (session.Notes is not { } written) return false;
-        var notes = SpeakerLabels.WithNames(written, SpeakerLabels.Names(session));
-        return Contains(notes.Title) || Contains(notes.Summary)
-            || notes.Topics.Any(t => Contains(t.Title) || Contains(t.Summary) || t.Points.Any(Contains)
-                || (t.Fishbone is { } f && (Contains(f.Question) || f.Branches.Any(b => Contains(b.Label) || Contains(b.Detail)))))
-            || notes.Parts().Any(p => Contains(p.Title) || p.Items.Any(i => Contains(i.Text) || Contains(i.Owner) || Contains(i.Due)))
-            || notes.Terms.Any(t => Contains(t.Name) || Contains(t.Note) || t.Heard.Any(Contains));
+        var names = SpeakerLabels.Names(session);
+        var format = SpeakerLabels.BuildTextFormatter(names, SpeakerDisplayMode.Name);
+        bool ContainsFormatted(string? text) => !string.IsNullOrEmpty(text) && Contains(format(text));
+        return ContainsFormatted(written.Title) || ContainsFormatted(written.Summary)
+            || written.Topics.Any(t => ContainsFormatted(t.Title) || ContainsFormatted(t.Summary) || t.Points.Any(ContainsFormatted)
+                || (t.Fishbone is { } f && (ContainsFormatted(f.Question) || f.Branches.Any(b => ContainsFormatted(b.Label) || ContainsFormatted(b.Detail)))))
+            || written.Parts().Any(p => Contains(p.Title) || p.Items.Any(i => ContainsFormatted(i.Text) || ContainsFormatted(i.Owner) || Contains(i.Due)))
+            || written.Terms.Any(t => Contains(t.Name) || ContainsFormatted(t.Note) || t.Heard.Any(Contains));
     }
 }

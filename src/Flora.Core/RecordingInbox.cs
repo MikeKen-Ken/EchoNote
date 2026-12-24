@@ -32,12 +32,13 @@ public sealed partial class RecordingInbox
     {
         this.meetingFolder = meetingFolder;
         this.meetingExists = meetingExists;
-        this.root = Path.GetFullPath(root);
-        journal = Path.Combine(root, "queue.json");
+        this.root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        journal = Path.Combine(this.root, "queue.json");
         state = File.Exists(journal)
             ? JsonSerializer.Deserialize<InboxStateFile>(File.ReadAllBytes(journal)) ?? throw new InvalidDataException()
             : new(null, false, new(), [], new());
-        if (state.Items.Any(i => !Guid.TryParseExact(i.Id, "N", out _) || !Extensions.Contains(i.Extension)))
+        if (state.Items == null || state.Seen == null || state.PhoneIds == null ||
+            state.Items.Any(i => i == null || !Guid.TryParseExact(i.Id, "N", out _) || string.IsNullOrEmpty(i.Extension) || !Extensions.Contains(i.Extension)))
             throw new InvalidDataException();
         foreach (var entry in state.Items.Where(i => i.State == InboxState.Working).ToArray())
             Change(entry.Id, InboxState.Queued);
@@ -233,15 +234,16 @@ public sealed partial class RecordingInbox
                 }
                 if (existing != null)
                 {
+                    var result = existing;
                     if (existing.Title.Length == 0 || (pair != null && existing.PairId == null))
                     {
-                        var shown = existing with { PairId = pair ?? existing.PairId, Title = existing.Title.Length != 0
+                        result = existing with { PairId = pair ?? existing.PairId, Title = existing.Title.Length != 0
                             ? existing.Title : phoneId == null ? Path.GetFileNameWithoutExtension(path) :
                             "Android " + existing.Recorded.ToLocalTime().ToString("yyyy-MM-dd HH.mm.ss") };
-                        next = next with { Items = state.Items.Select(i => i == existing ? shown : i).ToList() };
+                        next = next with { Items = next.Items.Select(i => i == existing ? result : i).ToList() };
                     }
                     if (!ReferenceEquals(next, state)) Save(next);
-                    return existing;
+                    return result;
                 }
                 var item = new InboxItem(id, hash, phoneId == null ? Path.GetFileNameWithoutExtension(path) :
                     "Android " + recorded?.ToLocalTime().ToString("yyyy-MM-dd HH.mm.ss"), file.Extension,

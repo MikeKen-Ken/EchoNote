@@ -108,17 +108,23 @@ public sealed partial record LanPeer(string Address, int Port, string Fingerprin
 
 public sealed partial class LanReceiver : IDisposable
 {
+    private const int MaxConcurrentConnections = 4;
     private readonly SessionStore? sessions;
     private readonly RecordingInbox queue;
     private readonly string folder;
     private readonly TcpListener listener;
     private readonly CancellationTokenSource stop = new();
+    private readonly SemaphoreSlim connectionSlots = new(MaxConcurrentConnections, MaxConcurrentConnections);
+    private readonly SemaphoreSlim mediaGate = new(1, 1);
     private readonly X509Certificate2 certificate;
+    private readonly string fingerprint;
     private Func<string, Task<bool>> confirm;
     private readonly Func<string, bool> save;
     private string? key;
     private string? invitation;
     private DateTime expires;
+    private bool disposed;
+    private bool serveFinished;
     private readonly object gate = new();
     public bool HasInvitation { get { lock (gate) return invitation != null && expires > DateTime.UtcNow; } }
     public bool Paired { get { lock (gate) return key != null; } }
@@ -144,9 +150,17 @@ public sealed partial class LanReceiver : IDisposable
         this.save = save;
         this.key = key;
         certificate = new X509Certificate2(Convert.FromBase64String(identity), (string?)null, OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+        fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
         listener = new TcpListener(ip, port);
-        try { listener.Start(4); }
-        catch { certificate.Dispose(); throw; }
+        try { listener.Start(MaxConcurrentConnections * 2); }
+        catch
+        {
+            certificate.Dispose();
+            connectionSlots.Dispose();
+            mediaGate.Dispose();
+            stop.Dispose();
+            throw;
+        }
         Completion = Task.Run(Serve);
     }
 
@@ -154,69 +168,152 @@ public sealed partial class LanReceiver : IDisposable
     {
         lock (gate)
         {
+            if (disposed || serveFinished) throw new ObjectDisposedException(nameof(LanReceiver));
             invitation = LanPeer.Secret();
             expires = DateTime.UtcNow.AddMinutes(2);
             return new(((IPEndPoint)listener.LocalEndpoint).Address.ToString(), Port,
-                certificate.GetCertHashString(HashAlgorithmName.SHA256), invitation);
+                fingerprint, invitation);
         }
     }
 
     private async Task Serve()
     {
+        var active = new List<Task>();
         try
         {
             while (!stop.IsCancellationRequested)
             {
+                TcpClient client;
                 try
                 {
-                    using var client = await listener.AcceptTcpClientAsync(stop.Token);
-                    if (!LanPeer.Local(((IPEndPoint)client.Client.RemoteEndPoint!).Address)) continue;
-                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                    deadline.CancelAfter(TimeSpan.FromSeconds(10));
-                    using var tls = new SslStream(client.GetStream());
-                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate },
-                        deadline.Token);
-                    var req = await LanPeer.Read<LanPeer.Request>(tls, deadline.Token);
-                    if (req.Id == Guid.Empty)
-                    {
-                        lock (gate)
-                        {
-                            if (invitation == null || req.Token != invitation || expires < DateTime.UtcNow) continue;
-                            invitation = null;
-                        }
-                        deadline.CancelAfter(TimeSpan.FromMinutes(1));
-                        if (!await confirm(client.Client.RemoteEndPoint!.ToString()!).WaitAsync(deadline.Token)) continue;
-                        var next = LanPeer.Secret();
-                        lock (gate)
-                        {
-                            if (stop.IsCancellationRequested || !save(next)) continue;
-                            key = next;
-                            confirm = _ => Task.FromResult(false);
-                        }
-                        await LanPeer.Write(tls, new LanPeer.Response(0, next), deadline.Token);
-                    }
-                    else
-                    {
-                        lock (gate) if (key == null || req.Token != key) continue;
-                        if (req.Size == -1)
-                        {
-                            deadline.CancelAfter(TimeSpan.FromSeconds(20));
-                            await SendResult(tls, req, deadline.Token);
-                            continue;
-                        }
-                        deadline.CancelAfter(TimeSpan.FromMinutes(30));
-                        if (req.Size == -2) await ReceiveMedia(tls, req, deadline.Token);
-                        else await Receive(tls, req, deadline.Token);
-                    }
+                    client = await listener.AcceptTcpClientAsync(stop.Token);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException) when (stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException) when (stop.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception e) when (!stop.IsCancellationRequested)
                 {
-                    Log.Debug($"inbox: connection closed ({e.GetType().Name})");
+                    Log.Debug($"inbox: accept error ({e.GetType().Name})");
+                    continue;
+                }
+
+                if (!LanPeer.Local(((IPEndPoint)client.Client.RemoteEndPoint!).Address))
+                {
+                    client.Dispose();
+                    continue;
+                }
+
+                try
+                {
+                    await connectionSlots.WaitAsync(stop.Token);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    client.Dispose();
+                    break;
+                }
+
+                var handler = HandleClientAsync(client);
+                lock (active)
+                {
+                    active.RemoveAll(t => t.IsCompleted);
+                    active.Add(handler);
                 }
             }
         }
+        finally
+        {
+            Task[] pending;
+            lock (active) pending = active.ToArray();
+            if (pending.Length > 0)
+            {
+                try { await Task.WhenAll(pending); }
+                catch { }
+            }
+            lock (gate)
+            {
+                serveFinished = true;
+                certificate.Dispose();
+                connectionSlots.Dispose();
+                mediaGate.Dispose();
+                stop.Dispose();
+            }
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient client)
+    {
+        try
+        {
+            using (client)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                using var tls = new SslStream(client.GetStream());
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate },
+                    deadline.Token);
+                var req = await LanPeer.Read<LanPeer.Request>(tls, deadline.Token);
+                if (req.Id == Guid.Empty)
+                {
+                    Func<string, Task<bool>> confirmHandler;
+                    lock (gate)
+                    {
+                        if (invitation == null || req.Token != invitation || expires < DateTime.UtcNow) return;
+                        invitation = null;
+                        confirmHandler = confirm;
+                    }
+                    deadline.CancelAfter(TimeSpan.FromMinutes(1));
+                    if (!await confirmHandler(client.Client.RemoteEndPoint!.ToString()!).WaitAsync(deadline.Token)) return;
+                    var next = LanPeer.Secret();
+                    lock (gate)
+                    {
+                        if (stop.IsCancellationRequested || !save(next)) return;
+                        key = next;
+                        confirm = _ => Task.FromResult(false);
+                    }
+                    await LanPeer.Write(tls, new LanPeer.Response(0, next), deadline.Token);
+                }
+                else
+                {
+                    lock (gate) if (key == null || req.Token != key) return;
+                    if (req.Size == -1)
+                    {
+                        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                        await SendResult(tls, req, deadline.Token);
+                        return;
+                    }
+                    deadline.CancelAfter(TimeSpan.FromMinutes(30));
+                    if (req.Size == -2)
+                    {
+                        await mediaGate.WaitAsync(deadline.Token);
+                        try { await ReceiveMedia(tls, req, deadline.Token); }
+                        finally { mediaGate.Release(); }
+                    }
+                    else
+                    {
+                        await Receive(tls, req, deadline.Token);
+                    }
+                }
+            }
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            Log.Debug($"inbox: connection closed ({e.GetType().Name})");
+        }
         catch (Exception) when (stop.IsCancellationRequested) { }
-        finally { certificate.Dispose(); }
+        finally
+        {
+            connectionSlots.Release();
+        }
     }
 
     private async Task Receive(SslStream tls, LanPeer.Request req, CancellationToken ct)
@@ -229,7 +326,9 @@ public sealed partial class LanReceiver : IDisposable
         // Only the paired phone can write one resumable partial, never a caller-supplied path.
         foreach (var old in Directory.EnumerateFiles(folder, "*.wav"))
             if (Path.GetFileNameWithoutExtension(old) is { Length: 64 } name && name.All(Uri.IsHexDigit) && name != req.Hash)
-                File.Delete(old);
+            {
+                try { File.Delete(old); } catch (IOException) { }
+            }
         await using (var file = new FileStream(part, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 65536, true))
         {
             if (file.Length > req.Size) file.SetLength(0);
@@ -259,7 +358,15 @@ public sealed partial class LanReceiver : IDisposable
 
     public void Dispose()
     {
-        lock (gate) stop.Cancel();
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            if (!serveFinished)
+            {
+                try { stop.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        }
         listener.Stop();
     }
 }

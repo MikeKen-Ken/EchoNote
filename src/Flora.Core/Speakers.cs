@@ -676,32 +676,36 @@ public static class SpeakerLabels
         Format(number, names.TryGetValue(number, out var n) ? n : null, mode, numbered);
 
     private static readonly System.Text.RegularExpressions.Regex NumberedSpeaker = new(@"发言人\s?(\d+)");
+    private static readonly System.Text.RegularExpressions.Regex AnyNumberedSpeaker = new(@"(?:发言人|Speaker)\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// "发言人1 说…" with the name given since: "测试 说…". Unnamed speakers stay as they are.
     public static string WithNames(string text, IReadOnlyDictionary<int, string> names) =>
         FormatText(text, names, SpeakerDisplayMode.Name);
 
-    /// Rewrites speaker references in text to the chosen display mode in a single idempotent pass:
-    /// handles "发言人1", "何同学", and "何同学（发言人 1）" cleanly in either direction (including anonymising to NumberOnly).
-    public static string FormatText(string text, IReadOnlyDictionary<int, string> names, SpeakerDisplayMode mode, Func<int, string>? numbered = null)
+    /// Builds a reusable single-pass text formatter so regex compilation happens once per notes/search operation.
+    internal static Func<string, string> BuildTextFormatter(IReadOnlyDictionary<int, string> names, SpeakerDisplayMode mode, Func<int, string>? numbered = null)
     {
-        if (text.Length == 0 || (names.Count == 0 && mode != SpeakerDisplayMode.NumberOnly)) return text;
+        if (names.Count == 0 && mode != SpeakerDisplayMode.NumberOnly)
+            return static s => s;
+
         var valid = names
             .Where(kv => !string.IsNullOrWhiteSpace(kv.Value))
             .Select(kv => (Number: kv.Key, Name: kv.Value.Trim()))
             .ToList();
         if (valid.Count == 0)
         {
-            if (numbered == null) return text;
-            return NumberedSpeaker.Replace(text, m => int.TryParse(m.Groups[1].Value, out var n) ? numbered(n) : m.Value);
+            if (numbered == null) return static s => s;
+            return text => text.Length == 0 ? text
+                : NumberedSpeaker.Replace(text, m => int.TryParse(m.Groups[1].Value, out var n) ? numbered(n) : m.Value);
         }
 
         // Build one alternation ordered longest-first so compound forms ("何同学（发言人 1）") and longer names
         // always win over shorter substrings, preventing double-wrapping or partial replacement.
         var byNumber = valid.ToDictionary(x => x.Number, x => x.Name);
         var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var parts = new List<string>();
-        foreach (var (num, name) in valid.OrderByDescending(x => x.Name.Length))
+        var parts = new List<string>(valid.Count * 2 + 1);
+        var ordered = valid.OrderByDescending(x => x.Name.Length).ToList();
+        foreach (var (num, name) in ordered)
         {
             byName.TryAdd(name, num);
             var esc = System.Text.RegularExpressions.Regex.Escape(name);
@@ -711,7 +715,7 @@ public static class SpeakerLabels
             parts.Add($@"{boundStart}{esc}\s*[（(]\s*(?:发言人|Speaker)\s*{num}\s*[）)]");
         }
         parts.Add(@"发言人\s?\d+");
-        foreach (var (_, name) in valid.OrderByDescending(x => x.Name.Length))
+        foreach (var (_, name) in ordered)
         {
             var esc = System.Text.RegularExpressions.Regex.Escape(name);
             var asciiWord = name.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is ' ' or '-' or '_' or '.'));
@@ -721,20 +725,32 @@ public static class SpeakerLabels
         }
 
         var pattern = new System.Text.RegularExpressions.Regex(string.Join("|", parts), System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return pattern.Replace(text, m =>
+        return text =>
         {
-            var val = m.Value;
-            var numMatch = System.Text.RegularExpressions.Regex.Match(val, @"(?:发言人|Speaker)\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (numMatch.Success && int.TryParse(numMatch.Groups[1].Value, out var n))
+            if (text.Length == 0) return text;
+            return pattern.Replace(text, m =>
             {
-                if (byNumber.TryGetValue(n, out var mappedName))
-                    return Format(n, mappedName, mode, numbered);
-                return numbered != null ? numbered(n) : val;
-            }
-            if (byName.TryGetValue(val.Trim(), out var matchedNum) && byNumber.TryGetValue(matchedNum, out var canonicalName))
-                return Format(matchedNum, canonicalName, mode, numbered);
-            return val;
-        });
+                var val = m.Value;
+                var numMatch = AnyNumberedSpeaker.Match(val);
+                if (numMatch.Success && int.TryParse(numMatch.Groups[1].Value, out var n))
+                {
+                    if (byNumber.TryGetValue(n, out var mappedName))
+                        return Format(n, mappedName, mode, numbered);
+                    return numbered != null ? numbered(n) : val;
+                }
+                if (byName.TryGetValue(val.Trim(), out var matchedNum) && byNumber.TryGetValue(matchedNum, out var canonicalName))
+                    return Format(matchedNum, canonicalName, mode, numbered);
+                return val;
+            });
+        };
+    }
+
+    /// Rewrites speaker references in text to the chosen display mode in a single idempotent pass:
+    /// handles "发言人1", "何同学", and "何同学（发言人 1）" cleanly in either direction (including anonymising to NumberOnly).
+    public static string FormatText(string text, IReadOnlyDictionary<int, string> names, SpeakerDisplayMode mode, Func<int, string>? numbered = null)
+    {
+        if (text.Length == 0 || (names.Count == 0 && mode != SpeakerDisplayMode.NumberOnly)) return text;
+        return BuildTextFormatter(names, mode, numbered)(text);
     }
 
     /// The notes as they should read now. The AI writes them with the labels of the moment ("发言人1" or
@@ -746,39 +762,90 @@ public static class SpeakerLabels
     public static MeetingNotes FormatNotes(MeetingNotes notes, IReadOnlyDictionary<int, string> names, SpeakerDisplayMode mode, Func<int, string>? numbered = null)
     {
         if (names.Count == 0 && numbered == null) return notes;
-        var c = System.Text.Json.JsonSerializer.Deserialize<MeetingNotes>(System.Text.Json.JsonSerializer.Serialize(notes, Json.Options), Json.Options)!;
-        string R(string s) => FormatText(s, names, mode, numbered);
-        string? Rn(string? s) => s == null ? null : FormatText(s, names, mode, numbered);
-        void Items(List<NoteItem>? items)
+        var format = BuildTextFormatter(names, mode, numbered);
+        string R(string s) => format(s);
+        string? Rn(string? s) => s == null ? null : format(s);
+        List<NoteItem> CloneItems(List<NoteItem> items)
         {
-            if (items == null) return;
+            var copy = new List<NoteItem>(items.Count);
             foreach (var i in items)
             {
-                i.Text = R(i.Text);
-                i.Owner = Rn(i.Owner);
+                copy.Add(new NoteItem
+                {
+                    Text = R(i.Text),
+                    Owner = Rn(i.Owner),
+                    Due = i.Due,
+                    Support = i.Support,
+                    T = i.T,
+                    Done = i.Done,
+                });
             }
+            return copy;
         }
-        c.Title = Rn(c.Title);
-        c.Summary = R(c.Summary);
-        foreach (var t in c.Topics)
+
+        var c = new MeetingNotes
         {
-            t.Title = R(t.Title);
-            t.Summary = R(t.Summary);
-            t.Points = t.Points.Select(R).ToList();
+            Title = Rn(notes.Title),
+            Summary = R(notes.Summary),
+            TemplateId = notes.TemplateId,
+            Covered = notes.Covered,
+            UpdatedAt = notes.UpdatedAt,
+            Final = notes.Final,
+            Topics = new List<NoteTopic>(notes.Topics.Count),
+            Conclusions = CloneItems(notes.Conclusions),
+            Todos = CloneItems(notes.Todos),
+            Terms = new List<NoteTerm>(notes.Terms.Count),
+        };
+        foreach (var t in notes.Topics)
+        {
+            Fishbone? fishbone = null;
             if (t.Fishbone is { } f)
             {
-                f.Question = R(f.Question);
-                foreach (var b in f.Branches)
+                fishbone = new Fishbone
                 {
-                    b.Label = R(b.Label);
-                    b.Detail = R(b.Detail);
-                }
+                    Question = R(f.Question),
+                    Branches = f.Branches.Select(b => new FishboneBranch
+                    {
+                        Label = R(b.Label),
+                        Detail = R(b.Detail),
+                        T = b.T,
+                        Support = b.Support,
+                    }).ToList(),
+                };
+            }
+            c.Topics.Add(new NoteTopic
+            {
+                Start = t.Start,
+                Title = R(t.Title),
+                Summary = R(t.Summary),
+                Points = t.Points.Select(R).ToList(),
+                PointTimes = t.PointTimes == null ? null : new List<double?>(t.PointTimes),
+                Fishbone = fishbone,
+            });
+        }
+        if (notes.Sections != null)
+        {
+            c.Sections = new List<NoteSection>(notes.Sections.Count);
+            foreach (var s in notes.Sections)
+            {
+                c.Sections.Add(new NoteSection
+                {
+                    Key = s.Key,
+                    Title = s.Title,
+                    Style = s.Style,
+                    Items = CloneItems(s.Items),
+                });
             }
         }
-        Items(c.Conclusions);
-        Items(c.Todos);
-        if (c.Sections != null) foreach (var s in c.Sections) Items(s.Items);
-        foreach (var term in c.Terms) term.Note = R(term.Note);
+        foreach (var term in notes.Terms)
+        {
+            c.Terms.Add(new NoteTerm
+            {
+                Name = term.Name,
+                Note = R(term.Note),
+                Heard = new List<string>(term.Heard),
+            });
+        }
         return c;
     }
 

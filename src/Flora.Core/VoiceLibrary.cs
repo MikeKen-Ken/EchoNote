@@ -22,6 +22,7 @@ public sealed class VoiceLibrary
     private readonly string path;
     private readonly object gate = new();
     private List<VoiceProfile> profiles = [];
+    private Exception? loadError;
 
     public event Action? Changed;
 
@@ -179,12 +180,13 @@ public sealed class VoiceLibrary
         try
         {
             if (!File.Exists(path)) return;
-            var loaded = JsonSerializer.Deserialize<List<VoiceProfile>>(File.ReadAllText(path), Json.Options);
-            if (loaded == null) return;
-            profiles = loaded.Where(p => !string.IsNullOrWhiteSpace(p.Name) && p.Embedding.Length > 0).ToList();
+            var loaded = JsonSerializer.Deserialize<List<VoiceProfile>>(File.ReadAllText(path), Json.Options)
+                ?? throw new JsonException("Missing voice profiles.");
+            profiles = loaded.Where(p => p != null && !string.IsNullOrWhiteSpace(p.Name) && p.Embedding is { Length: > 0 }).ToList();
         }
         catch (Exception ex)
         {
+            loadError = ex;
             Log.Debug($"voices: load failed ({ex.GetType().Name})");
         }
     }
@@ -192,18 +194,25 @@ public sealed class VoiceLibrary
     // A failed write cannot publish an enrollment or hide a profile that is still on disk.
     private bool SaveLocked(List<VoiceProfile> next)
     {
+        if (loadError != null)
+        {
+            Log.Debug($"voices: save blocked because load failed ({loadError.GetType().Name})");
+            return false;
+        }
+        var tmp = path + ".tmp";
         try
         {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var json = JsonSerializer.Serialize(next, Json.Options);
-            File.WriteAllText(path + ".tmp", json);
-            File.Move(path + ".tmp", path, overwrite: true);
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, path, overwrite: true);
             profiles = next;
             return true;
         }
         catch (Exception ex)
         {
+            if (File.Exists(tmp)) try { File.Delete(tmp); } catch { }
             Log.Debug($"voices: save failed ({ex.GetType().Name})");
             return false;
         }

@@ -8,6 +8,8 @@ namespace Flora;
 public static class SessionPackage
 {
     private const string EntryName = "session.json";
+    internal const int MaxZipEntries = 1024;
+    internal const long MaxSessionJsonBytes = 64L * 1024 * 1024;
 
     /// Exports a session as a `.zip` archive containing a single `session.json` entry.
     public static byte[] ExportZip(Session session)
@@ -30,6 +32,8 @@ public static class SessionPackage
         try
         {
             using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
+            if (archive.Entries.Count > MaxZipEntries)
+                throw new InvalidDataException($"Archive exceeds maximum entry count of {MaxZipEntries}.");
             var entry = archive.GetEntry(EntryName)
                 ?? archive.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/').TrimStart('/'), EntryName, StringComparison.OrdinalIgnoreCase));
             if (entry == null)
@@ -38,6 +42,8 @@ public static class SessionPackage
                 if (matches.Count == 1) entry = matches[0];
             }
             if (entry == null) throw new InvalidDataException($"Archive does not contain {EntryName}.");
+            if (entry.Length < 0 || entry.Length > MaxSessionJsonBytes)
+                throw new InvalidDataException($"Session entry exceeds maximum allowed size of {MaxSessionJsonBytes} bytes.");
             using var entryStream = entry.Open();
             return ReadJson(entryStream);
         }
@@ -59,10 +65,18 @@ public static class SessionPackage
     public static Session ReadJson(Stream jsonStream)
     {
         ArgumentNullException.ThrowIfNull(jsonStream);
+        if (jsonStream.CanSeek && jsonStream.Length - jsonStream.Position > MaxSessionJsonBytes)
+            throw new InvalidDataException($"Session JSON exceeds maximum allowed size of {MaxSessionJsonBytes} bytes.");
+
         Session? session;
         try
         {
-            session = JsonSerializer.Deserialize<Session>(jsonStream, Json.Options);
+            using var bounded = new BoundedReadStream(jsonStream, MaxSessionJsonBytes);
+            session = JsonSerializer.Deserialize<Session>(bounded, Json.Options);
+        }
+        catch (InvalidDataException)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or ArgumentNullException or NotSupportedException)
         {
@@ -71,7 +85,51 @@ public static class SessionPackage
 
         if (session == null || session.EndedAt == null || session.EndedAt < session.StartedAt || session.Lines is not { Count: > 0 } || session.Lines.Any(l => l == null))
             throw new InvalidDataException("Session must contain a completed transcript.");
+        if (session.Snapshots != null && session.Snapshots.Any(s => s == null || !MeetingSnapshot.IsValidFileName(s.FileName)))
+            throw new InvalidDataException("Session contains an invalid snapshot filename.");
         return session;
+    }
+
+    private sealed class BoundedReadStream(Stream inner, long maxBytes) : Stream
+    {
+        private long totalRead;
+
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => totalRead; set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.Length == 0) return 0;
+            var remaining = maxBytes - totalRead;
+            var allowed = remaining <= 0 ? 1 : (int)Math.Min(buffer.Length, remaining + 1);
+            var n = inner.Read(buffer[..allowed]);
+            totalRead += n;
+            if (totalRead > maxBytes)
+                throw new InvalidDataException($"Session JSON exceeds maximum allowed size of {maxBytes} bytes.");
+            return n;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.Length == 0) return 0;
+            var remaining = maxBytes - totalRead;
+            var allowed = remaining <= 0 ? 1 : (int)Math.Min(buffer.Length, remaining + 1);
+            var n = await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false);
+            totalRead += n;
+            if (totalRead > maxBytes)
+                throw new InvalidDataException($"Session JSON exceeds maximum allowed size of {maxBytes} bytes.");
+            return n;
+        }
     }
 
     /// Imports a `.zip` package or bare `.json` file into `store` under a newly generated session ID.

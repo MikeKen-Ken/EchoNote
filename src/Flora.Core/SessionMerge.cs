@@ -149,6 +149,7 @@ public sealed partial class SessionStore
             var s = sessions.FirstOrDefault(x => x.Id == id)
                 ?? throw new ArgumentException("Unknown meeting.", nameof(id));
             s.EndedAt = null;
+            s.EditVersion++;
             LiveId = s.Id;
             dirty.Add(s.Id);
             resumed = s;
@@ -226,6 +227,7 @@ public sealed partial class SessionStore
                     var lastEnd = s.StartedAt.AddSeconds(s.Lines[^1].End ?? s.Lines[^1].T);
                     if (lastEnd > s.EndedAt.Value) s.EndedAt = lastEnd;
                 }
+                s.EditVersion++;
                 dirty.Add(id);
             }
         }
@@ -244,7 +246,7 @@ public sealed partial class SessionStore
         List<Session> ordered;
         lock (gate)
         {
-            ordered = ResolveMergeSourcesLocked(sessionIds);
+            ordered = ResolveMergeSourcesLocked(sessionIds).Select(s => SnapshotLocked(s, freezeLines: true)).ToList();
         }
         var plan = BuildSpeakerMergePlan(ordered);
         var sources = ordered.Select(s => new SessionMergeSource(s.Id, s.DisplayTitle, s.StartedAt, s.EndedAt, s.Lines.Count)).ToList();
@@ -267,25 +269,25 @@ public sealed partial class SessionStore
     /// preserving real wall-clock timestamps, snapshots, user notes, and anti-collision speaker alignment.
     public Session MergeSessions(IReadOnlyList<string> sessionIds, string? title = null)
     {
-        List<Session> ordered;
+        List<(Session Live, Session Snap, long Version, Dictionary<string, string>? VoiceNames, Dictionary<string, VoiceGuess>? VoiceGuesses, Dictionary<string, float[]>? VoiceVectors)> sources;
         string? inheritedGroupId;
         bool inheritedArchived;
+        string mergedId;
 
         lock (gate)
         {
-            ordered = ResolveMergeSourcesLocked(sessionIds);
-            inheritedGroupId = organization.Sessions.GetValueOrDefault(ordered[0].Id)?.GroupId;
-            inheritedArchived = ordered.All(s => organization.Sessions.GetValueOrDefault(s.Id)?.Archived == true);
-        }
-
-        var plan = BuildSpeakerMergePlan(ordered);
-        var first = ordered[0];
-        var mergedId = first.StartedAt.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
-            + "-" + Guid.NewGuid().ToString("N")[..4];
-        lock (gate)
-        {
+            var liveOrdered = ResolveMergeSourcesLocked(sessionIds);
+            sources = liveOrdered.Select(s => (s, SnapshotLocked(s, freezeLines: true), s.EditVersion, s.VoiceNames, s.VoiceGuesses, s.VoiceVectors)).ToList();
+            inheritedGroupId = organization.Sessions.GetValueOrDefault(liveOrdered[0].Id)?.GroupId;
+            inheritedArchived = liveOrdered.All(s => organization.Sessions.GetValueOrDefault(s.Id)?.Archived == true);
+            mergedId = liveOrdered[0].StartedAt.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
+                + "-" + Guid.NewGuid().ToString("N")[..4];
             while (sessions.Any(x => x.Id == mergedId)) mergedId += "m";
         }
+
+        var ordered = sources.Select(x => x.Snap).ToList();
+        var plan = BuildSpeakerMergePlan(ordered);
+        var first = ordered[0];
 
         var cleanTitle = string.IsNullOrWhiteSpace(title) ? first.DisplayTitle : title.Trim();
         var endedAt = ordered.Max(s => (s.EndedAt ?? s.StartedAt).ToUniversalTime());
@@ -308,147 +310,174 @@ public sealed partial class SessionStore
         var userNotesParts = new List<string>();
         var snapshots = new List<MeetingSnapshot>();
         var mergedFolder = Folder(merged.Id);
-        Directory.CreateDirectory(mergedFolder);
+        var committed = false;
 
-        foreach (var src in ordered)
+        try
         {
-            var offsetSec = Math.Max(0, (src.StartedAt.ToUniversalTime() - merged.StartedAt).TotalSeconds);
-            foreach (var l in src.Lines)
+            Directory.CreateDirectory(mergedFolder);
+
+            foreach (var src in ordered)
             {
-                var lineId = !string.IsNullOrWhiteSpace(l.Id) && usedLineIds.Add(l.Id)
-                    ? l.Id
-                    : Guid.NewGuid().ToString("N")[..12];
-                usedLineIds.Add(lineId);
-                mappedLines[(src.Id, l.Id)] = lineId;
-
-                int? mappedVoice = null;
-                if (l.Speaker != "me" && l.Voice is { } v && plan.Mapping.TryGetValue((src.Id, v), out var targetV))
-                    mappedVoice = targetV;
-
-                merged.Lines.Add(new TranscriptLine
+                var offsetSec = Math.Max(0, (src.StartedAt.ToUniversalTime() - merged.StartedAt).TotalSeconds);
+                foreach (var l in src.Lines)
                 {
-                    Id = lineId,
-                    T = Math.Round(offsetSec + Math.Max(0, l.T), 2),
-                    End = l.End is { } e ? Math.Round(offsetSec + Math.Max(0, e), 2) : null,
-                    Speaker = l.Speaker,
-                    ViaMicrophone = l.ViaMicrophone, ManualSpeaker = l.ManualSpeaker, ManualText = l.ManualText,
-                    Src = l.Src,
-                    Dst = l.Dst,
-                    SrcLang = l.SrcLang,
-                    DstLang = l.DstLang,
-                    Voice = mappedVoice,
-                    Fixes = l.Fixes?.Select(f => new LineFix { From = f.From, To = f.To }).ToList(),
-                    Starred = l.Starred,
-                });
-            }
+                    var lineId = !string.IsNullOrWhiteSpace(l.Id) && usedLineIds.Add(l.Id)
+                        ? l.Id
+                        : Guid.NewGuid().ToString("N")[..12];
+                    usedLineIds.Add(lineId);
+                    mappedLines[(src.Id, l.Id)] = lineId;
 
-            if (!string.IsNullOrWhiteSpace(src.UserNotes))
-                userNotesParts.Add(TimedNote.Shift(src.UserNotes.Trim(), offsetSec));
+                    int? mappedVoice = null;
+                    if (l.Speaker != "me" && l.Voice is { } v && plan.Mapping.TryGetValue((src.Id, v), out var targetV))
+                        mappedVoice = targetV;
 
-            // Media must survive deletion of the absorbed folders, even across calendar days.
-            foreach (var media in PocketMedia.List(Path.Combine(Folder(src.Id), "pocket-media")))
-            {
-                int second = checked((int)Math.Round(offsetSec + media.Second));
-                var destination = Path.Combine(mergedFolder, "pocket-media");
-                Directory.CreateDirectory(destination);
-                File.Copy(media.Path, Path.Combine(destination, $"{second:D5}-{Guid.NewGuid():N}.{media.Kind}"));
-            }
-
-            if (src.Snapshots is { Count: > 0 })
-            {
-                var srcSnapDir = Path.Combine(Folder(src.Id), "snapshots");
-                var dstSnapDir = Path.Combine(mergedFolder, "snapshots");
-                foreach (var snap in src.Snapshots)
-                {
-                    var srcFile = Path.Combine(srcSnapDir, snap.FileName);
-                    if (!File.Exists(srcFile)) continue;
-                    Directory.CreateDirectory(dstSnapDir);
-                    var newSnapId = Guid.NewGuid().ToString("N")[..10];
-                    var ext = Path.GetExtension(snap.FileName);
-                    var newFileName = $"{newSnapId}{(string.IsNullOrEmpty(ext) ? ".png" : ext.ToLowerInvariant())}";
-                    File.Copy(srcFile, Path.Combine(dstSnapDir, newFileName), overwrite: true);
-                    snapshots.Add(new MeetingSnapshot
+                    merged.Lines.Add(new TranscriptLine
                     {
-                        Id = newSnapId,
-                        T = Math.Round(offsetSec + Math.Max(0, snap.T), 2),
-                        FileName = newFileName,
-                        Caption = snap.Caption,
-                        CreatedAt = snap.CreatedAt,
+                        Id = lineId,
+                        T = Math.Round(offsetSec + Math.Max(0, l.T), 2),
+                        End = l.End is { } e ? Math.Round(offsetSec + Math.Max(0, e), 2) : null,
+                        Speaker = l.Speaker,
+                        ViaMicrophone = l.ViaMicrophone, ManualSpeaker = l.ManualSpeaker, ManualText = l.ManualText,
+                        Src = l.Src,
+                        Dst = l.Dst,
+                        SrcLang = l.SrcLang,
+                        DstLang = l.DstLang,
+                        Voice = mappedVoice,
+                        Fixes = l.Fixes?.Select(f => new LineFix { From = f.From, To = f.To }).ToList(),
+                        Starred = l.Starred,
                     });
                 }
-            }
-        }
 
-        merged.Lines.Sort((a, b) => a.T.CompareTo(b.T));
-        if (merged.Lines.Count > 0)
-        {
-            var lastLineEnd = merged.StartedAt.AddSeconds(merged.Lines[^1].End ?? merged.Lines[^1].T);
-            if (lastLineEnd > merged.EndedAt) merged.EndedAt = lastLineEnd;
-        }
-        if (userNotesParts.Count > 0) merged.UserNotes = string.Join("\n\n---\n\n", userNotesParts);
-        if (snapshots.Count > 0) merged.Snapshots = snapshots.OrderBy(s => s.T).ToList();
+                if (!string.IsNullOrWhiteSpace(src.UserNotes))
+                    userNotesParts.Add(TimedNote.Shift(src.UserNotes.Trim(), offsetSec));
 
-        // Populate merged speaker names, AI guesses, and averaged voiceprint centroids.
-        foreach (var bucket in plan.Buckets)
-        {
-            var key = bucket.MergedVoiceId.ToString(CultureInfo.InvariantCulture);
-            if (bucket.ExplicitName != null)
-            {
-                merged.VoiceNames ??= new();
-                merged.VoiceNames[key] = bucket.ExplicitName;
-            }
-            else if (bucket.Guess != null)
-            {
-                merged.VoiceGuesses ??= new();
-                merged.VoiceGuesses[key] = bucket.Guess;
-            }
-            if (bucket.Centroid != null)
-            {
-                merged.VoiceVectors ??= new();
-                merged.VoiceVectors[key] = bucket.Centroid;
-            }
-        }
-
-        // Persist the new merged session safely to disk BEFORE removing any absorbed fragments.
-        var json = System.Text.Json.JsonSerializer.Serialize(merged, Json.Options);
-        var targetFile = Path.Combine(mergedFolder, "session.json");
-        File.WriteAllText(targetFile + ".tmp", json);
-        var sourceIds = ordered.Select(s => s.Id).ToList();
-        lock (gate)
-        {
-            if (ordered.Any(s => s.Id == LiveId || !ReferenceEquals(Get(s.Id), s)))
-                throw new InvalidOperationException("Meeting changed during merge.");
-            if (ordered.Any(s => s.TagsUnreadable)) throw new IOException("Meeting line tags unavailable for merge.");
-            SaveTags(mergedFolder, LineTags(merged));
-            MergeCoachHistory(ordered, merged, mappedLines);
-            File.Move(targetFile + ".tmp", targetFile, overwrite: true);
-            sessions.Add(merged);
-            sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
-
-            foreach (var oldId in sourceIds)
-            {
-                sessions.RemoveAll(s => s.Id == oldId);
-                dirty.Remove(oldId);
-                var oldFolder = Folder(oldId);
-                if (Directory.Exists(oldFolder))
+                // Media must survive deletion of the absorbed folders, even across calendar days.
+                var srcFolder = Folder(src.Id);
+                foreach (var media in PocketMedia.List(Path.Combine(srcFolder, "pocket-media")))
                 {
-                    try { Directory.Delete(oldFolder, true); }
-                    catch (Exception ex) { Log.Debug($"merge: cleanup failed for {oldId} ({ex.GetType().Name})"); }
+                    int second = checked((int)Math.Round(offsetSec + media.Second));
+                    var destination = Path.Combine(mergedFolder, "pocket-media");
+                    Directory.CreateDirectory(destination);
+                    File.Copy(media.Path, Path.Combine(destination, $"{second:D5}-{Guid.NewGuid():N}.{media.Kind}"));
+                }
+
+                if (src.Snapshots is { Count: > 0 })
+                {
+                    var dstSnapDir = Path.Combine(mergedFolder, "snapshots");
+                    foreach (var snap in src.Snapshots)
+                    {
+                        if (snap == null) continue;
+                        var srcFile = MeetingSnapshot.TryResolvePath(srcFolder, snap.FileName);
+                        if (srcFile == null || !File.Exists(srcFile)) continue;
+                        var ext = MeetingSnapshot.NormalizeExtension(Path.GetExtension(snap.FileName));
+                        if (ext == null) continue;
+                        Directory.CreateDirectory(dstSnapDir);
+                        var newSnapId = Guid.NewGuid().ToString("N")[..10];
+                        var newFileName = $"{newSnapId}{ext}";
+                        var dstFile = MeetingSnapshot.TryResolvePath(mergedFolder, newFileName);
+                        if (dstFile == null) continue;
+                        File.Copy(srcFile, dstFile, overwrite: true);
+                        snapshots.Add(new MeetingSnapshot
+                        {
+                            Id = newSnapId,
+                            T = Math.Round(offsetSec + Math.Max(0, snap.T), 2),
+                            FileName = newFileName,
+                            Caption = snap.Caption,
+                            CreatedAt = snap.CreatedAt,
+                        });
+                    }
                 }
             }
 
-            try
+            merged.Lines.Sort((a, b) => a.T.CompareTo(b.T));
+            if (merged.Lines.Count > 0)
             {
-                var nextOrg = CopyOrganization();
-                foreach (var oldId in sourceIds) nextOrg.Sessions.Remove(oldId);
-                if (inheritedGroupId != null || inheritedArchived)
-                    nextOrg.Sessions[merged.Id] = new OrganizationEntry(inheritedGroupId, inheritedArchived);
-                SaveOrganization(nextOrg);
+                var lastLineEnd = merged.StartedAt.AddSeconds(merged.Lines[^1].End ?? merged.Lines[^1].T);
+                if (lastLineEnd > merged.EndedAt) merged.EndedAt = lastLineEnd;
             }
-            catch (Exception ex)
+            if (userNotesParts.Count > 0) merged.UserNotes = string.Join("\n\n---\n\n", userNotesParts);
+            if (snapshots.Count > 0) merged.Snapshots = snapshots.OrderBy(s => s.T).ToList();
+
+            // Populate merged speaker names, AI guesses, and averaged voiceprint centroids.
+            foreach (var bucket in plan.Buckets)
             {
-                Log.Debug($"merge: organization update failed ({ex.GetType().Name})");
+                var key = bucket.MergedVoiceId.ToString(CultureInfo.InvariantCulture);
+                if (bucket.ExplicitName != null)
+                {
+                    merged.VoiceNames ??= new();
+                    merged.VoiceNames[key] = bucket.ExplicitName;
+                }
+                else if (bucket.Guess != null)
+                {
+                    merged.VoiceGuesses ??= new();
+                    merged.VoiceGuesses[key] = bucket.Guess;
+                }
+                if (bucket.Centroid != null)
+                {
+                    merged.VoiceVectors ??= new();
+                    merged.VoiceVectors[key] = bucket.Centroid;
+                }
             }
+
+            // Persist the new merged session safely to disk BEFORE removing any absorbed fragments.
+            var json = System.Text.Json.JsonSerializer.Serialize(merged, Json.Options);
+            var targetFile = Path.Combine(mergedFolder, "session.json");
+            File.WriteAllText(targetFile + ".tmp", json);
+            var sourceIds = ordered.Select(s => s.Id).ToList();
+            var liveSources = sources.Select(x => x.Live).ToList();
+
+            // Match established lock order (saveGate before gate) so concurrent SaveNow(oldId) cannot resurrect deleted folders.
+            lock (saveGate)
+            lock (gate)
+            {
+                if (sources.Any(x => x.Live.Id == LiveId
+                    || !ReferenceEquals(Get(x.Live.Id), x.Live)
+                    || x.Live.EditVersion != x.Version
+                    || !ReferenceEquals(x.Live.VoiceNames, x.VoiceNames)
+                    || !ReferenceEquals(x.Live.VoiceGuesses, x.VoiceGuesses)
+                    || !ReferenceEquals(x.Live.VoiceVectors, x.VoiceVectors)))
+                    throw new InvalidOperationException("Meeting changed during merge.");
+                if (liveSources.Any(s => s.TagsUnreadable)) throw new IOException("Meeting line tags unavailable for merge.");
+                SaveTags(mergedFolder, LineTags(merged));
+                MergeCoachHistory(liveSources, merged, mappedLines);
+                File.Move(targetFile + ".tmp", targetFile, overwrite: true);
+                sessions.Add(merged);
+                sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
+                committed = true;
+
+                foreach (var oldId in sourceIds)
+                {
+                    sessions.RemoveAll(s => s.Id == oldId);
+                    dirty.Remove(oldId);
+                    var oldFolder = Folder(oldId);
+                    if (Directory.Exists(oldFolder))
+                    {
+                        try { Directory.Delete(oldFolder, true); }
+                        catch (Exception ex) { Log.Debug($"merge: cleanup failed for {oldId} ({ex.GetType().Name})"); }
+                    }
+                }
+
+                try
+                {
+                    var nextOrg = CopyOrganization();
+                    foreach (var oldId in sourceIds) nextOrg.Sessions.Remove(oldId);
+                    if (inheritedGroupId != null || inheritedArchived)
+                        nextOrg.Sessions[merged.Id] = new OrganizationEntry(inheritedGroupId, inheritedArchived);
+                    SaveOrganization(nextOrg);
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug($"merge: organization update failed ({ex.GetType().Name})");
+                }
+            }
+        }
+        catch
+        {
+            if (!committed)
+            {
+                try { if (Directory.Exists(mergedFolder)) Directory.Delete(mergedFolder, true); } catch { }
+            }
+            throw;
         }
 
         Changed?.Invoke();

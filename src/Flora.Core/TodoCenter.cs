@@ -32,10 +32,12 @@ public static partial class TodoCenter
         var groupNames = store.Groups.ToDictionary(g => g.Id, g => g.Name, StringComparer.Ordinal);
         var list = new List<TodoEntry>();
 
-        foreach (var s in store.All)
+        foreach (var live in store.All)
         {
-            if (!includeArchived && store.IsArchived(s.Id)) continue;
-            if (s.Notes == null) continue;
+            if (!includeArchived && store.IsArchived(live.Id)) continue;
+            var s = store.SnapshotForSearch(live);
+            var notes = s.Notes;
+            if (notes == null) continue;
 
             var gid = store.GroupOf(s.Id);
             var gName = gid != null && groupNames.TryGetValue(gid, out var gn) ? gn : "";
@@ -43,12 +45,12 @@ public static partial class TodoCenter
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var rawItems = new List<NoteItem>();
-            if (s.Notes.Sections is { Count: > 0 } sections)
+            if (notes.Sections is { Count: > 0 } sections)
             {
                 foreach (var sec in sections)
                     if (IsTodoSection(sec)) rawItems.AddRange(sec.Items);
             }
-            rawItems.AddRange(s.Notes.Todos);
+            rawItems.AddRange(notes.Todos);
 
             foreach (var item in rawItems)
             {
@@ -186,6 +188,7 @@ public static partial class TodoCenter
              .Replace(";", "\\;")
              .Replace(",", "\\,")
              .Replace("\r\n", "\\n")
+             .Replace("\r", "\\n")
              .Replace("\n", "\\n");
 
     [GeneratedRegex(@"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})")]

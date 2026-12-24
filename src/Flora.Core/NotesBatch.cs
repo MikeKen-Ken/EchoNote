@@ -30,7 +30,7 @@ internal static class NotesBatch
             for (int pos = 0; pos < prior.Length;)
             {
                 var length = Math.Min(prior.Length - pos, capacity - label.Length);
-                if (char.IsHighSurrogate(prior[pos + length - 1])) length--;
+                if (length > 1 && pos + length < prior.Length && char.IsHighSurrogate(prior[pos + length - 1])) length--;
                 chunks.Add(label + prior.Substring(pos, length));
                 pos += length;
             }
@@ -62,7 +62,7 @@ internal static class NotesBatch
                 }
                 var count = Math.Min(room, line.Src.Length - offset);
                 // Keep UTF-16 surrogate pairs intact across requests.
-                if (count > 0 && offset + count < line.Src.Length && char.IsHighSurrogate(line.Src[offset + count - 1])) count--;
+                if (count > 1 && offset + count < line.Src.Length && char.IsHighSurrogate(line.Src[offset + count - 1])) count--;
                 buffer.Append(prefix).Append(line.Src, offset, count).Append('\n');
                 offset += count;
                 if (offset < line.Src.Length)

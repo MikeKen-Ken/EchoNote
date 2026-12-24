@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -94,12 +96,52 @@ public static class WordExport
         { Type = StyleValues.Paragraph, StyleId = id };
     }
 
-    private static Text Text(string value) => new(value) { Space = SpaceProcessingModeValues.Preserve };
+    private static Text Text(string value) => new(SanitizeXml(value)) { Space = SpaceProcessingModeValues.Preserve };
+
+    internal static string SanitizeXml(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        var clean = true;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) { i++; continue; }
+                clean = false;
+                break;
+            }
+            if (char.IsLowSurrogate(c) || !XmlConvert.IsXmlChar(c))
+            {
+                clean = false;
+                break;
+            }
+        }
+        if (clean) return value;
+
+        var sb = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                {
+                    sb.Append(c);
+                    sb.Append(value[++i]);
+                }
+                continue;
+            }
+            if (char.IsLowSurrogate(c)) continue;
+            if (XmlConvert.IsXmlChar(c)) sb.Append(c);
+        }
+        return sb.ToString();
+    }
 
     private static Run TextRun(string value)
     {
         var run = new Run();
-        var lines = value.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var lines = (value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         for (var i = 0; i < lines.Length; i++)
         {
             if (i > 0) run.Append(new Break());

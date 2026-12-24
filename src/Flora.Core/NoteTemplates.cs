@@ -203,15 +203,21 @@ public static class NoteTemplates
         return [];
     }
 
-    public static void SaveMine(List<NoteTemplate> mine)
+    public static void SaveMine(List<NoteTemplate> mine) => SaveMine(mine, File);
+
+    internal static void SaveMine(List<NoteTemplate> mine, string filePath)
     {
+        var tmp = $"{filePath}.{Guid.NewGuid():N}.tmp";
         try
         {
-            Directory.CreateDirectory(Paths.Roaming);
-            System.IO.File.WriteAllText(File, JsonSerializer.Serialize(mine.Where(t => !t.BuiltIn).ToList(), Json.Options));
+            var dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            System.IO.File.WriteAllText(tmp, JsonSerializer.Serialize(mine.Where(t => !t.BuiltIn).ToList(), Json.Options));
+            System.IO.File.Move(tmp, filePath, overwrite: true);
         }
         catch
         {
+            try { System.IO.File.Delete(tmp); } catch { }
             Log.Debug("templates: save failed");
         }
     }

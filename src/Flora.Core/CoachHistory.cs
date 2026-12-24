@@ -111,7 +111,7 @@ public sealed partial class SessionStore
 
     private sealed class CoachJournal
     {
-        private readonly string file, favoritesFile;
+        private readonly string folder, file, favoritesFile;
         private readonly List<CoachEntry> entries = [];
         private FrozenSet<string> favorites = FrozenSet<string>.Empty;
         private int saved;
@@ -120,6 +120,7 @@ public sealed partial class SessionStore
 
         public CoachJournal(string folder)
         {
+            this.folder = folder;
             file = Path.Combine(folder, "coach-history.jsonl");
             favoritesFile = Path.Combine(folder, "coach-favorites.json");
             Load();
@@ -159,7 +160,7 @@ public sealed partial class SessionStore
                     catch (JsonException) { partial = true; }
                 }
             }
-            catch (FileNotFoundException) { }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
             catch (Exception e) when (DataError(e)) { partial = true; }
             try
             {
@@ -168,7 +169,7 @@ public sealed partial class SessionStore
                 favorites = values.ToFrozenSet(StringComparer.Ordinal);
                 if (!favorites.IsSubsetOf(keys)) partial = true;
             }
-            catch (FileNotFoundException) { }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
             catch (Exception e) when (DataError(e)) { favoritesUnreadable = true; }
             saved = entries.Count;
             Publish();
@@ -180,6 +181,7 @@ public sealed partial class SessionStore
                 entries.Add(entry with { Id = Guid.NewGuid().ToString("N") });
             try
             {
+                if (saved < entries.Count) Directory.CreateDirectory(folder);
                 while (saved < entries.Count)
                 {
                     // Separate a truncated last line from the next successful write.
@@ -210,6 +212,7 @@ public sealed partial class SessionStore
 
         private void SaveFavorites(IEnumerable<string> keys)
         {
+            Directory.CreateDirectory(folder);
             File.WriteAllBytes(favoritesFile + ".tmp", JsonSerializer.SerializeToUtf8Bytes(keys.Order().ToArray()));
             File.Move(favoritesFile + ".tmp", favoritesFile, true);
         }
@@ -218,6 +221,7 @@ public sealed partial class SessionStore
         public void Import(List<CoachEntry> items, HashSet<string> stars)
         {
             if (items.Count == 0) return;
+            Directory.CreateDirectory(folder);
             File.WriteAllLines(file, items.OrderBy(e => e.At).Select(e => JsonSerializer.Serialize(e, Json.Options)));
             if (stars.Count > 0) SaveFavorites(stars);
         }

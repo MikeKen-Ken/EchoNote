@@ -73,6 +73,7 @@ public sealed class Glossary
     private Dictionary<string, List<string>> scopes = [];
     /// Correctors per template id ("" when none is known), built on first use.
     private readonly Dictionary<string, TermFixer> fixers = [];
+    private Exception? loadError;
     public event Action? Changed;
 
     /// The template of the meeting being heard now (the app sets it); groups limited to other
@@ -97,6 +98,7 @@ public sealed class Glossary
     {
         lock (gate)
         {
+            if (loadError != null) return;
             var list = templateIds.Distinct().ToList();
             if (list.Count == 0) scopes.Remove(group); else scopes[group] = list;
             Commit();
@@ -126,19 +128,36 @@ public sealed class Glossary
         try
         {
             if (File.Exists(path))
-                terms = JsonSerializer.Deserialize<List<GlossaryTerm>>(File.ReadAllText(path), Json.Options) ?? [];
+            {
+                var loadedTerms = JsonSerializer.Deserialize<List<GlossaryTerm>>(File.ReadAllText(path), Json.Options)
+                    ?? throw new JsonException("Missing glossary terms.");
+                if (loadedTerms.Any(t => t == null))
+                    throw new JsonException("Invalid glossary term.");
+                terms = loadedTerms;
+            }
             if (File.Exists(ScopesPath))
-                scopes = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(ScopesPath), Json.Options) ?? [];
+            {
+                var loadedScopes = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(ScopesPath), Json.Options)
+                    ?? throw new JsonException("Missing glossary scopes.");
+                scopes = loadedScopes;
+            }
         }
         catch (Exception e)
         {
+            loadError = e;
             Log.Debug($"glossary: can't read {e.Message}");
             terms = [];
+            scopes = [];
         }
     }
 
     private void Commit()
     {
+        if (loadError != null)
+        {
+            Log.Debug($"glossary: save blocked because load failed ({loadError.GetType().Name})");
+            return;
+        }
         fixers.Clear();
         try
         {
@@ -153,9 +172,16 @@ public sealed class Glossary
 
     private static void Write(string file, string json)
     {
-        var tmp = file + ".tmp";
-        File.WriteAllText(tmp, json);
-        File.Move(tmp, file, true);
+        var tmp = $"{file}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, file, true);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
     }
 
     /// Adds or replaces a term (by id; a new term with the same text merges into the old one).
@@ -167,6 +193,7 @@ public sealed class Glossary
         if (term.Text.Length == 0) return;
         lock (gate)
         {
+            if (loadError != null) return;
             var at = terms.FindIndex(t => t.Id == term.Id);
             if (at < 0) at = terms.FindIndex(t => t.Text == term.Text);
             if (at >= 0) { term.Id = terms[at].Id; terms[at] = term; }
@@ -185,6 +212,7 @@ public sealed class Glossary
         var heard = misheard.Select(m => m.Trim()).Where(m => m.Length > 0 && m != text).Distinct().ToList();
         lock (gate)
         {
+            if (loadError != null) return;
             var known = terms.FirstOrDefault(t => t.Text == text);
             if (known == null) terms.Add(new GlossaryTerm { Text = text, Misheard = heard, Note = note.Trim() });
             else
@@ -211,6 +239,7 @@ public sealed class Glossary
     {
         lock (gate)
         {
+            if (loadError != null) return;
             if (terms.RemoveAll(t => t.Id == id) == 0) return;
             Commit();
         }
@@ -234,6 +263,7 @@ public sealed class Glossary
     {
         lock (gate)
         {
+            if (loadError != null) return;
             terms = syncedTerms.Select(t => t.Clone()).Where(t => !string.IsNullOrWhiteSpace(t.Text)).ToList();
             scopes = syncedScopes.ToDictionary(kv => kv.Key, kv => kv.Value.Distinct().ToList());
             Commit();
@@ -341,6 +371,7 @@ public sealed class Glossary
         int added = 0, updated = 0;
         lock (gate)
         {
+            if (loadError != null) return (0, 0);
             foreach (var raw in text.Split('\n'))
             {
                 var line = raw.TrimEnd('\r').Trim();
@@ -384,42 +415,70 @@ public sealed record TermFix(string From, string To, int At);
 /// speakers and recognizers blur Mandarin (z/zh, c/ch, s/sh, n/l, -n/-ng).
 public sealed class TermFixer
 {
-    private sealed record Rule(string From, string To);
-    private readonly List<Rule> exact;          // longest first
-    private readonly List<(string Text, string[][] Sounds, bool Loose)> alike;   // longest first
+    private sealed record Rule(string From, string To, bool Latin);
+    private readonly Dictionary<char, List<Rule>> exactByFirst;   // each bucket longest first
+    private readonly List<(string Text, Pinyin.CharSound[] Sounds, bool Loose)> alike;   // longest first
 
     public TermFixer(IEnumerable<GlossaryTerm> terms)
     {
         var on = terms.Where(t => t.Enabled && t.Text.Trim().Length > 0).ToList();
-        exact = on.SelectMany(t => t.Misheard.Where(m => m.Length > 0 && m != t.Text).Select(m => new Rule(m, t.Text))
+        var exact = on.SelectMany(t => t.Misheard.Where(m => m.Length > 0 && m != t.Text).Select(m => new Rule(m, t.Text, IsLatin(m)))
                     // A Latin term in another case ("kubernetes", "KUBERNETES") is still that term.
-                    .Concat(IsLatin(t.Text) ? [new Rule(t.Text, t.Text)] : []))
+                    .Concat(IsLatin(t.Text) ? [new Rule(t.Text, t.Text, true)] : []))
             .OrderByDescending(r => r.From.Length).ToList();
+        exactByFirst = new Dictionary<char, List<Rule>>();
+        foreach (var r in exact)
+        {
+            var key = char.ToUpperInvariant(r.From[0]);
+            if (!exactByFirst.TryGetValue(key, out var bucket)) exactByFirst[key] = bucket = [];
+            bucket.Add(r);
+        }
         alike = on.Where(t => !t.ExactOnly && t.Text.Length >= 2 && t.Text.All(Pinyin.IsHan))
-            .Select(t => (t.Text, t.Text.Select(c => Pinyin.Of(c)).ToArray(), t.Text.Length >= 3))
-            .Where(x => x.Item2.All(s => s.Length > 0))
+            .Select(t => (t.Text, t.Text.Select(Pinyin.SoundOf).ToArray(), t.Text.Length >= 3))
+            .Where(x => x.Item2.All(s => s.Exact.Length > 0))
             .OrderByDescending(x => x.Text.Length).ToList();
-        spellings = on.Select(t => t.Text).ToHashSet();
+        spellings = on.Select(t => t.Text).ToHashSet(StringComparer.Ordinal);
     }
 
     private readonly HashSet<string> spellings;
 
-    public static bool IsLatin(string s) => s.Any(char.IsAsciiLetter) && !s.Any(Pinyin.IsHan);
+    public static bool IsLatin(string s)
+    {
+        var hasAscii = false;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (Pinyin.IsHan(c)) return false;
+            if (char.IsAsciiLetter(c)) hasAscii = true;
+        }
+        return hasAscii;
+    }
+
+    private static Pinyin.CharSound[] BuildSounds(string text)
+    {
+        var sounds = new Pinyin.CharSound[text.Length];
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            sounds[i] = Pinyin.IsHan(c) ? Pinyin.SoundOf(c) : Pinyin.EmptySound;
+        }
+        return sounds;
+    }
 
     public (string Text, IReadOnlyList<TermFix> Fixes) Fix(string text)
     {
-        if (text.Length == 0 || (exact.Count == 0 && alike.Count == 0)) return (text, []);
-        var sounds = text.Select(c => Pinyin.IsHan(c) ? Pinyin.Of(c) : []).ToArray();
+        if (text.Length == 0 || (exactByFirst.Count == 0 && alike.Count == 0)) return (text, []);
+        var sounds = alike.Count > 0 ? BuildSounds(text) : null;
         var sb = new StringBuilder(text.Length + 8);
         var fixes = new List<TermFix>();
         var i = 0;
         while (i < text.Length)
         {
-            var hit = Exact(text, i) ?? Alike(text, sounds, i);
+            var hit = Exact(text, i) ?? (sounds != null ? Alike(text, sounds, i) : null);
             if (hit is { } h)
             {
-                var from = text.Substring(i, h.Length);
-                if (from != h.To) fixes.Add(new TermFix(from, h.To, sb.Length));
+                if (!text.AsSpan(i, h.Length).SequenceEqual(h.To.AsSpan()))
+                    fixes.Add(new TermFix(text.Substring(i, h.Length), h.To, sb.Length));
                 sb.Append(h.To);
                 i += h.Length;
                 continue;
@@ -436,26 +495,33 @@ public sealed class TermFixer
     {
         var found = new List<(string, string)>();
         if (alike.Count == 0 || text.Length == 0) return found;
-        var sounds = text.Select(c => Pinyin.IsHan(c) ? Pinyin.Of(c) : []).ToArray();
+        var sounds = BuildSounds(text);
+        var seen = new HashSet<(string, string)>();
         foreach (var (term, termSounds, _) in alike)
         {
             var n = term.Length;
             for (var i = 0; i + n <= text.Length; i++)
             {
-                var window = text.Substring(i, n);
-                if (window == term || spellings.Contains(window)) continue;
+                if (sounds[i].Exact.Length == 0) continue;
                 // Per character: alike (loosely the same sound), near (same initial or final), or off.
                 int alikeCount = 0, near = 0, off = 0;
                 for (var k = 0; k < n; k++)
                 {
-                    if (sounds[i + k].Length == 0) { off = 9; break; }
-                    if (Pinyin.Alike(sounds[i + k], termSounds[k], true)) alikeCount++;
-                    else if (Pinyin.Near(sounds[i + k], termSounds[k])) near++;
-                    else off++;
+                    ref readonly var ch = ref sounds[i + k];
+                    if (ch.Exact.Length == 0) { off = 9; break; }
+                    if (Pinyin.Alike(in ch, in termSounds[k], true)) alikeCount++;
+                    else if (Pinyin.Near(in ch, in termSounds[k]))
+                    {
+                        if (++near > 1) break;
+                    }
+                    else { off = 1; break; }
                 }
                 // Every character at least near, and at most one of them only near.
-                var close = off == 0 && near <= 1 && alikeCount >= 1;
-                if (close && !found.Contains((window, term))) found.Add((window, term));
+                if (off != 0 || near > 1 || alikeCount < 1) continue;
+                if (text.AsSpan(i, n).SequenceEqual(term.AsSpan())) continue;
+                var window = text.Substring(i, n);
+                if (spellings.Contains(window)) continue;
+                if (seen.Add((window, term))) found.Add((window, term));
             }
         }
         return found;
@@ -463,10 +529,12 @@ public sealed class TermFixer
 
     private (int Length, string To)? Exact(string text, int i)
     {
-        foreach (var r in exact)
+        if (!exactByFirst.TryGetValue(char.ToUpperInvariant(text[i]), out var bucket)) return null;
+        for (var idx = 0; idx < bucket.Count; idx++)
         {
+            var r = bucket[idx];
             if (i + r.From.Length > text.Length) continue;
-            if (IsLatin(r.From))
+            if (r.Latin)
             {
                 if (string.Compare(text, i, r.From, 0, r.From.Length, StringComparison.OrdinalIgnoreCase) != 0) continue;
                 // Whole words only: "API" inside "rapid" or "APIs" is not the term.
@@ -480,20 +548,31 @@ public sealed class TermFixer
         return null;
     }
 
-    private (int Length, string To)? Alike(string text, string[][] sounds, int i)
+    private (int Length, string To)? Alike(string text, Pinyin.CharSound[] sounds, int i)
     {
-        foreach (var (term, termSounds, loose) in alike)
+        ref readonly var first = ref sounds[i];
+        if (first.Exact.Length == 0) return null;
+        for (var idx = 0; idx < alike.Count; idx++)
         {
+            var (term, termSounds, loose) = alike[idx];
             var n = term.Length;
             if (i + n > text.Length) continue;
-            var window = text.Substring(i, n);
-            if (window == term) return (n, term);
-            // Another term of the user's, written right: leave it.
-            if (spellings.Contains(window)) continue;
+            if (!Pinyin.Alike(in first, in termSounds[0], loose)) continue;
             var ok = true;
-            for (var k = 0; k < n && ok; k++)
-                ok = sounds[i + k].Length > 0 && Pinyin.Alike(sounds[i + k], termSounds[k], loose);
-            if (ok) return (n, term);
+            for (var k = 1; k < n; k++)
+            {
+                ref readonly var ch = ref sounds[i + k];
+                if (ch.Exact.Length == 0 || !Pinyin.Alike(in ch, in termSounds[k], loose))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            if (text.AsSpan(i, n).SequenceEqual(term.AsSpan())) return (n, term);
+            // Another term of the user's, written right: leave it.
+            if (spellings.Contains(text.Substring(i, n))) continue;
+            return (n, term);
         }
         return null;
     }
@@ -502,20 +581,49 @@ public sealed class TermFixer
 /// Toneless pinyin for Chinese characters (mozillazg/pinyin-data, MIT), loaded on first use.
 public static class Pinyin
 {
-    private static readonly Lazy<Dictionary<char, string[]>> Table = new(Load);
+    internal readonly record struct CharSound(string[] Exact, string[] Loose, string FirstLooseInitial);
+    internal static readonly CharSound EmptySound = new([], [], "");
+
+    private static readonly Lazy<Dictionary<char, CharSound>> Table = new(Load);
 
     public static bool IsHan(char c) => c is >= '㐀' and <= '䶿' or >= '一' and <= '鿿';
 
     /// All readings of a character, most common first; empty when not a known character.
-    public static string[] Of(char c) => Table.Value.TryGetValue(c, out var r) ? r : [];
+    public static string[] Of(char c) => Table.Value.TryGetValue(c, out var r) ? r.Exact : [];
+
+    internal static CharSound SoundOf(char c) => Table.Value.TryGetValue(c, out var r) ? r : EmptySound;
+
+    internal static bool Alike(in CharSound a, in CharSound b, bool loose)
+    {
+        var xs = loose ? a.Loose : a.Exact;
+        var ys = loose ? b.Loose : b.Exact;
+        for (var i = 0; i < xs.Length; i++)
+        {
+            var x = xs[i];
+            for (var j = 0; j < ys.Length; j++)
+                if (string.Equals(x, ys[j], StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    internal static bool Near(in CharSound a, in CharSound b) =>
+        a.FirstLooseInitial.Length > 0 && string.Equals(a.FirstLooseInitial, b.FirstLooseInitial, StringComparison.Ordinal);
 
     /// Whether any reading of one matches any reading of the other; `loose` forgives the
     /// common blurs (zh/z ch/c sh/s, l/n, -ng/-n).
     public static bool Alike(string[] a, string[] b, bool loose)
     {
-        foreach (var x in a)
-            foreach (var y in b)
-                if (x == y || (loose && Loose(x) == Loose(y))) return true;
+        for (var i = 0; i < a.Length; i++)
+        {
+            var x = a[i];
+            var lx = loose ? Loose(x) : null;
+            for (var j = 0; j < b.Length; j++)
+            {
+                var y = b[j];
+                if (string.Equals(x, y, StringComparison.Ordinal) || (loose && string.Equals(lx, Loose(y), StringComparison.Ordinal)))
+                    return true;
+            }
+        }
         return false;
     }
 
@@ -549,14 +657,22 @@ public static class Pinyin
         return s;
     }
 
-    private static Dictionary<char, string[]> Load()
+    private static Dictionary<char, CharSound> Load()
     {
-        var d = new Dictionary<char, string[]>(30000);
+        var d = new Dictionary<char, CharSound>(30000);
         using var stream = typeof(Pinyin).Assembly.GetManifestResourceStream("Flora.pinyin.txt");
         if (stream == null) return d;
         using var reader = new StreamReader(stream, Encoding.UTF8);
         while (reader.ReadLine() is { } line)
-            if (line.Length > 1) d[line[0]] = line[1..].Split(',');
+        {
+            if (line.Length <= 1) continue;
+            var exact = line[1..].Split(',');
+            var loose = exact.Length == 1
+                ? [Loose(exact[0])]
+                : exact.Select(Loose).Distinct(StringComparer.Ordinal).ToArray();
+            var initial = exact.Length > 0 ? Split(loose[0]).Initial : "";
+            d[line[0]] = new CharSound(exact, loose, initial);
+        }
         return d;
     }
 }
@@ -631,7 +747,10 @@ public static class GlossaryAiCheck
                 .Where(o => o.Start <= j1 && j2 <= o.End).OrderBy(o => o.End - o.Start).FirstOrDefault();
             if (hit.Term == null) return null;
             // What was heard: the changed part plus the unchanged characters of the term around it.
-            var from = before.Substring(i1 - (j1 - hit.Start), (i2 - i1) + (j1 - hit.Start) + (hit.End - j2));
+            var start = i1 - (j1 - hit.Start);
+            var len = (i2 - i1) + (j1 - hit.Start) + (hit.End - j2);
+            if (start < 0 || len < 0 || start + len > before.Length) return null;
+            var from = before.Substring(start, len);
             // A word for a word: dropping or adding words around the term is not a correction.
             if (Math.Abs(from.Length - hit.Term.Length) > 1) return null;
             if (!fixes.Any(f => f.From == from && f.To == hit.Term)) fixes.Add(new LineFix { From = from, To = hit.Term });

@@ -148,10 +148,14 @@ public sealed class MeetingVoices
     /// `prints`: each line's voiceprint (null: none) and its length in seconds.
     public static MeetingVoices Group(IReadOnlyList<(float[]? Print, double Seconds)> prints)
     {
-        var used = Enumerable.Range(0, prints.Count).Where(i => prints[i].Print != null && prints[i].Seconds >= MinLine).ToList();
+        var used = Enumerable.Range(0, prints.Count)
+            .Where(i => IsValidVector(prints[i].Print) && double.IsFinite(prints[i].Seconds) && prints[i].Seconds >= MinLine)
+            .ToList();
+        if (used.Count == 0) return new MeetingVoices([]);
+        var dim = prints[used[0]].Print!.Length;
+        used = used.Where(i => prints[i].Print!.Length == dim).ToList();
         if (used.Count == 0) return new MeetingVoices([]);
         var groups = AverageLink(used.Select(i => Unit(prints[i].Print!)).ToList(), MinSimilarity);
-        var dim = prints[used[0]].Print!.Length;
         var sums = new Dictionary<int, (float[] Sum, double Seconds)>();
         for (var j = 0; j < used.Count; j++)
         {
@@ -172,12 +176,15 @@ public sealed class MeetingVoices
     /// The group `v` clearly sounds like: at least `minSim` alike and `margin` ahead of the next.
     public int? Nearest(float[] v, float minSim, float margin)
     {
+        if (!IsValidVector(v)) return null;
         var u = Unit(v);
         int best = -1;
         float bestSim = -2, second = -2;
         for (var i = 0; i < centroids.Count; i++)
         {
+            if (centroids[i].Length != u.Length) continue;
             var sim = Dot(u, centroids[i]);
+            if (!float.IsFinite(sim)) continue;
             if (sim > bestSim) { second = bestSim; bestSim = sim; best = i; }
             else if (sim > second) second = sim;
         }
@@ -199,7 +206,7 @@ public sealed class MeetingVoices
         // Active groups still able to merge; a group whose closest is below minSim never will
         // (average linkage is reducible: merging others can't bring them closer to it).
         var active = new HashSet<int>(Enumerable.Range(0, n));
-        float Sim(int a, int b) => Dot(sum[a], sum[b]) / (size[a] * (float)size[b]);
+        float Sim(int a, int b) => sum[a].Length != sum[b].Length ? float.NaN : Dot(sum[a], sum[b]) / (size[a] * (float)size[b]);
         var chain = new List<int>();
         while (active.Count > 1)
         {
@@ -212,12 +219,19 @@ public sealed class MeetingVoices
             {
                 if (g == top) continue;
                 var s = Sim(top, g);
+                if (!float.IsFinite(s)) continue;
                 // Ties go to the one before it on the chain, else the lower number: no cycles.
                 if (s > bestSim || (s == bestSim && (g == prev || (nearest != prev && g < nearest))))
                 {
                     bestSim = s;
                     nearest = g;
                 }
+            }
+            if (nearest < 0)
+            {
+                chain.RemoveAt(chain.Count - 1);
+                active.Remove(top);
+                continue;
             }
             if (nearest == prev)
             {
@@ -242,6 +256,18 @@ public sealed class MeetingVoices
         return Enumerable.Range(0, n).Select(i => numbers.TryGetValue(Root(i), out var g) ? g : numbers[Root(i)] = numbers.Count).ToArray();
     }
 
+    private static bool IsValidVector(float[]? v)
+    {
+        if (v == null || v.Length == 0) return false;
+        double sq = 0;
+        for (var k = 0; k < v.Length; k++)
+        {
+            if (!float.IsFinite(v[k])) return false;
+            sq += (double)v[k] * v[k];
+        }
+        return double.IsFinite(sq) && sq > 1e-12;
+    }
+
     private static float Dot(float[] a, float[] b)
     {
         float d = 0;
@@ -251,8 +277,17 @@ public sealed class MeetingVoices
 
     private static float[] Unit(float[] v)
     {
-        var norm = MathF.Sqrt(Dot(v, v));
-        return norm <= 0 ? (float[])v.Clone() : v.Select(x => x / norm).ToArray();
+        double sq = 0;
+        for (var k = 0; k < v.Length; k++)
+        {
+            if (!float.IsFinite(v[k])) return new float[v.Length];
+            sq += (double)v[k] * v[k];
+        }
+        if (!double.IsFinite(sq) || sq <= 0) return new float[v.Length];
+        var norm = (float)Math.Sqrt(sq);
+        var res = new float[v.Length];
+        for (var k = 0; k < v.Length; k++) res[k] = v[k] / norm;
+        return res;
     }
 }
 

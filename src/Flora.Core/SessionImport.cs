@@ -12,6 +12,7 @@ public sealed partial class SessionStore
             throw new ArgumentException("A completed transcript is required", nameof(session));
         // Copy before publishing so the decoder cannot keep changing the saved record.
         var copy = JsonSerializer.Deserialize<Session>(JsonSerializer.Serialize(session, Json.Options), Json.Options)!;
+        MeetingSnapshot.Sanitize(copy);
         copy.Id = receipt.ToString("N");
         var folder = Folder(copy.Id);
         var file = Path.Combine(folder, "session.json");

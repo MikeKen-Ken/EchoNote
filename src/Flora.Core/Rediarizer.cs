@@ -63,7 +63,7 @@ public static class Rediarizer
             map[f] = live;
             used.Add(live);
         }
-        var next = Math.Max(lines.Max(l => l.Voice ?? -1), used.DefaultIfEmpty(-1).Max()) + 1;
+        var next = Math.Max(lines.Select(l => l.Voice ?? -1).DefaultIfEmpty(-1).Max(), used.DefaultIfEmpty(-1).Max()) + 1;
         foreach (var f in found.Values.Distinct().OrderBy(x => x))
             if (!map.ContainsKey(f)) map[f] = next++;
         var voices = found.ToDictionary(kv => kv.Key, kv => map[kv.Value]);
