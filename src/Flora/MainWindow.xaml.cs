@@ -266,7 +266,7 @@ public partial class MainWindow : Window
         SearchHint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (liveOnly && !treeDirty && treeGroups.Count > 0 && q.Length == 0 && treeQuery.Length == 0 &&
             treeScope == archiveScope && model.LiveSessionId is { } liveId &&
-            model.Store.All.Count == lastSessionCount && model.Store.Get(liveId) is { } liveSession)
+            model.Store.All.Count == lastSessionCount && model.Store.Snapshot(liveId) is { } liveSession)
         {
             var liveRow = treeGroups.SelectMany(g => g.Children).FirstOrDefault(r => r.Id == liveId);
             if (liveRow != null)
@@ -275,7 +275,7 @@ public partial class MainWindow : Window
                 var stamp = liveSession.StartedAt.ToLocalTime();
                 liveRow.Title = (mark.Favorite ? "★ " : "") + "● " + DisplayTitle(liveSession);
                 liveRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(liveSession), liveSession.Lines.Count);
-                if (selected == liveId) ShowDetail(liveId);
+                if (selected != null && !IsChat(selected)) ShowDetail(selected);
                 return;
             }
         }

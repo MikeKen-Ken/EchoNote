@@ -14,7 +14,7 @@ public partial class SubtitleWindow : Window
     private readonly Action<string> onLineChanged;
     private readonly Action onStoreChanged;
     private MeetingController.Subtitle? lastSubtitle;
-    private (string? LineId, bool Live, int SpeakerRev)? lastBadgeKey;
+    private (string? LineId, bool Live, int SpeakerRev, string Lang)? lastBadgeKey;
     private (double FontSize, bool TranslationOn)? lastFitKey;
     private int speakerRev;
     private bool closed;
@@ -43,11 +43,8 @@ public partial class SubtitleWindow : Window
             lastSubtitle = null;
             if (!model.IsPaused) Idle();
         };
-        SourceText.SizeChanged += (_, _) =>
-        {
-            var next = SourceText.ActualHeight > SourceBox.Height + 1 ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-            if (SourceText.VerticalAlignment != next) SourceText.VerticalAlignment = next;
-        };
+        SourceText.SizeChanged += (_, _) => AlignSourceText();
+        SourceBox.SizeChanged += (_, _) => AlignSourceText();
         onLineChanged = _ =>
         {
             if (closed) return;
@@ -147,18 +144,24 @@ public partial class SubtitleWindow : Window
         ApplySpeakerBadge(s);
     }
 
+    private void AlignSourceText()
+    {
+        var next = SourceText.ActualHeight > SourceBox.Height + 1 ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        if (SourceText.VerticalAlignment != next) SourceText.VerticalAlignment = next;
+    }
+
     private void ApplySpeakerBadge(MeetingController.Subtitle s)
     {
-        var key = (s.LineId, s.Live, speakerRev);
+        var key = (s.LineId, s.Live, speakerRev, L.Language);
         if (lastBadgeKey == key) return;
         lastBadgeKey = key;
-        var (who, number) = model.SpeakerOf(s.LineId);
+        var (_, number) = model.SpeakerOf(s.LineId);
         var accent = number is { } n ? Theme.Speaker(n) : Theme.Primary;
         WhoBadge.Background = Theme.NightRaised;
         WhoBadge.BorderBrush = accent;
         WhoDot.Fill = accent;
         WhoText.Foreground = Theme.NightText;
-        UiText.Set(WhoText, "Text", () => who);
+        UiText.Set(WhoText, "Text", () => model.SpeakerOf(s.LineId).Who);
         UiText.Set(StatusText, "Text", () => s.Live ? L.T("正在说") : "");
         Bar.BorderBrush = accent;
     }
@@ -202,6 +205,7 @@ public partial class SubtitleWindow : Window
         SourceText.LineHeight = Math.Round(source * 1.4);
         // With no translation the original is all there is: give it a third line.
         SourceBox.Height = SourceText.LineHeight * (translateOn ? 2 : 3);
+        AlignSourceText();
     }
 
     public void ApplyCapturable()

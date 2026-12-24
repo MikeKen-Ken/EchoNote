@@ -469,12 +469,24 @@ public partial class LiveMeetingPanel : UserControl
         FollowLatest.Visibility = model.IsListening ? Visibility.Visible : Visibility.Collapsed;
         var scroll = TryGetLinesScroll();
         if (scroll == null) return true;
+        if (at >= 0 && FindChild<VirtualizingStackPanel>(LinesList) is { } panel)
+            panel.BringIndexIntoViewPublic(at);
         scroll.UpdateLayout();
         if (LinesList.ItemContainerGenerator.ContainerFromIndex(at) is FrameworkElement row)
             row.BringIntoView(new Rect(0, 0, row.ActualWidth, Math.Min(row.ActualHeight, scroll.ViewportHeight)));
-        else if (at >= 0)
-            scroll.ScrollToVerticalOffset(Math.Max(0, at));
         return true;
+    }
+
+    private static T? FindChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            if (FindChild<T>(child) is { } nested) return nested;
+        }
+        return null;
     }
 
     private void FollowLatest_Click(object sender, RoutedEventArgs e)
