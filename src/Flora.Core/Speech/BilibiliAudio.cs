@@ -28,6 +28,7 @@ public static class BilibiliAudio
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private const string DefaultReferer = "https://www.bilibili.com/";
     private const int MaxRedirects = 5;
+    private const int MaxApiJsonBytes = 4 * 1024 * 1024;
     private const long MaxDownloadBytes = 512L * 1024 * 1024;
     private static readonly TimeSpan WbiKeyTtl = TimeSpan.FromMinutes(30);
 
@@ -62,10 +63,10 @@ public static class BilibiliAudio
     private static readonly HttpClient SharedClient = CreateClient(useProxy: true);
     private static readonly HttpClient DirectClient = CreateClient(useProxy: false);
 
+    private sealed record WbiAuthCache(string Buvid3, string MixinKey, DateTimeOffset ExpiresAt);
+
     private static readonly SemaphoreSlim AuthGate = new(1, 1);
-    private static string? cachedBuvid3;
-    private static string? cachedMixinKey;
-    private static DateTimeOffset cachedMixinKeyExpires = DateTimeOffset.MinValue;
+    private static volatile WbiAuthCache? authCache;
 
     private static HttpClient CreateClient(bool useProxy)
     {
@@ -245,7 +246,8 @@ public static class BilibiliAudio
         if (viewCode != 0)
             throw MapApiError(viewCode);
 
-        var data = viewDoc.RootElement.GetProperty("data");
+        if (!viewDoc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            throw new BilibiliAudioException(L.T("B 站视频解析失败，请稍后重试"));
         var bvid = GetString(data, "bvid") ?? reference.Bvid ?? "";
         var baseTitle = GetString(data, "title") ?? "Bilibili";
         var cid = GetInt64(data, "cid", 0);
@@ -302,7 +304,8 @@ public static class BilibiliAudio
         if (playCode != 0)
             throw MapApiError(playCode);
 
-        var playData = playDoc.RootElement.GetProperty("data");
+        if (!playDoc.RootElement.TryGetProperty("data", out var playData) || playData.ValueKind != JsonValueKind.Object)
+            throw new BilibiliAudioException(L.T("B 站视频解析失败，请稍后重试"));
         var (candidates, extension) = ExtractAudioStreamUrls(playData);
         if (candidates.Count == 0)
             throw new BilibiliAudioException(L.T("该 B 站视频需要登录、大会员或地区限制，暂不支持导入"));
@@ -390,32 +393,30 @@ public static class BilibiliAudio
         bool useCache,
         CancellationToken token)
     {
-        if (useCache
-            && !string.IsNullOrEmpty(cachedBuvid3)
-            && !string.IsNullOrEmpty(cachedMixinKey)
-            && DateTimeOffset.UtcNow < cachedMixinKeyExpires)
+        if (useCache)
         {
-            return (cachedBuvid3, cachedMixinKey);
+            var cached = authCache;
+            if (cached != null && DateTimeOffset.UtcNow < cached.ExpiresAt)
+                return (cached.Buvid3, cached.MixinKey);
         }
 
         await AuthGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (useCache
-                && !string.IsNullOrEmpty(cachedBuvid3)
-                && !string.IsNullOrEmpty(cachedMixinKey)
-                && DateTimeOffset.UtcNow < cachedMixinKeyExpires)
+            if (useCache)
             {
-                return (cachedBuvid3, cachedMixinKey);
+                var cached = authCache;
+                if (cached != null && DateTimeOffset.UtcNow < cached.ExpiresAt)
+                    return (cached.Buvid3, cached.MixinKey);
             }
 
-            var buvid3 = useCache ? cachedBuvid3 : null;
+            var buvid3 = useCache ? authCache?.Buvid3 : null;
             if (string.IsNullOrEmpty(buvid3))
             {
                 try
                 {
                     using var spiDoc = await GetApiJsonAsync(http, $"{apiRoot}/x/frontend/finger/spi", buvid3: null, DefaultReferer, token).ConfigureAwait(false);
-                    if (spiDoc.RootElement.TryGetProperty("data", out var spiData))
+                    if (spiDoc.RootElement.TryGetProperty("data", out var spiData) && spiData.ValueKind == JsonValueKind.Object)
                         buvid3 = GetString(spiData, "b_3");
                 }
                 catch (HttpPreconditionFailedException)
@@ -432,7 +433,9 @@ public static class BilibiliAudio
 
             using var navDoc = await GetApiJsonAsync(http, $"{apiRoot}/x/web-interface/nav", buvid3, DefaultReferer, token).ConfigureAwait(false);
             if (!navDoc.RootElement.TryGetProperty("data", out var navData)
-                || !navData.TryGetProperty("wbi_img", out var wbiImg))
+                || navData.ValueKind != JsonValueKind.Object
+                || !navData.TryGetProperty("wbi_img", out var wbiImg)
+                || wbiImg.ValueKind != JsonValueKind.Object)
             {
                 throw new BilibiliAudioException(L.T("B 站视频解析失败，请稍后重试"));
             }
@@ -443,9 +446,7 @@ public static class BilibiliAudio
 
             if (useCache)
             {
-                cachedBuvid3 = buvid3;
-                cachedMixinKey = mixinKey;
-                cachedMixinKeyExpires = DateTimeOffset.UtcNow + WbiKeyTtl;
+                authCache = new WbiAuthCache(buvid3, mixinKey, DateTimeOffset.UtcNow + WbiKeyTtl);
             }
             return (buvid3, mixinKey);
         }
@@ -475,8 +476,31 @@ public static class BilibiliAudio
         if (!resp.IsSuccessStatusCode)
             throw new BilibiliAudioException(L.F("B 站接口请求失败（HTTP {0}），请稍后重试", (int)resp.StatusCode));
 
+        if (resp.Content.Headers.ContentLength is > MaxApiJsonBytes)
+            throw new BilibiliAudioException(L.T("B 站视频解析失败，请稍后重试"));
+
         await using var stream = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+            if (read <= 0) break;
+            total += read;
+            if (total > MaxApiJsonBytes)
+                throw new BilibiliAudioException(L.T("B 站视频解析失败，请稍后重试"));
+            ms.Write(buffer, 0, read);
+        }
+
+        try
+        {
+            return JsonDocument.Parse(ms.GetBuffer().AsMemory(0, (int)ms.Length));
+        }
+        catch (JsonException ex)
+        {
+            throw new BilibiliAudioException(L.T("B 站视频解析失败，请稍后重试"), ex);
+        }
     }
 
     private static (List<string> Urls, string Extension) ExtractAudioStreamUrls(JsonElement playData)
@@ -565,46 +589,80 @@ public static class BilibiliAudio
         IProgress<double>? progress,
         CancellationToken token)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
-        req.Headers.TryAddWithoutValidation("Referer", referer);
-        req.Headers.TryAddWithoutValidation("Origin", "https://www.bilibili.com");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var currentUri) || currentUri.Scheme is not ("http" or "https"))
+            throw new BilibiliAudioException(L.T("B 站音频下载失败，请检查网络后重试"));
 
-        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-
-        var totalBytes = resp.Content.Headers.ContentLength;
-        if (totalBytes.HasValue && totalBytes.Value > MaxDownloadBytes)
-            throw new BilibiliAudioException(L.T("B 站音频文件过大，暂不支持导入"));
-
-        await using var input = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        await using var output = File.Create(destinationPath);
-        var buffer = new byte[64 * 1024];
-        long downloaded = 0;
-        var lastReported = -1.0;
-
-        while (true)
+        HttpResponseMessage? resp = null;
+        try
         {
-            var read = await input.ReadAsync(buffer, token).ConfigureAwait(false);
-            if (read <= 0) break;
-            downloaded += read;
-            if (downloaded > MaxDownloadBytes)
-                throw new BilibiliAudioException(L.T("B 站音频文件过大，暂不支持导入"));
-            await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-
-            if (progress != null && totalBytes is > 0)
+            for (var hop = 0; hop <= MaxRedirects; hop++)
             {
-                var fraction = Math.Clamp(downloaded / (double)totalBytes.Value, 0.0, 1.0);
-                if (fraction - lastReported >= 0.02 || fraction >= 1.0)
+                token.ThrowIfCancellationRequested();
+                using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+                req.Headers.TryAddWithoutValidation("Referer", referer);
+                req.Headers.TryAddWithoutValidation("Origin", "https://www.bilibili.com");
+
+                resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location != null)
                 {
-                    lastReported = fraction;
-                    progress.Report(fraction);
+                    if (hop == MaxRedirects)
+                        throw new BilibiliAudioException(L.T("B 站音频下载失败，请检查网络后重试"));
+                    var next = resp.Headers.Location.IsAbsoluteUri
+                        ? resp.Headers.Location
+                        : new Uri(currentUri, resp.Headers.Location);
+                    resp.Dispose();
+                    resp = null;
+                    if (next.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(next.Host))
+                        throw new BilibiliAudioException(L.T("B 站音频下载失败，请检查网络后重试"));
+                    currentUri = next;
+                    continue;
+                }
+                break;
+            }
+
+            if (resp == null)
+                throw new BilibiliAudioException(L.T("B 站音频下载失败，请检查网络后重试"));
+
+            resp.EnsureSuccessStatusCode();
+
+            var totalBytes = resp.Content.Headers.ContentLength;
+            if (totalBytes.HasValue && totalBytes.Value > MaxDownloadBytes)
+                throw new BilibiliAudioException(L.T("B 站音频文件过大，暂不支持导入"));
+
+            await using var input = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            await using var output = File.Create(destinationPath);
+            var buffer = new byte[64 * 1024];
+            long downloaded = 0;
+            var lastReported = -1.0;
+
+            while (true)
+            {
+                var read = await input.ReadAsync(buffer, token).ConfigureAwait(false);
+                if (read <= 0) break;
+                downloaded += read;
+                if (downloaded > MaxDownloadBytes)
+                    throw new BilibiliAudioException(L.T("B 站音频文件过大，暂不支持导入"));
+                await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+
+                if (progress != null && totalBytes is > 0)
+                {
+                    var fraction = Math.Clamp(downloaded / (double)totalBytes.Value, 0.0, 1.0);
+                    if (fraction - lastReported >= 0.02 || fraction >= 1.0)
+                    {
+                        lastReported = fraction;
+                        progress.Report(fraction);
+                    }
                 }
             }
-        }
 
-        if (downloaded <= 0)
-            throw new IOException("Empty audio stream.");
+            if (downloaded <= 0)
+                throw new IOException("Empty audio stream.");
+        }
+        finally
+        {
+            resp?.Dispose();
+        }
     }
 
     private static BilibiliAudioException MapApiError(int code) => code switch

@@ -36,6 +36,8 @@ public sealed class S3Transport : ISyncTransport
         this.bucket = bucket.Trim().Trim('/');
         this.region = string.IsNullOrWhiteSpace(region) ? "us-east-1" : region.Trim();
         this.prefix = (prefix ?? "").Trim().Replace('\\', '/').Trim('/');
+        if (this.prefix.Length > 0)
+            SyncPathValidator.ValidateRelativePath(this.prefix);
         this.accessKeyId = accessKeyId.Trim();
         this.secretAccessKey = secretAccessKey.Trim();
         this.pathStyle = pathStyle || IPAddress.TryParse(endpointUri.Host, out _) || endpointUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
@@ -108,16 +110,34 @@ public sealed class S3Transport : ISyncTransport
         return new(SyncBlobStatus.Ok, bytes, ReadRawETag(resp));
     }
 
-    public async Task<SyncPutResult> PutAsync(
+    public Task<SyncPutResult> PutAsync(
         string relativePath,
         byte[] data,
         string contentType = "application/octet-stream",
         string? ifMatch = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        PutInternalAsync(relativePath, data, contentType, ifMatch, ifNoneMatch: null, ct);
+
+    public Task<SyncPutResult> PutIfAbsentAsync(
+        string relativePath,
+        byte[] data,
+        string contentType = "application/octet-stream",
+        CancellationToken ct = default) =>
+        PutInternalAsync(relativePath, data, contentType, ifMatch: null, ifNoneMatch: "*", ct);
+
+    private async Task<SyncPutResult> PutInternalAsync(
+        string relativePath,
+        byte[] data,
+        string contentType,
+        string? ifMatch,
+        string? ifNoneMatch,
+        CancellationToken ct)
     {
-        var extra = string.IsNullOrEmpty(ifMatch)
-            ? null
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["If-Match"] = ifMatch };
+        Dictionary<string, string>? extra = null;
+        if (!string.IsNullOrEmpty(ifMatch))
+            (extra ??= new(StringComparer.OrdinalIgnoreCase))["If-Match"] = ifMatch;
+        if (!string.IsNullOrEmpty(ifNoneMatch))
+            (extra ??= new(StringComparer.OrdinalIgnoreCase))["If-None-Match"] = ifNoneMatch;
 
         using var req = CreateSignedRequest(HttpMethod.Put, BuildKey(relativePath), data, contentType, extra);
         using var resp = await SendCheckedAsync(req, [HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.NoContent, HttpStatusCode.PreconditionFailed], ct).ConfigureAwait(false);
@@ -136,7 +156,7 @@ public sealed class S3Transport : ISyncTransport
 
     private string BuildKey(string relativePath)
     {
-        var clean = (relativePath ?? "").Trim().Replace('\\', '/').Trim('/');
+        var clean = SyncPathValidator.ValidateRelativePath(relativePath);
         return string.IsNullOrEmpty(prefix) ? clean : $"{prefix}/{clean}";
     }
 

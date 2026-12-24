@@ -286,31 +286,54 @@ public sealed class SteadySource(IAudioSource inner, Func<double>? clock = null)
     private const int Rate = 16000;
     /// How far behind the clock the source may run before silence is put in (0.25 s).
     public const int Slack = Rate / 4;
+    /// Maximum samples allocated in a single silence slice (1 s at 16 kHz = 64 KB).
+    public const int SilenceChunkSize = Rate;
+    /// Maximum silence emitted for a single jump before resetting the sample clock (e.g. after system sleep).
+    public const long MaxCatchUpSamples = Rate * 10L;
     private readonly object gate = new();
     private readonly Stopwatch watch = new();
     private Timer? timer;
     private long sent;
+    private bool stopped = true;
 
     private double Now => clock?.Invoke() ?? watch.Elapsed.TotalSeconds;
 
     public void Start()
     {
-        watch.Restart();
-        sent = 0;
+        lock (gate)
+        {
+            if (!stopped) return;
+            stopped = false;
+            watch.Restart();
+            sent = 0;
+        }
         inner.Samples += OnSamples;
         inner.Failed += OnFailed;
         inner.Start();
-        if (clock == null) timer = new Timer(_ => Tick(), null, 100, 100);
+        lock (gate)
+        {
+            if (!stopped && clock == null)
+                timer = new Timer(_ => Tick(), null, 100, 100);
+        }
     }
 
-    private void OnFailed(string m) => Failed?.Invoke(m);
+    private void OnFailed(string m)
+    {
+        lock (gate)
+        {
+            if (stopped) return;
+        }
+        Failed?.Invoke(m);
+    }
 
     private void OnSamples(float[] chunk)
     {
         lock (gate)
         {
+            if (stopped) return;
             // The gap before this chunk arrived: the chunk itself ends now.
             Fill((long)(Now * Rate) - chunk.Length);
+            if (stopped) return;
             sent += chunk.Length;
             Samples?.Invoke(chunk);
         }
@@ -319,22 +342,53 @@ public sealed class SteadySource(IAudioSource inner, Func<double>? clock = null)
     /// Called from the timer (or a test): silence up to the clock when nothing came in.
     public void Tick()
     {
-        lock (gate) Fill((long)(Now * Rate) - Slack / 2);
+        lock (gate)
+        {
+            if (stopped) return;
+            Fill((long)(Now * Rate) - Slack / 2);
+        }
     }
 
     private void Fill(long upTo)
     {
+        if (stopped) return;
         var gap = upTo - sent;
         if (gap <= Slack) return;
-        var quiet = new float[gap];
-        sent += gap;
-        Samples?.Invoke(quiet);
+
+        long toEmit;
+        if (gap > MaxCatchUpSamples)
+        {
+            // Extreme jump (e.g., OS sleep/resume): advance clock to avoid OOM/long stalls and emit bounded silence.
+            sent = upTo;
+            toEmit = MaxCatchUpSamples;
+        }
+        else
+        {
+            sent += gap;
+            toEmit = gap;
+        }
+
+        while (toEmit > 0 && !stopped)
+        {
+            var slice = (int)Math.Min(toEmit, SilenceChunkSize);
+            toEmit -= slice;
+            Samples?.Invoke(new float[slice]);
+        }
     }
 
     public void Stop()
     {
-        timer?.Dispose();
-        timer = null;
+        Timer? t;
+        lock (gate)
+        {
+            if (stopped) return;
+            stopped = true;
+            t = timer;
+            timer = null;
+        }
+        t?.Dispose();
+        inner.Samples -= OnSamples;
+        inner.Failed -= OnFailed;
         inner.Stop();
     }
 
@@ -342,6 +396,7 @@ public sealed class SteadySource(IAudioSource inner, Func<double>? clock = null)
     {
         Stop();
         inner.Samples -= OnSamples;
+        inner.Failed -= OnFailed;
         inner.Dispose();
     }
 }

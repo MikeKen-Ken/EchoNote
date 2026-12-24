@@ -34,7 +34,11 @@ public sealed class SpeakEngine
 {
     public enum State { Idle, Recording, Working, Speaking }
 
-    public State Status { get; private set; }
+    private State status;
+    public State Status
+    {
+        get { lock (gate) return status; }
+    }
     public event Action? StateChanged;
     /// A user-facing problem ("没装虚拟麦克风"…).
     public event Action<string>? Problem;
@@ -77,7 +81,7 @@ public sealed class SpeakEngine
 
     private void Set(State s)
     {
-        Status = s;
+        lock (gate) status = s;
         StateChanged?.Invoke();
     }
 
@@ -106,32 +110,73 @@ public sealed class SpeakEngine
 
     public void Press()
     {
-        if (Status != State.Idle || !ReadyToSpeak()) return;
-        lock (gate) recorded.Clear();
-        pressedAt = DateTime.Now;
-        mic = platform!.OpenMic(MyMic());
-        mic.Samples += s => { lock (gate) recorded.AddRange(s); };
-        mic.Failed += m => Problem?.Invoke(m);
-        mic.Start();
-        Log.Debug("speak: press");
-        Set(State.Recording);
-    }
-
-    public void Release()
-    {
-        if (Status != State.Recording) return;
-        mic?.Dispose();
-        mic = null;
-        float[] audio;
-        lock (gate) audio = recorded.ToArray();
-        var held = DateTime.Now - pressedAt;
-        Log.Debug($"speak: release {held.TotalMilliseconds:0} ms, {audio.Length} samples");
-        if (held < TimeSpan.FromMilliseconds(400) || audio.Length < Recognizer.SampleRate / 3)
+        lock (gate)
+        {
+            if (status != State.Idle) return;
+            status = State.Recording;
+            recorded.Clear();
+            pressedAt = DateTime.Now;
+        }
+        if (!ReadyToSpeak())
         {
             Set(State.Idle);
             return;
         }
-        Set(State.Working);
+        IAudioSource? opened = null;
+        try
+        {
+            opened = platform!.OpenMic(MyMic());
+            opened.Samples += s => { lock (gate) recorded.AddRange(s); };
+            opened.Failed += m => Problem?.Invoke(m);
+            lock (gate)
+            {
+                if (status != State.Recording)
+                {
+                    try { opened.Dispose(); } catch { }
+                    return;
+                }
+                mic = opened;
+            }
+            opened.Start();
+            Log.Debug("speak: press");
+            StateChanged?.Invoke();
+        }
+        catch (Exception e)
+        {
+            IAudioSource? toDispose;
+            lock (gate)
+            {
+                toDispose = mic ?? opened;
+                mic = null;
+                status = State.Idle;
+            }
+            try { toDispose?.Dispose(); } catch { }
+            Log.Debug($"speak: press failed {e.Message}");
+            Problem?.Invoke(L.T("无法打开麦克风：") + e.Message);
+            StateChanged?.Invoke();
+        }
+    }
+
+    public void Release()
+    {
+        IAudioSource? toDispose;
+        float[] audio;
+        TimeSpan held;
+        bool shortHold;
+        lock (gate)
+        {
+            if (status != State.Recording) return;
+            toDispose = mic;
+            mic = null;
+            audio = recorded.ToArray();
+            held = DateTime.Now - pressedAt;
+            shortHold = held < TimeSpan.FromMilliseconds(400) || audio.Length < Recognizer.SampleRate / 3;
+            status = shortHold ? State.Idle : State.Working;
+        }
+        try { toDispose?.Dispose(); } catch { }
+        Log.Debug($"speak: release {held.TotalMilliseconds:0} ms, {audio.Length} samples");
+        StateChanged?.Invoke();
+        if (shortHold) return;
         _ = Task.Run(() => Process(audio));
     }
 
@@ -139,7 +184,10 @@ public sealed class SpeakEngine
     /// translation safety check and TTS pipeline as voice speak-back.
     public bool SpeakText(string rawText)
     {
-        if (Status != State.Idle) return false;
+        lock (gate)
+        {
+            if (status != State.Idle) return false;
+        }
         var text = rawText?.Trim() ?? "";
         if (!text.Any(char.IsLetterOrDigit))
         {
@@ -147,8 +195,13 @@ public sealed class SpeakEngine
             return false;
         }
         if (!ReadyToSpeak()) return false;
+        lock (gate)
+        {
+            if (status != State.Idle) return false;
+            status = State.Working;
+        }
+        StateChanged?.Invoke();
         var srcLang = Languages.FromRecognizer(null, text);
-        Set(State.Working);
         _ = Task.Run(() => TranslateAndSpeak(text, srcLang));
         return true;
     }

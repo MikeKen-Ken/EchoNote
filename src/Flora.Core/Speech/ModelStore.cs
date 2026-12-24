@@ -115,6 +115,9 @@ public sealed class ModelStore
     public string Root { get; }
     /// When true, tries China mirror hosts (e.g. hf-mirror.com) before official Hugging Face / GitHub hosts.
     public bool PreferChinaMirror { get; set; } = true;
+    internal Func<HttpClient>? HttpClientFactory { get; set; }
+    internal TimeSpan HeaderTimeout { get; set; } = TimeSpan.FromSeconds(15);
+    internal TimeSpan ReadIdleTimeout { get; set; } = TimeSpan.FromSeconds(30);
     public ModelStore(string? root = null) => Root = root ?? Paths.Models;
 
     public static bool IsChinaMirrorUrl(string url)
@@ -226,74 +229,103 @@ public sealed class ModelStore
     public Task Download(AsrModel model, IProgress<(long Done, long Total)>? progress, CancellationToken ct, bool? preferChinaMirror = null) =>
         DownloadFilesAsync(FilesFor(model), progress, ct, preferChinaMirror ?? PreferChinaMirror);
 
-    private async Task DownloadFilesAsync(IReadOnlyList<ModelFile> files, IProgress<(long Done, long Total)>? progress, CancellationToken ct, bool mirror)
+    internal Task DownloadFilesAsync(IReadOnlyList<ModelFile> files, IProgress<(long Done, long Total)>? progress, CancellationToken ct, bool mirror) =>
+        DownloadFilesCoreAsync(files, progress, ct, mirror);
+
+    private async Task DownloadFilesCoreAsync(IReadOnlyList<ModelFile> files, IProgress<(long Done, long Total)>? progress, CancellationToken ct, bool mirror)
     {
         var totalBytes = files.Sum(f => f.Size);
-        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Flora/0.1");
-        long doneBefore = 0;
-        foreach (var f in files)
+        var customClient = HttpClientFactory != null;
+        var http = HttpClientFactory?.Invoke() ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        try
         {
-            var target = PathOf(f.RelativePath);
-            if (new FileInfo(target) is { Exists: true } info && f.Fits(info.Length) && File.Exists(target + ".ok"))
+            if (!customClient)
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("Flora/0.1");
+            long doneBefore = 0;
+            foreach (var f in files)
             {
-                doneBefore += f.Size;
-                progress?.Report((doneBefore, totalBytes));
-                continue;
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            // A file already there (put by hand, or from before) only needs its hash checked.
-            if (File.Exists(target) && new FileInfo(target).Length is var have && f.Fits(have)
-                && await Sha256Of(target, ct) is var haveHash && f.Matches(have, haveHash))
-            {
-                await File.WriteAllTextAsync(target + ".ok", haveHash, ct);
-                doneBefore += f.Size;
-                progress?.Report((doneBefore, totalBytes));
-                continue;
-            }
-            Exception? last = null;
-            var ok = false;
-            foreach (var url in OrderUrls(f.Urls, mirror))
-            {
-                try
+                var target = PathOf(f.RelativePath);
+                if (new FileInfo(target) is { Exists: true } info && f.Fits(info.Length) && File.Exists(target + ".ok"))
                 {
-                    var part = target + ".part";
-                    using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    headerCts.CancelAfter(TimeSpan.FromSeconds(15));
-                    using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headerCts.Token))
+                    doneBefore += f.Size;
+                    progress?.Report((doneBefore, totalBytes));
+                    continue;
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                // A file already there (put by hand, or from before) only needs its hash checked.
+                if (File.Exists(target) && new FileInfo(target).Length is var have && f.Fits(have)
+                    && await Sha256Of(target, ct) is var haveHash && f.Matches(have, haveHash))
+                {
+                    await File.WriteAllTextAsync(target + ".ok", haveHash, ct);
+                    doneBefore += f.Size;
+                    progress?.Report((doneBefore, totalBytes));
+                    continue;
+                }
+                Exception? last = null;
+                var ok = false;
+                var part = target + ".part";
+                foreach (var url in OrderUrls(f.Urls, mirror))
+                {
+                    try
                     {
-                        resp.EnsureSuccessStatusCode();
-                        await using var src = await resp.Content.ReadAsStreamAsync(ct);
-                        await using var dst = File.Create(part);
-                        var buffer = new byte[1 << 16];
-                        long got = 0;
-                        int n;
-                        while ((n = await src.ReadAsync(buffer, ct)) > 0)
+                        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        headerCts.CancelAfter(HeaderTimeout);
+                        using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headerCts.Token))
                         {
-                            await dst.WriteAsync(buffer.AsMemory(0, n), ct);
-                            got += n;
-                            progress?.Report((doneBefore + got, totalBytes));
+                            resp.EnsureSuccessStatusCode();
+                            await using var src = await resp.Content.ReadAsStreamAsync(ct);
+                            await using var dst = File.Create(part);
+                            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            var buffer = new byte[1 << 16];
+                            long got = 0;
+                            while (true)
+                            {
+                                readCts.CancelAfter(ReadIdleTimeout);
+                                var n = await src.ReadAsync(buffer, readCts.Token);
+                                if (n <= 0) break;
+                                await dst.WriteAsync(buffer.AsMemory(0, n), ct);
+                                got += n;
+                                progress?.Report((doneBefore + got, totalBytes));
+                            }
                         }
+                        var hash = await Sha256Of(part, ct);
+                        var length = new FileInfo(part).Length;
+                        if (!f.Matches(length, hash)) throw new InvalidDataException($"checksum mismatch for {f.RelativePath}: {length} bytes, {hash}");
+                        File.Move(part, target, true);
+                        await File.WriteAllTextAsync(target + ".ok", hash, ct);
+                        ok = true;
+                        Log.Debug($"models: {f.RelativePath} downloaded from {new Uri(url).Host}");
+                        break;
                     }
-                    var hash = await Sha256Of(part, ct);
-                    var length = new FileInfo(part).Length;
-                    if (!f.Matches(length, hash)) throw new InvalidDataException($"checksum mismatch for {f.RelativePath}: {length} bytes, {hash}");
-                    File.Move(part, target, true);
-                    await File.WriteAllTextAsync(target + ".ok", hash, ct);
-                    ok = true;
-                    Log.Debug($"models: {f.RelativePath} downloaded from {new Uri(url).Host}");
-                    break;
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        TryDeleteFile(part);
+                        throw;
+                    }
+                    catch (Exception e)
+                    {
+                        TryDeleteFile(part);
+                        last = e;
+                        Log.Debug($"models: {f.RelativePath} from {new Uri(url).Host} failed: {e.Message}");
+                    }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception e)
+                if (!ok)
                 {
-                    last = e;
-                    Log.Debug($"models: {f.RelativePath} from {new Uri(url).Host} failed: {e.Message}");
+                    TryDeleteFile(part);
+                    throw new IOException(L.F("下载 {0} 失败", f.RelativePath), last);
                 }
+                doneBefore += f.Size;
             }
-            if (!ok) throw new IOException(L.F("下载 {0} 失败", f.RelativePath), last);
-            doneBefore += f.Size;
         }
+        finally
+        {
+            if (!customClient) http.Dispose();
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     private static async Task<string> Sha256Of(string file, CancellationToken ct)

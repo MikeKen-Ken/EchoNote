@@ -98,16 +98,33 @@ public sealed class RemoteAsrSettings
     public bool HasValidEndpoint()
     {
         var endpoint = RemoteAsrRecognizer.ResolveEndpoint(BaseUrl, Protocol);
-        return Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
-            && uri.Scheme is "http" or "https";
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return false;
+        var preset = RemoteAsrPresets.Find(Provider);
+        if (preset.RequiresKey && !IsSecureTransportForKey(uri))
+            return false;
+        return true;
     }
+
+    public static bool IsSecureTransportForKey(Uri uri) =>
+        uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) || uri.IsLoopback;
 
     public bool IsConfigured()
     {
         if (!HasValidEndpoint()) return false;
         var preset = RemoteAsrPresets.Find(Provider);
-        if (!preset.RequiresKey) return true;
-        return !string.IsNullOrWhiteSpace(AIKey.Read(KeyId));
+        var key = AIKey.Read(KeyId);
+        if (!preset.RequiresKey)
+        {
+            if (!string.IsNullOrWhiteSpace(key)
+                && Uri.TryCreate(RemoteAsrRecognizer.ResolveEndpoint(BaseUrl, Protocol), UriKind.Absolute, out var uri)
+                && !IsSecureTransportForKey(uri))
+            {
+                return false;
+            }
+            return true;
+        }
+        return !string.IsNullOrWhiteSpace(key);
     }
 }
 
@@ -118,6 +135,7 @@ public sealed record RemoteAsrTestResult(bool Ok, string Message, long ElapsedMs
 /// usage minimal and optionally falling back to an on-device Recognizer on transient failures.
 public sealed class RemoteAsrRecognizer : ISpeechRecognizer
 {
+    internal const int MaxResponseBytes = 1024 * 1024;
     private static readonly HttpClient SharedHttp = CreateHttpClient();
     private static readonly Regex SenseVoiceTagRegex = new(@"<\|[^|>]+\|>", RegexOptions.Compiled);
     private static readonly Regex LeadingNoiseEmojiRegex = new(
@@ -133,9 +151,11 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
     private readonly Action<string>? onRemoteFailure;
     private readonly HttpClient http;
     private readonly object fallbackGate = new();
+    private readonly CancellationTokenSource disposeCts = new();
     private Recognizer? fallbackRecognizer;
     private bool fallbackFailed;
     private DateTime lastFailureNoticeUtc = DateTime.MinValue;
+    private int activeCalls;
     private bool disposed;
 
     public AsrModel Model => AsrModel.SenseVoice;
@@ -252,12 +272,24 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
 
     public Recognized Recognize(float[] samples)
     {
-        if (disposed || samples.Length < Recognizer.SampleRate / 10 || !samples.Any(v => Math.Abs(v) > 1e-5f))
+        if (samples.Length < Recognizer.SampleRate / 10 || !samples.Any(v => Math.Abs(v) > 1e-5f))
             return new Recognized("", "");
+
+        CancellationToken token;
+        lock (fallbackGate)
+        {
+            if (disposed) return new Recognized("", "");
+            activeCalls++;
+            token = disposeCts.Token;
+        }
 
         try
         {
-            return RecognizeRemoteAsync(samples, CancellationToken.None).GetAwaiter().GetResult();
+            return RecognizeRemoteAsync(samples, token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new Recognized("", "");
         }
         catch (Exception ex)
         {
@@ -269,6 +301,16 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
             }
             NotifyRemoteFailureOnce(L.T("远程语音识别请求失败，请检查网络或配置"));
             return new Recognized("", "");
+        }
+        finally
+        {
+            bool shouldDisposeCts = false;
+            lock (fallbackGate)
+            {
+                activeCalls--;
+                if (disposed && activeCalls == 0) shouldDisposeCts = true;
+            }
+            if (shouldDisposeCts) disposeCts.Dispose();
         }
     }
 
@@ -395,17 +437,45 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
 
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = content };
         if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            if (Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri)
+                && !RemoteAsrSettings.IsSecureTransportForKey(endpointUri))
+            {
+                throw new InvalidOperationException("Refusing to send API key over plaintext HTTP to a non-loopback host.");
+            }
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+        }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
 
-        using var resp = await client.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
-        var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+        var body = await ReadBoundedStringAsync(resp.Content, MaxResponseBytes, timeoutCts.Token).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
             throw new RemoteAsrHttpException(resp.StatusCode, ExtractErrorDetail(body));
 
         return ParseTranscriptionResponse(body);
+    }
+
+    internal static async Task<string> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is > 0 and var declared && declared > maxBytes)
+            throw new InvalidDataException($"Remote ASR response exceeded {maxBytes} bytes limit.");
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
+            if (read <= 0) break;
+            total += read;
+            if (total > maxBytes)
+                throw new InvalidDataException($"Remote ASR response exceeded {maxBytes} bytes limit.");
+            ms.Write(buffer, 0, read);
+        }
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
     internal static (string Text, string? Language) ParseTranscriptionResponse(string body)
@@ -566,12 +636,17 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
     public void Dispose()
     {
         Recognizer? toDispose;
+        bool shouldDisposeCts = false;
         lock (fallbackGate)
         {
+            if (disposed) return;
             disposed = true;
             toDispose = fallbackRecognizer;
             fallbackRecognizer = null;
+            shouldDisposeCts = activeCalls == 0;
         }
+        try { disposeCts.Cancel(); } catch { }
+        if (shouldDisposeCts) disposeCts.Dispose();
         try { toDispose?.Dispose(); } catch { }
     }
 

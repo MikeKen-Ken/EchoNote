@@ -10,6 +10,7 @@ public sealed class Pcm16WavSource : IFiniteAudioSource
     private const int ChunkSamples = 1600; // 100 ms at 16 kHz
 
     private readonly string path;
+    private readonly object gate = new();
     private CancellationTokenSource? cts;
 
     public Pcm16WavSource(string path)
@@ -25,9 +26,17 @@ public sealed class Pcm16WavSource : IFiniteAudioSource
 
     public void Start()
     {
-        cts = new CancellationTokenSource();
-        var token = cts.Token;
-        Task.Run(() =>
+        CancellationTokenSource? previous;
+        var localCts = new CancellationTokenSource();
+        var token = localCts.Token;
+        lock (gate)
+        {
+            previous = cts;
+            cts = localCts;
+        }
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
+
+        _ = Task.Run(() =>
         {
             try
             {
@@ -60,19 +69,37 @@ public sealed class Pcm16WavSource : IFiniteAudioSource
                 if (!token.IsCancellationRequested)
                     Failed?.Invoke(ex.Message);
             }
-        }, token);
+            finally
+            {
+                lock (gate)
+                {
+                    if (ReferenceEquals(cts, localCts)) cts = null;
+                }
+                localCts.Dispose();
+            }
+        });
     }
 
-    public void Stop() => cts?.Cancel();
+    public void Stop()
+    {
+        CancellationTokenSource? current;
+        lock (gate) current = cts;
+        try { current?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
     public void Dispose() => Stop();
 
     /// Locates the start of PCM data after the standard RIFF/WAVE `data` chunk header.
-    private static long FindDataChunkOffset(Stream stream)
+    internal static long FindDataChunkOffset(Stream stream)
     {
-        if (stream.Length < HeaderBytes) return stream.Length;
+        if (stream.Length < HeaderBytes)
+            throw new InvalidDataException("Invalid WAV file: header too short.");
         Span<byte> riff = stackalloc byte[12];
-        if (stream.Read(riff) < 12) return HeaderBytes;
-        if (riff[0] != 'R' || riff[1] != 'I' || riff[2] != 'F' || riff[3] != 'F') return HeaderBytes;
+        if (stream.Read(riff) < 12)
+            throw new InvalidDataException("Invalid WAV file: truncated RIFF header.");
+        if (riff[0] != 'R' || riff[1] != 'I' || riff[2] != 'F' || riff[3] != 'F'
+            || riff[8] != 'W' || riff[9] != 'A' || riff[10] != 'V' || riff[11] != 'E')
+            throw new InvalidDataException("Invalid WAV file: missing RIFF/WAVE header.");
 
         Span<byte> chunkHeader = stackalloc byte[8];
         while (stream.Position + 8 <= stream.Length)
@@ -85,7 +112,7 @@ public sealed class Pcm16WavSource : IFiniteAudioSource
             if (stream.Position + skip > stream.Length) break;
             stream.Seek(skip, SeekOrigin.Current);
         }
-        return HeaderBytes;
+        throw new InvalidDataException("Invalid WAV file: missing data chunk.");
     }
 
     private static int ReadFullFrames(Stream stream, byte[] buffer)

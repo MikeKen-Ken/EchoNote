@@ -312,33 +312,58 @@ public sealed class VoiceSampleRecorder : IDisposable
     }
 
     /// Picks a real active microphone: preferred id first, then default communications mic,
-    /// then the first active non-cable mic. Never selects VB-Audio Virtual Cable endpoints.
+    /// then the first active non-cable mic. Never selects VB-Audio Virtual Cable endpoints,
+    /// and disposes the endpoint collection plus every non-selected or virtual cable device.
     private static MMDevice? ResolveRealMic(MMDeviceEnumerator enumerator, string? preferredId)
     {
-        var activeMics = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
-            .Where(d => !VirtualCable.IsCable(d.FriendlyName))
-            .ToList();
+        string? defaultCommId = null;
+        try
+        {
+            using var def = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
+            if (!VirtualCable.IsCable(def.FriendlyName))
+                defaultCommId = def.ID;
+        }
+        catch { }
+
+        var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+        return SelectRealDevice(endpoints, d => d.ID, d => d.FriendlyName, preferredId, defaultCommId);
+    }
+
+    internal static T? SelectRealDevice<T>(
+        IEnumerable<T> devices,
+        Func<T, string> getId,
+        Func<T, string> getName,
+        string? preferredId,
+        string? defaultCommId) where T : class, IDisposable
+    {
+        var activeMics = new List<T>();
+        foreach (var d in devices)
+        {
+            if (VirtualCable.IsCable(getName(d)))
+            {
+                try { d.Dispose(); } catch { }
+            }
+            else
+            {
+                activeMics.Add(d);
+            }
+        }
         if (activeMics.Count == 0) return null;
 
-        MMDevice? chosen = null;
+        T? chosen = null;
         if (!string.IsNullOrWhiteSpace(preferredId))
-            chosen = activeMics.FirstOrDefault(d => d.ID == preferredId);
+            chosen = activeMics.FirstOrDefault(d => getId(d) == preferredId);
 
-        if (chosen == null)
-        {
-            try
-            {
-                using var def = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
-                if (!VirtualCable.IsCable(def.FriendlyName))
-                    chosen = activeMics.FirstOrDefault(d => d.ID == def.ID);
-            }
-            catch { }
-        }
+        if (chosen == null && !string.IsNullOrWhiteSpace(defaultCommId))
+            chosen = activeMics.FirstOrDefault(d => getId(d) == defaultCommId);
 
         chosen ??= activeMics[0];
         foreach (var d in activeMics)
         {
-            if (!ReferenceEquals(d, chosen)) d.Dispose();
+            if (!ReferenceEquals(d, chosen))
+            {
+                try { d.Dispose(); } catch { }
+            }
         }
         return chosen;
     }

@@ -37,6 +37,8 @@ public static class VideoDownload
 
     internal static string FailureMessage(string error) => VideoLinkErrors.FailureMessage(error);
 
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(12);
+
     private static async Task<(int Code, string Output, string Error)> Run(string executable, string url, string directory, bool direct, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -57,35 +59,76 @@ public static class VideoDownload
             "--no-cache-dir", "--encoding", "utf-8", "--format", "bestaudio/best", "--extract-audio", "--audio-format", "wav",
             "--output", Path.Combine(directory, "media.%(ext)s"), "--print", "after_move:%(title)j", "--", url }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException(L.T("视频下载失败，请检查链接或网络"));
-        using var registration = token.Register(() =>
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeoutCts.CancelAfter(DownloadTimeout);
+        using var registration = timeoutCts.Token.Register(() => _ = Task.Run(() =>
         {
             try { process.Kill(entireProcessTree: true); }
-            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        });
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or ObjectDisposedException) { }
+        }));
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
         await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
+        if (timeoutCts.IsCancellationRequested)
+            throw new InvalidOperationException(L.T("视频下载超时，请稍后重试"));
         return (process.ExitCode, await stdout, await stderr);
     }
 
-    private static string? Find(string name) => (Environment.GetEnvironmentVariable("PATH") ?? "")
-        .Split(Path.PathSeparator).Select(p => Path.Combine(p.Trim('"'), name)).FirstOrDefault(File.Exists);
+    private static string ToolsDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Flora", "tools");
+
+    private static string? Find(string name) =>
+        FindInPath(name, Environment.GetEnvironmentVariable("PATH"), ToolsDirectory);
+
+    internal static string? FindInPath(string name, string? pathEnv, string? toolsDir = null)
+    {
+        if (!string.IsNullOrWhiteSpace(toolsDir) && Path.IsPathFullyQualified(toolsDir))
+        {
+            var toolPath = Path.Combine(toolsDir, name);
+            if (File.Exists(toolPath)) return toolPath;
+        }
+
+        if (string.IsNullOrWhiteSpace(pathEnv)) return null;
+        foreach (var rawEntry in pathEnv.Split(Path.PathSeparator))
+        {
+            var entry = rawEntry.Trim().Trim('"').Trim();
+            if (string.IsNullOrWhiteSpace(entry) || !Path.IsPathFullyQualified(entry))
+                continue;
+            var candidate = Path.Combine(entry, name);
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    internal static string? ParseSha256Sum(string? sums, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(sums) || string.IsNullOrWhiteSpace(fileName)) return null;
+        var match = sums
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .FirstOrDefault(parts => parts.Length == 2
+                && parts[1].TrimStart('*').Equals(fileName, StringComparison.Ordinal));
+        if (match == null) return null;
+        var hex = match[0];
+        if (hex.Length != 64 || !hex.All(Uri.IsHexDigit)) return null;
+        return hex;
+    }
 
     private static async Task<string> Install(CancellationToken token)
     {
         await InstallGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Flora", "tools");
+            var directory = ToolsDirectory;
             Directory.CreateDirectory(directory);
             var target = Path.Combine(directory, "yt-dlp.exe");
             if (File.Exists(target)) return target;
             const string release = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
             var sums = await Http.GetStringAsync(release + "SHA2-256SUMS", token).ConfigureAwait(false);
-            var expected = sums.Split('\n').Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-                .First(parts => parts.Length == 2 && parts[1].TrimStart('*') == "yt-dlp.exe")[0];
+            var expected = ParseSha256Sum(sums, "yt-dlp.exe")
+                ?? throw new InvalidDataException("Invalid or missing yt-dlp SHA-256 checksum");
             var temporary = target + ".tmp";
             try
             {

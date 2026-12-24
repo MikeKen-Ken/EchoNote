@@ -33,20 +33,25 @@ public static class DefaultDevices
 
     public static string? DefaultMicId()
     {
-        try { return new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console).ID; }
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            using var d = en.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+            return d.ID;
+        }
         catch { return null; }
     }
 
     /// Makes `id` the default for all three roles (games/apps, multimedia, communications).
     public static bool SetDefault(string id)
     {
+        IPolicyConfig? policy = null;
         try
         {
-            var policy = (IPolicyConfig)new PolicyConfigClient();
+            policy = (IPolicyConfig)new PolicyConfigClient();
             var ok = true;
             foreach (var role in new[] { Role.Console, Role.Multimedia, Role.Communications })
                 ok &= policy.SetDefaultEndpoint(id, role) == 0;
-            Marshal.ReleaseComObject(policy);
             return ok;
         }
         catch (Exception e)
@@ -54,13 +59,21 @@ public static class DefaultDevices
             Log.Debug($"devices: set default failed {e.Message}");
             return false;
         }
+        finally
+        {
+            if (policy != null)
+            {
+                try { Marshal.ReleaseComObject(policy); } catch { }
+            }
+        }
     }
 
     public static (string Id, string Name)? DefaultSpeaker()
     {
         try
         {
-            var d = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+            using var en = new MMDeviceEnumerator();
+            using var d = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
             return (d.ID, d.FriendlyName);
         }
         catch { return null; }
@@ -71,9 +84,18 @@ public static class DefaultDevices
     {
         try
         {
-            return new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-                .Where(d => !VirtualCable.IsCable(d.FriendlyName))
-                .Select(d => (d.ID, d.FriendlyName)).ToList();
+            using var en = new MMDeviceEnumerator();
+            var endpoints = en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            var list = new List<(string Id, string Name)>();
+            foreach (var d in endpoints)
+            {
+                using (d)
+                {
+                    if (!VirtualCable.IsCable(d.FriendlyName))
+                        list.Add((d.ID, d.FriendlyName));
+                }
+            }
+            return list;
         }
         catch { return []; }
     }
@@ -95,9 +117,18 @@ public static class DefaultDevices
     {
         try
         {
-            return new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
-                .Where(d => !VirtualCable.IsCable(d.FriendlyName))
-                .Select(d => (d.ID, d.FriendlyName)).ToList();
+            using var en = new MMDeviceEnumerator();
+            var endpoints = en.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            var list = new List<(string Id, string Name)>();
+            foreach (var d in endpoints)
+            {
+                using (d)
+                {
+                    if (!VirtualCable.IsCable(d.FriendlyName))
+                        list.Add((d.ID, d.FriendlyName));
+                }
+            }
+            return list;
         }
         catch { return []; }
     }
@@ -121,19 +152,40 @@ public static class VirtualCable
     {
         try
         {
-            return new MMDeviceEnumerator().EnumerateAudioEndPoints(flow, DeviceState.Active)
-                .FirstOrDefault(d => d.FriendlyName.Contains(name, StringComparison.OrdinalIgnoreCase));
+            using var en = new MMDeviceEnumerator();
+            var endpoints = en.EnumerateAudioEndPoints(flow, DeviceState.Active);
+            MMDevice? match = null;
+            foreach (var d in endpoints)
+            {
+                if (match == null && d.FriendlyName.Contains(name, StringComparison.OrdinalIgnoreCase))
+                    match = d;
+                else
+                    d.Dispose();
+            }
+            return match;
         }
         catch { return null; }
     }
 
-    /// Where we play: the cable's speaker end.
+    private static string? FindId(DataFlow flow, string name)
+    {
+        using var d = Find(flow, name);
+        return d?.ID;
+    }
+
+    /// Where we play: the cable's speaker end. Callers own and must dispose the returned <see cref="MMDevice"/>.
     public static MMDevice? Input() => Find(DataFlow.Render, "CABLE Input");
 
-    /// What the meeting app records: the cable's microphone end.
+    /// What the meeting app records: the cable's microphone end. Callers own and must dispose the returned <see cref="MMDevice"/>.
     public static MMDevice? Output() => Find(DataFlow.Capture, "CABLE Output");
 
-    public static bool Installed => Input() != null;
+    /// Endpoint ID of the cable's speaker end (disposes COM device immediately).
+    public static string? InputId() => FindId(DataFlow.Render, "CABLE Input");
+
+    /// Endpoint ID of the cable's microphone end (disposes COM device immediately).
+    public static string? OutputId() => FindId(DataFlow.Capture, "CABLE Output");
+
+    public static bool Installed => InputId() != null;
 
     public enum InstallResult { Installed, NeedsRestart, Cancelled, Failed }
 
@@ -165,15 +217,16 @@ public static class VirtualCable
 
             var speakerBefore = DefaultDevices.DefaultSpeaker()?.Id;
             progress?.Report(L.T("请在弹出的窗口里点「Install Driver」…"));
-            Process? p;
+            Process? started;
             try
             {
-                p = Process.Start(new ProcessStartInfo(setup) { UseShellExecute = true, Verb = "runas", WorkingDirectory = unpacked });
+                started = Process.Start(new ProcessStartInfo(setup) { UseShellExecute = true, Verb = "runas", WorkingDirectory = unpacked });
             }
             catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
             {
                 return (InstallResult.Cancelled, null); // UAC declined
             }
+            using var p = started;
             if (p == null) return (InstallResult.Failed, L.T("安装程序没有启动"));
             await p.WaitForExitAsync(ct);
 
@@ -218,24 +271,24 @@ public sealed class MicRouting(AppSettings settings)
         return DefaultDevices.Mics().FirstOrDefault().Id;
     }
 
-    public bool Routed => VirtualCable.Output() is { } cable && DefaultDevices.DefaultMicId() == cable.ID;
+    public bool Routed => VirtualCable.OutputId() is { } cableId && DefaultDevices.DefaultMicId() == cableId;
 
     /// Puts the default mic where the settings say it should be. Safe to call any time.
     public void Apply()
     {
         DefaultDevices.KeepRealSpeaker();
         var want = settings.SpeakEnabled && settings.SpeakRouteMic;
-        var cable = VirtualCable.Output();
+        var cableId = VirtualCable.OutputId();
         var current = DefaultDevices.DefaultMicId();
-        if (want && cable != null)
+        if (want && cableId != null)
         {
-            if (current == cable.ID) return;
+            if (current == cableId) return;
             if (current != null && settings.SpeakSavedMicId != current)
             {
                 settings.SpeakSavedMicId = current;
                 settings.Save();
             }
-            var ok = DefaultDevices.SetDefault(cable.ID);
+            var ok = DefaultDevices.SetDefault(cableId);
             Log.Debug($"routing: default mic → CABLE Output ({(ok ? "ok" : "failed")})");
         }
         else Restore();
@@ -245,8 +298,8 @@ public sealed class MicRouting(AppSettings settings)
     public void Restore()
     {
         if (settings.SpeakSavedMicId is not { } saved) return;
-        var cable = VirtualCable.Output();
-        if (cable != null && DefaultDevices.DefaultMicId() == cable.ID && DefaultDevices.Active(saved))
+        var cableId = VirtualCable.OutputId();
+        if (cableId != null && DefaultDevices.DefaultMicId() == cableId && DefaultDevices.Active(saved))
         {
             var ok = DefaultDevices.SetDefault(saved);
             Log.Debug($"routing: default mic restored ({(ok ? "ok" : "failed")})");

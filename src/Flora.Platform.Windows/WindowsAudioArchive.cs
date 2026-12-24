@@ -58,37 +58,61 @@ public static class WindowsAudioArchive
 /// Lightweight seekable local audio player backed by NAudio (supports .m4a and .wav).
 public sealed class LocalAudioPlayer : IDisposable
 {
+    private readonly object gate = new();
     private WaveOutEvent? output;
     private AudioFileReader? reader;
     private string? loadedPath;
 
     public event Action? StateChanged;
 
-    public string? LoadedPath => loadedPath;
-    public bool IsLoaded => reader != null;
-    public bool IsPlaying => output?.PlaybackState == PlaybackState.Playing;
-    public double PositionSeconds => reader?.CurrentTime.TotalSeconds ?? 0;
-    public double DurationSeconds => reader?.TotalTime.TotalSeconds ?? 0;
+    public string? LoadedPath { get { lock (gate) return loadedPath; } }
+    public bool IsLoaded { get { lock (gate) return reader != null; } }
+    public bool IsPlaying { get { lock (gate) return output?.PlaybackState == PlaybackState.Playing; } }
+    public double PositionSeconds { get { lock (gate) return reader?.CurrentTime.TotalSeconds ?? 0; } }
+    public double DurationSeconds { get { lock (gate) return reader?.TotalTime.TotalSeconds ?? 0; } }
 
     public bool Load(string path)
     {
-        if (string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase) && reader != null)
-            return true;
+        lock (gate)
+        {
+            if (string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase) && reader != null)
+                return true;
+        }
+
         Unload();
         if (!File.Exists(path)) return false;
+
+        AudioFileReader? newReader = null;
+        WaveOutEvent? newOutput = null;
         try
         {
-            reader = new AudioFileReader(path);
-            output = new WaveOutEvent();
-            output.PlaybackStopped += (_, _) => StateChanged?.Invoke();
-            output.Init(reader);
-            loadedPath = path;
+            newReader = new AudioFileReader(path);
+            newOutput = new WaveOutEvent();
+            var localOutput = newOutput;
+            newOutput.PlaybackStopped += (_, _) =>
+            {
+                bool active;
+                lock (gate) active = ReferenceEquals(output, localOutput);
+                if (active) StateChanged?.Invoke();
+            };
+            newOutput.Init(newReader);
+
+            lock (gate)
+            {
+                reader = newReader;
+                output = newOutput;
+                loadedPath = path;
+                newReader = null;
+                newOutput = null;
+            }
             StateChanged?.Invoke();
             return true;
         }
         catch (Exception ex)
         {
             Log.Debug($"audio: load failed ({ex.GetType().Name})");
+            try { newOutput?.Dispose(); } catch { }
+            try { newReader?.Dispose(); } catch { }
             Unload();
             return false;
         }
@@ -103,24 +127,37 @@ public sealed class LocalAudioPlayer : IDisposable
 
     public void Seek(double seconds)
     {
-        if (reader == null) return;
-        var clamped = Math.Clamp(seconds, 0, Math.Max(0, reader.TotalTime.TotalSeconds - 0.05));
-        reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+        lock (gate)
+        {
+            if (reader == null) return;
+            var clamped = Math.Clamp(seconds, 0, Math.Max(0, reader.TotalTime.TotalSeconds - 0.05));
+            reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+        }
     }
 
     public void Play()
     {
-        if (output == null || reader == null) return;
-        if (reader.CurrentTime >= reader.TotalTime - TimeSpan.FromMilliseconds(150))
-            reader.CurrentTime = TimeSpan.Zero;
-        output.Play();
-        StateChanged?.Invoke();
+        bool started;
+        lock (gate)
+        {
+            if (output == null || reader == null) return;
+            if (reader.CurrentTime >= reader.TotalTime - TimeSpan.FromMilliseconds(150))
+                reader.CurrentTime = TimeSpan.Zero;
+            output.Play();
+            started = true;
+        }
+        if (started) StateChanged?.Invoke();
     }
 
     public void Pause()
     {
-        output?.Pause();
-        StateChanged?.Invoke();
+        bool hadOutput;
+        lock (gate)
+        {
+            hadOutput = output != null;
+            output?.Pause();
+        }
+        if (hadOutput) StateChanged?.Invoke();
     }
 
     public void Toggle()
@@ -131,12 +168,19 @@ public sealed class LocalAudioPlayer : IDisposable
 
     public void Unload()
     {
-        loadedPath = null;
-        try { output?.Stop(); } catch { }
-        try { output?.Dispose(); } catch { }
-        try { reader?.Dispose(); } catch { }
-        output = null;
-        reader = null;
+        WaveOutEvent? oldOutput;
+        AudioFileReader? oldReader;
+        lock (gate)
+        {
+            loadedPath = null;
+            oldOutput = output;
+            oldReader = reader;
+            output = null;
+            reader = null;
+        }
+        try { oldOutput?.Stop(); } catch { }
+        try { oldOutput?.Dispose(); } catch { }
+        try { oldReader?.Dispose(); } catch { }
     }
 
     public void Dispose() => Unload();

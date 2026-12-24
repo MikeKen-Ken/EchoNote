@@ -71,7 +71,7 @@ internal sealed class QwenWorker : ISpeechRecognizer
     private readonly CancellationToken cancellation;
     private int sequence;
 
-    private QwenWorker(Process process, CancellationToken token)
+    internal QwenWorker(Process process, CancellationToken token)
     {
         this.process = process;
         cancellation = token;
@@ -116,7 +116,7 @@ internal sealed class QwenWorker : ISpeechRecognizer
         var worker = new QwenWorker(process, token);
         try
         {
-            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            _ = DrainStderrAsync(process.StandardError.BaseStream);
             await worker.Exchange(null, 0).ConfigureAwait(false);
             return worker;
         }
@@ -125,6 +125,12 @@ internal sealed class QwenWorker : ISpeechRecognizer
             worker.Dispose();
             throw;
         }
+    }
+
+    private static async Task DrainStderrAsync(Stream stderr)
+    {
+        try { await stderr.CopyToAsync(Stream.Null).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { }
     }
 
     private static InvalidOperationException Failure(string? kind = null) => kind == "memory"
@@ -174,7 +180,7 @@ internal sealed class QwenWorker : ISpeechRecognizer
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(expected == 0 ? 180 : 300));
-        using var registration = deadline.Token.Register(Kill);
+        using var registration = deadline.Token.Register(() => _ = Task.Run(Kill));
         try
         {
             if (payload != null)
@@ -202,11 +208,11 @@ internal sealed class QwenWorker : ISpeechRecognizer
     private void Kill()
     {
         try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        catch (Exception e) when (e is AggregateException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch (Exception e) when (e is AggregateException or System.ComponentModel.Win32Exception or InvalidOperationException or ObjectDisposedException)
         {
-            // A child may exit during enumeration. Cancellation callbacks must never throw on the UI thread.
+            // A child may exit during enumeration. Cancellation callbacks must never throw.
             try { if (!process.HasExited) process.Kill(); }
-            catch (Exception retry) when (retry is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            catch (Exception retry) when (retry is System.ComponentModel.Win32Exception or InvalidOperationException or ObjectDisposedException) { }
         }
     }
 
@@ -214,13 +220,23 @@ internal sealed class QwenWorker : ISpeechRecognizer
     {
         try
         {
-            try { process.StandardInput.Close(); } catch (IOException) { }
-            if (!process.WaitForExit(2500))
+            try { process.StandardInput.Close(); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+
+            var exited = false;
+            try { exited = process.HasExited; }
+            catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { exited = true; }
+
+            if (!exited && !process.WaitForExit(1500))
             {
                 Kill();
-                process.WaitForExit(2500);
+                try { process.WaitForExit(1500); }
+                catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { }
             }
         }
-        finally { process.Dispose(); }
+        finally
+        {
+            try { process.Dispose(); } catch { }
+        }
     }
 }

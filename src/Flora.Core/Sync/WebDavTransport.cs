@@ -26,6 +26,7 @@ public sealed class WebDavTransport : ISyncTransport
         serverBaseUri = new Uri(normalized, UriKind.Absolute);
         rootFolder = (remoteFolder ?? "FloraSync").Trim().Replace('\\', '/').Trim('/');
         if (rootFolder.Length == 0) rootFolder = "FloraSync";
+        SyncPathValidator.ValidateRelativePath(rootFolder);
 
         // Use SocketsHttpHandler directly so WebDAV verbs (PROPFIND/MKCOL) work on Android, where
         // AndroidMessageHandler (Java HttpURLConnection) rejects non-standard HTTP methods.
@@ -50,9 +51,12 @@ public sealed class WebDavTransport : ISyncTransport
 
     private Uri BuildUri(string relativePath, bool isDirectory = false)
     {
-        var combined = string.IsNullOrEmpty(relativePath)
+        var validated = isDirectory
+            ? SyncPathValidator.ValidateRelativeDirectory(relativePath)
+            : SyncPathValidator.ValidateRelativePath(relativePath);
+        var combined = string.IsNullOrEmpty(validated)
             ? rootFolder
-            : $"{rootFolder}/{relativePath.Trim('/')}";
+            : $"{rootFolder}/{validated}";
         var encoded = string.Join('/', combined.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
         if (isDirectory && !encoded.EndsWith('/')) encoded += "/";
         return new Uri(serverBaseUri, encoded);
@@ -102,7 +106,7 @@ public sealed class WebDavTransport : ISyncTransport
 
     public async Task EnsureDirectoryAsync(string relativeDir, CancellationToken ct = default)
     {
-        var clean = (relativeDir ?? "").Trim().Replace('\\', '/').Trim('/');
+        var clean = SyncPathValidator.ValidateRelativeDirectory(relativeDir);
         var segments = clean.Length == 0
             ? Array.Empty<string>()
             : clean.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -158,22 +162,41 @@ public sealed class WebDavTransport : ISyncTransport
         return new(SyncBlobStatus.Ok, bytes, ReadRawETag(resp));
     }
 
-    public async Task<SyncPutResult> PutAsync(
+    public Task<SyncPutResult> PutAsync(
         string relativePath,
         byte[] data,
         string contentType = "application/octet-stream",
         string? ifMatch = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        PutInternalAsync(relativePath, data, contentType, ifMatch, ifNoneMatch: null, ct);
+
+    public Task<SyncPutResult> PutIfAbsentAsync(
+        string relativePath,
+        byte[] data,
+        string contentType = "application/octet-stream",
+        CancellationToken ct = default) =>
+        PutInternalAsync(relativePath, data, contentType, ifMatch: null, ifNoneMatch: "*", ct);
+
+    private async Task<SyncPutResult> PutInternalAsync(
+        string relativePath,
+        byte[] data,
+        string contentType,
+        string? ifMatch,
+        string? ifNoneMatch,
+        CancellationToken ct)
     {
-        var slash = relativePath.LastIndexOf('/');
+        var validated = SyncPathValidator.ValidateRelativePath(relativePath);
+        var slash = validated.LastIndexOf('/');
         if (slash > 0)
-            await EnsureDirectoryAsync(relativePath[..slash], ct).ConfigureAwait(false);
+            await EnsureDirectoryAsync(validated[..slash], ct).ConfigureAwait(false);
         else
             await EnsureDirectoryAsync("", ct).ConfigureAwait(false);
 
-        using var req = new HttpRequestMessage(HttpMethod.Put, BuildUri(relativePath));
+        using var req = new HttpRequestMessage(HttpMethod.Put, BuildUri(validated));
         if (!string.IsNullOrEmpty(ifMatch))
             req.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+        if (!string.IsNullOrEmpty(ifNoneMatch))
+            req.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
         req.Content = new ByteArrayContent(data);
         req.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
 
