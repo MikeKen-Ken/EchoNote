@@ -1333,13 +1333,10 @@ public sealed class SyncEngine : IDisposable
     }
 
     private bool CanUpsertSynced(Session session) =>
-        !string.IsNullOrWhiteSpace(session.Id)
+        MeetingAccess.Valid(session.Id)
         && session.Id != store.LiveId
         && session.EndedAt != null
-        && session.Lines.Count > 0
-        && session.Id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
-        && !session.Id.Contains('/')
-        && !session.Id.Contains('\\');
+        && session.Lines.Count > 0;
 
     private SerializedSession? LoadSerializedSession(string id, DateTime updatedAt)
     {

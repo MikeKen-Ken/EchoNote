@@ -364,6 +364,45 @@ public sealed class AudioSyncSecurityTests
         Assert.Empty(okHandler.Requests);
     }
 
+    [Fact]
+    public async Task SyncEngine_RejectsCraftedDotDotSessionIdInRemoteBlob()
+    {
+        var remote = new ConditionalSyncTransport();
+        var evilSession = new Session
+        {
+            Id = "..",
+            Title = "evil",
+            StartedAt = DateTime.UtcNow.AddMinutes(-5),
+            EndedAt = DateTime.UtcNow,
+            Lines = [new TranscriptLine { Id = "l1", T = 1.0, Speaker = "them", Src = "crafted" }],
+        };
+        var evilBytes = JsonSerializer.SerializeToUtf8Bytes(evilSession, Json.Options);
+        remote.SeedFile("sessions/2026-12/crafted.dat", SyncCodec.Encode(evilBytes, null));
+        var manifest = new SyncManifest
+        {
+            Version = 1,
+            UpdatedAt = DateTime.UtcNow,
+            Sessions = new(StringComparer.Ordinal)
+            {
+                [".."] = new SyncSessionEntry
+                {
+                    Id = "..",
+                    Path = "sessions/2026-12/crafted.dat",
+                    UpdatedAt = DateTime.UtcNow,
+                    Sha256 = SyncCodec.Sha256Hex(evilBytes),
+                    Deleted = false,
+                },
+            },
+        };
+        remote.SeedFile("manifest.dat", SyncCodec.Encode(JsonSerializer.SerializeToUtf8Bytes(manifest, Json.Options), null));
+
+        using var fixture = new SyncFixture(remote);
+        var res = await fixture.Engine.SyncNowAsync();
+        Assert.True(res.Ok);
+        Assert.Equal(0, res.Summary!.DownloadedSessions);
+        Assert.Empty(fixture.Store.All);
+    }
+
     // ── #9 [P1]: Defer remote deletes and local mutations until manifest PUT succeeds ──
 
     [Fact]

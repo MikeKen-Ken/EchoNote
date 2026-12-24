@@ -61,18 +61,24 @@ public static class VideoDownload
         using var process = Process.Start(start) ?? throw new InvalidOperationException(L.T("视频下载失败，请检查链接或网络"));
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeoutCts.CancelAfter(DownloadTimeout);
-        using var registration = timeoutCts.Token.Register(() => _ = Task.Run(() =>
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); }
             catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or ObjectDisposedException) { }
-        }));
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            using var killWait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { await process.WaitForExitAsync(killWait.Token).ConfigureAwait(false); }
+            catch (Exception error) when (error is OperationCanceledException or InvalidOperationException or ObjectDisposedException) { }
+            token.ThrowIfCancellationRequested();
+            throw new InvalidOperationException(L.T("视频下载超时，请稍后重试"));
+        }
         await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        if (timeoutCts.IsCancellationRequested)
-            throw new InvalidOperationException(L.T("视频下载超时，请稍后重试"));
         return (process.ExitCode, await stdout, await stderr);
     }
 

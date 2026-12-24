@@ -167,7 +167,7 @@ public sealed class LoopbackSource : IAudioSource
         {
             await Task.Delay(reopenDelay, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
             return;
         }
@@ -354,7 +354,7 @@ public sealed class MicSource : IAudioSource
         {
             await Task.Delay(reopenDelay, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
             return;
         }
