@@ -382,11 +382,12 @@ public sealed class AiClient
         var delay = 1.0;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            var queued = DateTime.Now;
+            var queued = NowMs();
             await Acquire(priority, p.Info.Spacing, ct);
-            var started = DateTime.Now;
-            if (started - queued > TimeSpan.FromSeconds(5))
-                Log.Debug($"ai: {priority} waited {(started - queued).TotalSeconds:F0} s for a free slot ({Queued} still queued)");
+            var started = NowMs();
+            if (started - queued > 5000)
+                Log.Debug($"ai: {priority} waited {(started - queued) / 1000.0:F0} s for a free slot ({Queued} still queued)");
+            var retryAfter = false;
             try
             {
                 var root = await Post(p, "chat/completions", body, timeout ?? TimeSpan.FromSeconds(30), ct,
@@ -406,16 +407,13 @@ public sealed class AiClient
                     Log.Debug($"ai: {priority} search-style reply dropped");
                     throw new AiException(AiFailure.Hijacked);
                 }
-                Log.Debug($"ai: {p.Preset} {priority} ok {(int)(DateTime.Now - started).TotalMilliseconds} ms");
+                Log.Debug($"ai: {p.Preset} {priority} ok {NowMs() - started} ms");
                 RateLimitedAt = null;
                 return trimmed;
             }
             catch (AiException e) when (e.Failure == AiFailure.RateLimited && attempt < attempts)
             {
-                var wait = delay + Random.Shared.NextDouble() * 0.5;
-                Log.Debug($"ai: {priority} 429, retry in {wait:F1} s");
-                await Task.Delay(TimeSpan.FromSeconds(wait), ct);
-                delay *= 2;
+                retryAfter = true;
             }
             catch (AiException e) when (e.Failure == AiFailure.RateLimited)
             {
@@ -423,6 +421,14 @@ public sealed class AiClient
                 throw;
             }
             finally { Release(); }
+
+            if (retryAfter)
+            {
+                var wait = delay + Random.Shared.NextDouble() * 0.5;
+                Log.Debug($"ai: {priority} 429, retry in {wait:F1} s");
+                await Task.Delay(TimeSpan.FromSeconds(wait), ct);
+                delay *= 2;
+            }
         }
         throw new AiException(AiFailure.RateLimited);
     }
@@ -644,13 +650,22 @@ public sealed class AiClient
     // most urgent waiting one first. A local model answers one request at a time: sent everything at
     // once it queues them itself, out of our sight, and the ones at the back time out.
     public const int MaxInFlight = 3;
+    private sealed class Waiter(Priority priority, long seq)
+    {
+        public Priority Priority { get; } = priority;
+        public long Seq { get; } = seq;
+        public TaskCompletionSource Tcs { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationTokenRegistration Registration;
+    }
+
     private readonly object gate = new();
-    private DateTime lastStart = DateTime.MinValue;
-    private readonly List<(Priority P, long Seq, TaskCompletionSource Tcs)> waiting = [];
+    internal Func<long> NowMs { get; set; } = static () => Environment.TickCount64;
+    private long? lastStartMs;
+    private readonly List<Waiter> waiting = [];
     private long seq;
     private bool pumping;
     private int inFlight;
-    private TimeSpan spacing = TimeSpan.FromSeconds(0.25);
+    private long spacingMs = 250;
 
     /// Requests waiting for a free slot.
     public int Queued
@@ -658,38 +673,72 @@ public sealed class AiClient
         get { lock (gate) return waiting.Count; }
     }
 
+    internal int InFlight
+    {
+        get { lock (gate) return inFlight; }
+    }
+
+    internal Task AcquireForTest(Priority p, double seconds, CancellationToken ct) => Acquire(p, seconds, ct);
+    internal void ReleaseForTest() => Release();
+
     private Task Acquire(Priority p, double seconds, CancellationToken ct)
     {
+        if (ct.IsCancellationRequested)
+            return Task.FromCanceled(ct);
+        Waiter entry;
         lock (gate)
         {
-            spacing = TimeSpan.FromSeconds(seconds);
-            if (waiting.Count == 0 && HasRoom(p) && DateTime.Now - lastStart >= spacing)
+            ct.ThrowIfCancellationRequested();
+            spacingMs = Math.Max(0, (long)Math.Round(seconds * 1000.0));
+            var now = NowMs();
+            var ready = lastStartMs is not { } prev || now - prev >= spacingMs;
+            if (waiting.Count == 0 && HasRoom(p) && ready)
             {
-                lastStart = DateTime.Now;
+                lastStartMs = now;
                 inFlight++;
                 return Task.CompletedTask;
             }
-            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var entry = (p, ++seq, tcs);
+            entry = new Waiter(p, ++seq);
             waiting.Add(entry);
             Pump();
-            // Given up while waiting: leave the queue (a slot handed to it meanwhile goes back).
-            ct.Register(() =>
-            {
-                lock (gate)
-                {
-                    if (waiting.Remove(entry)) tcs.TrySetCanceled(ct);
-                }
-            });
-            return tcs.Task;
         }
+        if (ct.CanBeCanceled)
+        {
+            var reg = ct.Register(static state =>
+            {
+                var (self, w, token) = ((AiClient, Waiter, CancellationToken))state!;
+                CancellationTokenRegistration toDispose = default;
+                var removed = false;
+                lock (self.gate)
+                {
+                    if (self.waiting.Remove(w))
+                    {
+                        removed = true;
+                        toDispose = w.Registration;
+                        w.Registration = default;
+                    }
+                }
+                toDispose.Dispose();
+                if (removed) w.Tcs.TrySetCanceled(token);
+            }, (this, entry, ct));
+            var alreadyDequeued = false;
+            lock (gate)
+            {
+                if (waiting.Contains(entry))
+                    entry.Registration = reg;
+                else
+                    alreadyDequeued = true;
+            }
+            if (alreadyDequeued) reg.Dispose();
+        }
+        return entry.Tcs.Task;
     }
 
     /// Speak-back (someone waiting to talk) gets one slot more than the rest, so it never waits
     /// behind a notes update that can take a minute and a half.
     private bool HasRoom(Priority p) => inFlight < MaxInFlight + (p == Priority.Speak ? 1 : 0);
 
-    private (Priority P, long Seq, TaskCompletionSource Tcs) Next() => waiting.OrderBy(w => w.P).ThenBy(w => w.Seq).First();
+    private Waiter Next() => waiting.OrderBy(w => w.Priority).ThenBy(w => w.Seq).First();
 
     /// A request is done (answered, failed or given up): its slot goes to the next one waiting.
     private void Release()
@@ -703,23 +752,33 @@ public sealed class AiClient
 
     private void Pump()
     {
-        if (pumping || waiting.Count == 0 || !HasRoom(Next().P)) return;
+        if (pumping || waiting.Count == 0 || !HasRoom(Next().Priority)) return;
         pumping = true;
-        var wait = spacing - (DateTime.Now - lastStart);
-        if (wait < TimeSpan.Zero) wait = TimeSpan.Zero;
-        _ = Task.Delay(wait).ContinueWith(_ =>
+        var now = NowMs();
+        var waitMs = lastStartMs is { } prev ? Math.Clamp(spacingMs - (now - prev), 0, spacingMs) : 0;
+        _ = Task.Delay(TimeSpan.FromMilliseconds(waitMs)).ContinueWith(_ =>
         {
+            Waiter? granted = null;
+            CancellationTokenRegistration regToDispose = default;
             lock (gate)
             {
                 pumping = false;
-                if (waiting.Count == 0 || !HasRoom(Next().P)) return;
-                var next = Next();
-                waiting.Remove(next);
-                lastStart = DateTime.Now;
-                inFlight++;
-                next.Tcs.TrySetResult();
+                if (waiting.Count > 0 && HasRoom(Next().Priority))
+                {
+                    granted = Next();
+                    waiting.Remove(granted);
+                    regToDispose = granted.Registration;
+                    granted.Registration = default;
+                    lastStartMs = NowMs();
+                    inFlight++;
+                }
                 Pump();
             }
-        });
+            if (granted != null)
+            {
+                regToDispose.Dispose();
+                granted.Tcs.TrySetResult();
+            }
+        }, TaskScheduler.Default);
     }
 }

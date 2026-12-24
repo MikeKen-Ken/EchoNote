@@ -424,8 +424,15 @@ public sealed class NotesEngine
     {
         public static LineStamp Of(TranscriptLine l) => new(l.Id, l.Src, l.T, l.Starred == true, l.Voice, l.Speaker);
     }
+    private sealed class PendingFinalJob(string id, bool automatic)
+    {
+        public string Id { get; } = id;
+        public bool Automatic { get; set; } = automatic;
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     private int inFlight;
-    private (string Id, bool Automatic)? pendingFinal;
+    private readonly List<PendingFinalJob> pendingFinals = [];
     private TaskCompletionSource? idleTcs;
     private DateTime lastAttempt = DateTime.MinValue;
     /// Live updates failed in a row (reset by one that works).
@@ -434,7 +441,7 @@ public sealed class NotesEngine
 
     public bool IsBusy
     {
-        get { lock (stateGate) return inFlight == 1 || pendingFinal != null; }
+        get { lock (stateGate) return inFlight == 1 || pendingFinals.Count > 0; }
     }
 
     /// Waits until all active and queued notes updates complete.
@@ -467,9 +474,10 @@ public sealed class NotesEngine
     {
         sessionId = id;
         ShownId = id;
-        Notes = store.Get(id)?.Notes ?? new MeetingNotes();
+        var snap = store.Snapshot(id, freezeLines: true);
+        Notes = snap?.Notes ?? new MeetingNotes();
         if (Notes.Covered > 0 && !checkpoints.TryGetValue(Notes, out _))
-            checkpoints.Add(Notes, store.LinesOf(id).Take(Notes.Covered).Select(LineStamp.Of).ToHashSet());
+            checkpoints.Add(Notes, (snap?.Lines ?? []).Take(Notes.Covered).Select(LineStamp.Of).ToHashSet());
         Status = ai.HasKey ? State.Idle : State.NoKey;
         lastAttempt = DateTime.Now;
         failures = 0;
@@ -489,14 +497,14 @@ public sealed class NotesEngine
 
     internal void CompleteAutomatically(string id)
     {
-        if (store.Get(id) is { AutomaticNotesDisabled: false, Lines.Count: > 0 })
+        if (store.Snapshot(id) is { AutomaticNotesDisabled: false, Lines.Count: > 0 })
             _ = Update(id, final: true, automatic: true);
     }
 
     public void Show(string id)
     {
         ShownId = id;
-        Notes = store.Get(id)?.Notes ?? new MeetingNotes();
+        Notes = store.Snapshot(id)?.Notes ?? new MeetingNotes();
         Changed?.Invoke();
     }
 
@@ -510,7 +518,7 @@ public sealed class NotesEngine
 
     public void UpdateNow()
     {
-        if (sessionId is { } id && store.Get(id) is { AutomaticNotesDisabled: false }) _ = Update(id, final: false);
+        if (sessionId is { } id && store.Snapshot(id) is { AutomaticNotesDisabled: false }) _ = Update(id, final: false);
     }
 
     // A faster preference must not shorten the retry delay after a provider failure.
@@ -522,17 +530,17 @@ public sealed class NotesEngine
             (first ? lines >= 3 || elapsed > TimeSpan.FromSeconds(20) : elapsed >= interval);
     }
 
-    private void Tick()
+    internal void Tick()
     {
         if (Status is State.NoKey or State.InvalidKey && ai.Usable) Status = State.Idle;
         if (Status == State.Idle && !ai.HasKey) { Status = State.NoKey; Changed?.Invoke(); }
         var id = sessionId;
         if (id == null || IsBusy || !Live()) return;
-        var s = store.Get(id);
+        var s = store.Snapshot(id, freezeLines: true);
         if (s == null || s.AutomaticNotesDisabled || s.Lines.Count == 0) return;
         var interval = TimeSpan.FromSeconds(Math.Clamp(LiveIntervalSeconds(), 15, 120));
         if (s.Lines.Count == Notes.Covered && (DateTime.Now - lastAttempt < interval ||
-            !checkpoints.TryGetValue(Notes, out var known) || store.LinesOf(id).All(l => known.Contains(LineStamp.Of(l))))) return;
+            !checkpoints.TryGetValue(Notes, out var known) || s.Lines.All(l => known.Contains(LineStamp.Of(l))))) return;
         var due = LiveUpdateDue(Notes.IsEmpty, s.Lines.Count, DateTime.Now - lastAttempt, interval, failures);
         if (due) _ = Update(id, final: false);
     }
@@ -541,16 +549,27 @@ public sealed class NotesEngine
 
     private Task Update(string id, bool final, bool automatic)
     {
-        var queuedWhileBusy = false;
+        Task? queuedTask = null;
         lock (stateGate)
         {
             if (inFlight == 1)
             {
-                // Never drop the end-of-meeting pass: queue it.
+                // Never drop the end-of-meeting or manual pass: deduplicate in FIFO order while
+                // preserving manual regeneration semantics (never downgrade manual -> automatic).
                 if (!final) return Task.CompletedTask;
-                pendingFinal = (id, automatic);
-                GeneratingId = id;
-                queuedWhileBusy = true;
+                var existing = pendingFinals.FirstOrDefault(j => j.Id == id);
+                if (existing != null)
+                {
+                    if (!automatic) existing.Automatic = false;
+                    queuedTask = existing.Completion.Task;
+                }
+                else
+                {
+                    var job = new PendingFinalJob(id, automatic);
+                    pendingFinals.Add(job);
+                    GeneratingId ??= id;
+                    queuedTask = job.Completion.Task;
+                }
             }
             else
             {
@@ -558,15 +577,15 @@ public sealed class NotesEngine
                 idleTcs ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             }
         }
-        if (queuedWhileBusy)
+        if (queuedTask != null)
         {
             Changed?.Invoke();
-            return Task.CompletedTask;
+            return queuedTask;
         }
-        return RunUpdateAsync(id, final, automatic);
+        return RunUpdateAsync(id, final, automatic, completion: null);
     }
 
-    private async Task RunUpdateAsync(string id, bool final, bool automatic)
+    private async Task RunUpdateAsync(string id, bool final, bool automatic, TaskCompletionSource? completion)
     {
         try
         {
@@ -650,7 +669,14 @@ public sealed class NotesEngine
                     based.Final = true;
                     store.SetNotes(id, based);
                     if (id == ShownId) Notes = based;
-                    if (OnFinalNotes is { } done) await done(id);
+                    Status = State.Idle;
+                    if (LastFailedId == id) { LastFailedId = null; LastError = null; }
+                    if (OnFinalNotes is { } done)
+                    {
+                        try { await done(id); }
+                        catch (Exception ex) { Log.Debug($"notes: final hook failed ({ex.GetType().Name})"); }
+                    }
+                    return;
                 }
                 Status = State.Idle;
                 return;
@@ -710,10 +736,13 @@ public sealed class NotesEngine
             next.Final = final;
             if (id == ShownId) Notes = next;
             store.SetNotes(id, next);
-            if (final && !next.IsEmpty && OnFinalNotes is { } onFinalNotes)
-                await onFinalNotes(id);
             Status = State.Idle;
             if (LastFailedId == id) { LastFailedId = null; LastError = null; }
+            if (final && !next.IsEmpty && OnFinalNotes is { } onFinalNotes)
+            {
+                try { await onFinalNotes(id); }
+                catch (Exception ex) { Log.Debug($"notes: final hook failed ({ex.GetType().Name})"); }
+            }
             Log.Debug($"notes: {(final ? "final" : "live")} update {changed.Length} new or updated lines → {next.Topics.Count} topics in {(int)(DateTime.Now - started).TotalSeconds} s");
         }
         catch (AiException e)
@@ -747,15 +776,15 @@ public sealed class NotesEngine
         finally
         {
             TaskCompletionSource? completedTcs = null;
-            (string Id, bool Automatic)? nextJob = null;
+            PendingFinalJob? nextJob = null;
             lock (stateGate)
             {
                 if (final && GeneratingId == id) GeneratingId = null;
-                if (pendingFinal is { } queued)
+                if (pendingFinals.Count > 0)
                 {
-                    pendingFinal = null;
-                    nextJob = queued;
-                    GeneratingId = queued.Id;
+                    nextJob = pendingFinals[0];
+                    pendingFinals.RemoveAt(0);
+                    GeneratingId = nextJob.Id;
                     // Keep inFlight = 1 and idleTcs active across the handoff so WaitIdleAsync never sees an idle gap.
                 }
                 else
@@ -771,7 +800,8 @@ public sealed class NotesEngine
             }
             finally
             {
-                if (nextJob is { } job) _ = RunUpdateAsync(job.Id, final: true, job.Automatic);
+                completion?.TrySetResult();
+                if (nextJob != null) _ = RunUpdateAsync(nextJob.Id, final: true, nextJob.Automatic, nextJob.Completion);
                 else completedTcs?.TrySetResult();
             }
         }

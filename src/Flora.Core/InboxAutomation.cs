@@ -110,10 +110,18 @@ public sealed class InboxAutomation
         Pending job;
         string approved;
         CancellationTokenSource run;
+        Pending[] candidates;
+        lock (gate)
+        {
+            if (active != null || state.Target == null) return false;
+            candidates = state.Jobs.Where(j => !j.Failed).ToArray();
+        }
+        var selected = candidates.FirstOrDefault(j => available(j.Id));
+        if (selected == null) return false;
         lock (gate)
         {
             if (active != null || state.Target == null ||
-                state.Jobs.FirstOrDefault(j => !j.Failed && available(j.Id)) is not { } next) return false;
+                state.Jobs.FirstOrDefault(j => j.Id == selected.Id && !j.Failed) is not { } next) return false;
             job = next;
             active = job.Id;
             approved = state.Target;
@@ -142,12 +150,16 @@ public sealed class InboxAutomation
             notes.Final = true;
             notes.UpdatedAt = DateTime.UtcNow;
             notes.Covered = s.Lines.Count;
+            var isAvailable = available(job.Id);
+            var targetMatches = AiClient.TargetId(ai.Current) == approved;
+            bool shouldInstall;
             lock (gate)
             {
                 ct.ThrowIfCancellationRequested();
-                if (available(job.Id) && AiClient.TargetId(ai.Current) == approved)
-                    success = store.InstallInboxNotes(job.Id, job.Digest, notes);
+                shouldInstall = isAvailable && targetMatches && state.Target == approved;
             }
+            if (shouldInstall)
+                success = store.InstallInboxNotes(job.Id, job.Digest, notes, ct);
         }
         catch (Exception ex) { Log.Debug($"inbox notes: {ex.GetType().Name}"); }
         finally
@@ -200,11 +212,12 @@ public sealed partial class SessionStore
         }
     }
 
-    internal bool InstallInboxNotes(string id, string digest, MeetingNotes notes)
+    internal bool InstallInboxNotes(string id, string digest, MeetingNotes notes, CancellationToken ct = default)
     {
         lock (saveGate)
         lock (gate)
         {
+            if (ct.IsCancellationRequested) return false;
             var session = Get(id);
             if (session == null || session.EndedAt == null || session.Notes != null ||
                 InboxAutomation.Digest(session) != digest) return false;
@@ -212,8 +225,14 @@ public sealed partial class SessionStore
             var updated = Snapshot(id)!;
             updated.Notes = notes;
             updated.TemplateId = notes.TemplateId;
-            File.WriteAllText(path + ".notes.tmp", JsonSerializer.Serialize(updated, Json.Options));
-            File.Move(path + ".notes.tmp", path, true);
+            var tmp = path + ".notes.tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(updated, Json.Options));
+            if (ct.IsCancellationRequested)
+            {
+                try { File.Delete(tmp); } catch { }
+                return false;
+            }
+            File.Move(tmp, path, true);
             session.Notes = notes;
             session.TemplateId = notes.TemplateId;
             dirty.Remove(id);

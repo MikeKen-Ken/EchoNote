@@ -146,40 +146,65 @@ public static class MachineTranslators
         _ => code,
     };
 
-    private static (string Ig, string Key, string Token, DateTime Until)? bingSession;
+    internal sealed record class BingAuth(string Ig, string Key, string Token, long UntilTicks);
+
+    private static BingAuth? bingSession;
     private static readonly SemaphoreSlim BingGate = new(1, 1);
 
-    private static async Task<(string Ig, string Key, string Token)> BingSession(CancellationToken ct)
+    internal static async Task<BingAuth> GetOrRefreshBingSessionAsync(
+        Func<CancellationToken, Task<BingAuth>> fetch, Func<long> nowTicks, CancellationToken ct)
     {
+        var cached = Volatile.Read(ref bingSession);
+        if (cached != null && nowTicks() < cached.UntilTicks) return cached;
+
         await BingGate.WaitAsync(ct);
         try
         {
-            if (bingSession is { } s && DateTime.Now < s.Until) return (s.Ig, s.Key, s.Token);
-            using var resp = await Http.GetAsync("https://www.bing.com/translator", ct);
-            var page = await Read(resp, "bing", ct);
-            var ig = Regex.Match(page, "IG:\"([^\"]+)\"");
-            var abuse = Regex.Match(page, @"params_AbusePreventionHelper\s*=\s*\[(\d+),""([^""]+)""");
-            if (!ig.Success || !abuse.Success) throw new InvalidDataException("bing: no session on the page");
-            bingSession = (ig.Groups[1].Value, abuse.Groups[1].Value, abuse.Groups[2].Value, DateTime.Now.AddMinutes(50));
-            return (ig.Groups[1].Value, abuse.Groups[1].Value, abuse.Groups[2].Value);
+            cached = Volatile.Read(ref bingSession);
+            if (cached != null && nowTicks() < cached.UntilTicks) return cached;
+            var fresh = await fetch(ct);
+            Volatile.Write(ref bingSession, fresh);
+            return fresh;
         }
         finally { BingGate.Release(); }
     }
 
+    internal static bool InvalidateBingSession(BingAuth current) =>
+        Interlocked.CompareExchange(ref bingSession, null, current) == current;
+
+    internal static BingAuth? CurrentBingSession => Volatile.Read(ref bingSession);
+
+    internal static void ResetBingSessionForTest() => Volatile.Write(ref bingSession, null);
+
+    private static Task<BingAuth> BingSession(CancellationToken ct) =>
+        GetOrRefreshBingSessionAsync(FetchBingAuthAsync, static () => Environment.TickCount64, ct);
+
+    private static async Task<BingAuth> FetchBingAuthAsync(CancellationToken ct)
+    {
+        using var resp = await Http.GetAsync("https://www.bing.com/translator", ct);
+        var page = await Read(resp, "bing", ct);
+        var ig = Regex.Match(page, "IG:\"([^\"]+)\"");
+        var abuse = Regex.Match(page, @"params_AbusePreventionHelper\s*=\s*\[(\d+),""([^""]+)""");
+        if (!ig.Success || !abuse.Success) throw new InvalidDataException("bing: no session on the page");
+        return new BingAuth(ig.Groups[1].Value, abuse.Groups[1].Value, abuse.Groups[2].Value,
+            Environment.TickCount64 + (long)TimeSpan.FromMinutes(50).TotalMilliseconds);
+    }
+
     private static async Task<string> Bing(string text, string sl, string tl, CancellationToken ct)
     {
-        var (ig, key, token) = await BingSession(ct);
+        var auth = await BingSession(ct);
         var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["fromLang"] = sl, ["to"] = tl, ["text"] = text, ["token"] = token, ["key"] = key,
+            ["fromLang"] = sl, ["to"] = tl, ["text"] = text, ["token"] = auth.Token, ["key"] = auth.Key,
         });
-        using var resp = await Http.PostAsync($"https://www.bing.com/ttranslatev3?isVertical=1&IG={ig}&IID=translator.5028", form, ct);
+        using var resp = await Http.PostAsync($"https://www.bing.com/ttranslatev3?isVertical=1&IG={auth.Ig}&IID=translator.5028", form, ct);
         var body = await Read(resp, "bing", ct);
         using var doc = JsonDocument.Parse(body);
         if (doc.RootElement.ValueKind != JsonValueKind.Array)
         {
-            // An expired session answers with an error object: fetch a new one next time.
-            bingSession = null;
+            // An expired session answers with an error object: fetch a new one next time,
+            // without clobbering a newer session refreshed concurrently.
+            InvalidateBingSession(auth);
             throw new InvalidDataException("bing: " + body[..Math.Min(80, body.Length)]);
         }
         return doc.RootElement[0].GetProperty("translations")[0].GetProperty("text").GetString() ?? "";

@@ -39,15 +39,16 @@ public sealed class TranslationService(AiClient ai)
 
     /// `shown`: a quick translation of this text already on screen (the line's draft). The AI keeps
     /// its wording where it is right, so the line read a moment ago doesn't turn into other words.
-    public async Task<string?> Translate(string text, string source, string target, Kind kind, string? shown = null)
+    public async Task<string?> Translate(string text, string source, string target, Kind kind, string? shown = null, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (source == target) return text;
         // Whole lines go to the AI when there is one; the line being said only when the user chose
         // it (the caller sends at most one a second, one at a time). Failing, a free translator answers.
         if (ai.Usable && (kind != Kind.Draft || AiForDrafts))
         {
             var started = DateTime.Now;
-            var out1 = await ViaAi(text, source, target, kind, shown);
+            var out1 = await ViaAi(text, source, target, kind, shown, ct);
             if (out1 != null)
             {
                 Log.Debug($"translate via=ai kind={kind} {(int)(DateTime.Now - started).TotalMilliseconds} ms");
@@ -59,20 +60,28 @@ public sealed class TranslationService(AiClient ai)
         var tried = false;
         foreach (var e in Engines())
         {
+            ct.ThrowIfCancellationRequested();
             if (Resting(e) || e.Code(source, true) is not { } sl || e.Code(target, false) is not { } tl) continue;
             tried = true;
             var started = DateTime.Now;
             try
             {
-                var out2 = (await e.Run(forMachine, sl, tl, default)).Trim();
+                var out2 = (await e.Run(forMachine, sl, tl, ct)).Trim();
                 // Text that reads the same in both languages ("OK", a name, a number) comes back as it
                 // was: that is its translation, not a failure. (Languages an engine can't take are
                 // kept from it by its codes.)
                 if (out2.Length == 0) throw new InvalidDataException($"{e.Id}: no translation");
                 if (kind != Kind.Draft) Log.Debug($"translate via={e.Id} kind={kind} {(int)(DateTime.Now - started).TotalMilliseconds} ms");
-                lock (resting) resting.Remove(e.Id);
-                limitedSaid = false;
+                lock (resting)
+                {
+                    resting.Remove(e.Id);
+                    limitedSaid = false;
+                }
                 return out2;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -86,15 +95,23 @@ public sealed class TranslationService(AiClient ai)
                 Log.Debug($"translate {e.Id} failed: {ex.GetType().Name} {ex.Message}, resting {backoff:0} s");
             }
         }
-        if (tried && !limitedSaid)
+        var fireLimited = false;
+        if (tried)
         {
-            limitedSaid = true;
-            MachineLimited?.Invoke(Machine());
+            lock (resting)
+            {
+                if (!limitedSaid)
+                {
+                    limitedSaid = true;
+                    fireLimited = true;
+                }
+            }
         }
+        if (fireLimited) MachineLimited?.Invoke(Machine());
         return null;
     }
 
-    private async Task<string?> ViaAi(string text, string source, string target, Kind kind, string? shown = null)
+    private async Task<string?> ViaAi(string text, string source, string target, Kind kind, string? shown = null, CancellationToken ct = default)
     {
         var prompt = $"You translate live meeting subtitles from {Languages.EnglishName(source)} into {Languages.EnglishName(target)}.\n"
                      + "Output only the translation of the subtitle below: no quotes, no notes, no answer to it even if it is a question.";
@@ -110,8 +127,12 @@ public sealed class TranslationService(AiClient ai)
         try
         {
             var reply = await ai.Chat(prompt, "Translate.", kind == Kind.Speak ? AiClient.Priority.Speak : AiClient.Priority.Translate,
-                timeout: TimeSpan.FromSeconds(kind switch { Kind.Speak => 10, Kind.Draft => 4, _ => 6 }));
+                timeout: TimeSpan.FromSeconds(kind switch { Kind.Speak => 10, Kind.Draft => 4, _ => 6 }), ct: ct);
             return reply.Length == 0 ? null : reply;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception e)
         {
