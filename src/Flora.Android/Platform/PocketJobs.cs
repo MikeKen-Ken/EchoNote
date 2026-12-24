@@ -188,7 +188,7 @@ public sealed class PocketJobService : JobService
                 if (ReferenceEquals(current, run)) current = null;
                 run.Dispose();
             }
-            try { JobFinished(parameters, needsReschedule: false); }
+            try { JobFinished(parameters, false); }
             catch (Exception e) { Log.Debug($"inbox: JobFinished failed ({e.GetType().Name})"); }
         }
     }

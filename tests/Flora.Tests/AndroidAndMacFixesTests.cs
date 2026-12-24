@@ -174,7 +174,7 @@ public class AndroidAndMacFixesTests
         var observeBody = jobs.Substring(observeStart, 350);
         Assert.Contains("lock (Gate)", observeBody);
         Assert.Contains("private readonly object jobGate = new();", jobs);
-        Assert.Contains("JobFinished(parameters, needsReschedule: false);", jobs);
+        Assert.Contains("JobFinished(parameters, false);", jobs);
     }
 
     // #8 [P1] MacAppModel concurrency gates & source disposal on start failure
