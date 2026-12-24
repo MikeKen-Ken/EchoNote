@@ -40,6 +40,10 @@ public sealed partial class PocketActivity : AppCompatActivity
     private bool recording, sending;
     private CancellationTokenSource? transfer;
     private readonly CancellationTokenSource lifetime = new();
+    private CancellationToken lifetimeToken;
+    private bool destroyed;
+    private int recoveryStarted;
+    private bool IsAlive => !destroyed && !lifetimeToken.IsCancellationRequested && !IsDestroyed && !IsFinishing;
 
     protected override void OnCreate(Bundle? state)
     {
@@ -98,8 +102,10 @@ public sealed partial class PocketActivity : AppCompatActivity
             status.Text = L.T("已解除配对");
             Refresh();
         });
+        lifetimeToken = lifetime.Token;
         if (PocketRecorder.Error != null) status.Text = L.T(PocketRecorder.Error);
         Refresh();
+        EnsureRecoveredAsync();
         _ = Tick();
     }
 
@@ -138,25 +144,54 @@ public sealed partial class PocketActivity : AppCompatActivity
                 : PocketJobs.Offline ? L.T("等待电脑上线或连接同一 Wi-Fi") : L.T("仅自动发送开启后新录的文件。");
     }
 
+    private async void EnsureRecoveredAsync()
+    {
+        if (Interlocked.Exchange(ref recoveryStarted, 1) != 0) return;
+        try
+        {
+            await Task.Run(PocketRecorder.Recover, lifetimeToken);
+            if (IsAlive && !recording) Refresh();
+        }
+        catch (System.OperationCanceledException) { }
+        catch (Exception e) { Log.Debug($"pocket: recover failed ({e.GetType().Name})"); }
+    }
+
     private async Task Tick()
     {
-        while (!lifetime.IsCancellationRequested)
+        while (IsAlive)
         {
-            if (!visible) { await Task.Delay(500); continue; }
-            if (!sending && !recording && (revision != Sync.Changes || wasRunning != PocketJobs.Running)) Refresh();
-            if (!sending && !recording && automatic.Checked && DateTime.UtcNow >= nextPoll)
+            try
             {
-                nextPoll = DateTime.UtcNow.AddSeconds(15);
-                PocketJobs.Kick(this);
+                if (!visible)
+                {
+                    await Task.Delay(500, lifetimeToken);
+                    continue;
+                }
+                if (!sending && !recording && (revision != Sync.Changes || wasRunning != PocketJobs.Running)) Refresh();
+                if (!sending && !recording && automatic.Checked && DateTime.UtcNow >= nextPoll)
+                {
+                    nextPoll = DateTime.UtcNow.AddSeconds(15);
+                    PocketJobs.Kick(this);
+                }
+                RenderSyncState();
+                if (recording != PocketRecorder.Active)
+                {
+                    if (PocketRecorder.Error != null) status.Text = L.T(PocketRecorder.Error);
+                    Refresh();
+                }
+                if (recording) RenderTimer();
+                await Task.Delay(500, lifetimeToken);
             }
-            RenderSyncState();
-            if (recording != PocketRecorder.Active)
+            catch (System.OperationCanceledException)
             {
-                if (PocketRecorder.Error != null) status.Text = L.T(PocketRecorder.Error);
-                Refresh();
+                break;
             }
-            if (recording) RenderTimer();
-            await Task.Delay(500);
+            catch (Exception e)
+            {
+                Log.Debug($"pocket: tick failed ({e.GetType().Name})");
+                try { await Task.Delay(1000, lifetimeToken); }
+                catch (System.OperationCanceledException) { break; }
+            }
         }
     }
 
@@ -191,7 +226,6 @@ public sealed partial class PocketActivity : AppCompatActivity
         if (recording) return;
         try
         {
-            PocketRecorder.Recover();
             var store = FloraApplication.CurrentModel.Store;
             var selected = Intent?.GetStringExtra("meeting");
             foreach (var clip in PocketRecording.Meetings(store).Concat(Sync.Files())
@@ -235,8 +269,8 @@ public sealed partial class PocketActivity : AppCompatActivity
                     .SetPositiveButton(L.T("删除"), async (_, _) =>
                     {
                         StopPlaying();
-                        try { await Sync.DeleteAsync(clip); if (!lifetime.IsCancellationRequested) Refresh(); }
-                        catch { if (!lifetime.IsCancellationRequested) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
+                        try { await Sync.DeleteAsync(clip); if (IsAlive) Refresh(); }
+                        catch { if (IsAlive) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
                     })!.Show()).Enabled = !sending && !wasRunning;
                 if (clip.SessionId != null) row.FindViewById<View>(Resource.Id.pocketDelete)!.Visibility = ViewStates.Gone;
                 rows.AddView(row);
@@ -276,7 +310,7 @@ public sealed partial class PocketActivity : AppCompatActivity
         try
         {
             var result = await Task.Run(() => Sync.Result(clip, pc));
-            if (lifetime.IsCancellationRequested || PocketJobs.Computer != pc) return;
+            if (!IsAlive || PocketJobs.Computer != pc) return;
             if (result == null) { status.Text = L.T("请刷新结果后重试。"); return; }
             var text = new System.Text.StringBuilder();
             text.AppendLine(L.T("会议纪要")).AppendLine(result.Notes ?? L.T("电脑尚未生成纪要")).AppendLine();
@@ -291,14 +325,14 @@ public sealed partial class PocketActivity : AppCompatActivity
             new Android.App.AlertDialog.Builder(this)!.SetTitle(result.Title)!.SetView(scroll)!
                 .SetPositiveButton(L.T("关闭"), (_, _) => { })!.Show();
         }
-        catch { if (!lifetime.IsCancellationRequested) status.Text = L.T("请刷新结果后重试。"); }
+        catch { if (IsAlive) status.Text = L.T("请刷新结果后重试。"); }
     }
 
     private async void Send(PocketRecording clip, bool send)
     {
-        if (sending || recording || PocketJobs.Running) return;
+        if (!IsAlive || sending || recording || PocketJobs.Running) return;
         sending = true;
-        transfer = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        transfer = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         Refresh();
         status.Text = send ? L.T("正在发送…") : L.T("正在同步…");
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
@@ -308,7 +342,7 @@ public sealed partial class PocketActivity : AppCompatActivity
             int last = -1;
             var progress = new Progress<double>(p =>
             {
-                if (sending && !lifetime.IsCancellationRequested && (int)(p * 100) != last)
+                if (sending && IsAlive && (int)(p * 100) != last)
                 {
                     last = (int)(p * 100);
                     status.Text = L.T("正在发送…") + $" {last}%";
@@ -316,11 +350,11 @@ public sealed partial class PocketActivity : AppCompatActivity
             });
             var token = transfer.Token;
             await Task.Run(() => Sync.ManualAsync(clip, pc, send, progress, token), token);
-            if (!lifetime.IsCancellationRequested) status.Text = L.T("已同步");
+            if (IsAlive) status.Text = L.T("已同步");
         }
         catch
         {
-            if (!lifetime.IsCancellationRequested)
+            if (IsAlive)
                 status.Text = PocketJobs.Computer is { } pc && Sync.Status(clip, pc) is { Received: true }
                     ? Directory.Exists(PocketMedia.Folder(clip.Path))
                         ? L.T("录音已发送，请检查电脑版本并刷新附件和结果。")
@@ -330,9 +364,9 @@ public sealed partial class PocketActivity : AppCompatActivity
         finally
         {
             sending = false;
-            transfer.Dispose();
+            transfer?.Dispose();
             transfer = null;
-            if (!lifetime.IsCancellationRequested)
+            if (IsAlive)
             {
                 Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
                 Refresh();
@@ -388,7 +422,7 @@ public sealed partial class PocketActivity : AppCompatActivity
         {
             if (resultCode != Result.Ok) return;
             status.Text = L.T("请在电脑确认配对。");
-            var token = lifetime.Token;
+            var token = lifetimeToken;
             var peer = await Task.Run(async () =>
             {
                 using var bmp = CloudSyncActivity.DecodeSampledBitmap(() => BitmapFactory.DecodeFile(path),
@@ -401,12 +435,12 @@ public sealed partial class PocketActivity : AppCompatActivity
             if (!AIKey.Save(Peer, peer.Encode())) throw new IOException();
             status.Text = L.T("已配对");
         }
-        catch { if (!lifetime.IsCancellationRequested) status.Text = L.T("配对失败，请重新扫码。"); }
+        catch { if (IsAlive) status.Text = L.T("配对失败，请重新扫码。"); }
         finally
         {
             try { File.Delete(path); } catch { }
             sending = false;
-            if (!lifetime.IsCancellationRequested) Refresh();
+            if (IsAlive) Refresh();
         }
     }
 
@@ -420,5 +454,13 @@ public sealed partial class PocketActivity : AppCompatActivity
     }
 
     protected override void OnStop() { visible = false; StopPlaying(); base.OnStop(); }
-    protected override void OnDestroy() { lifetime.Cancel(); StopPlaying(); base.OnDestroy(); }
+    protected override void OnDestroy()
+    {
+        destroyed = true;
+        try { transfer?.Cancel(); } catch { }
+        try { lifetime.Cancel(); } catch { }
+        lifetime.Dispose();
+        StopPlaying();
+        base.OnDestroy();
+    }
 }

@@ -48,27 +48,40 @@ public abstract unsafe class MacNativeSource : IAudioSource
     /// Blocks while macOS asks the user for permission the first time: call off the UI thread.
     public void Start()
     {
+        string? failedMessage = null;
         lock (gate)
         {
             if (handle != IntPtr.Zero) return;
-            self = GCHandle.Alloc(this);
+            var allocated = GCHandle.Alloc(this);
+            self = allocated;
             int status;
             try
             {
-                status = Open(&OnSamples, &OnEvent, GCHandle.ToIntPtr(self), out handle);
+                status = Open(&OnSamples, &OnEvent, GCHandle.ToIntPtr(allocated), out handle);
             }
             catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
             {
                 status = -1;
+                handle = IntPtr.Zero;
                 Log.Debug($"{Name}: native library missing ({e.GetType().Name})");
             }
+            catch (Exception e)
+            {
+                status = -1;
+                handle = IntPtr.Zero;
+                Log.Debug($"{Name}: open threw ({e.GetType().Name})");
+            }
             Failure = FailureOf(status);
-            if (status == 0) return;
+            if (status == 0 && handle != IntPtr.Zero) return;
             handle = IntPtr.Zero;
-            self.Free();
+            if (self.IsAllocated) self.Free();
+            self = default;
+            if (status == 0) status = -1;
+            Failure = FailureOf(status);
             Log.Debug($"{Name}: start failed {MacNative.Status(status)}");
-            Failed?.Invoke(Message(Failure, FailurePrefix + MacNative.Status(status)));
+            failedMessage = Message(Failure, FailurePrefix + MacNative.Status(status));
         }
+        if (failedMessage != null) Failed?.Invoke(failedMessage);
     }
 
     /// What to tell the user: what to do about a refusal or a stuck device, else the raw status.
@@ -81,14 +94,19 @@ public abstract unsafe class MacNativeSource : IAudioSource
 
     public void Stop()
     {
+        IntPtr h;
+        GCHandle s;
         lock (gate)
         {
             if (handle == IntPtr.Zero) return;
-            // Returns only after the last callback has run, so the handle can go.
-            Close(handle);
+            h = handle;
+            s = self;
             handle = IntPtr.Zero;
-            self.Free();
+            self = default;
         }
+        // Returns only after the last callback has run, so the handle can go.
+        try { Close(h); }
+        finally { if (s.IsAllocated) s.Free(); }
     }
 
     public void Dispose()

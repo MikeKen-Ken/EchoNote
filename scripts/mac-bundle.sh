@@ -22,19 +22,40 @@ else
 fi
 
 # The app icon, rendered by the app itself (Icons.Mark from assets/icon.png).
+iconset_tmp=""
+cleanup() {
+  if [[ -n "$iconset_tmp" ]]; then rm -rf "$iconset_tmp"; fi
+}
+trap cleanup EXIT
+
+xml_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  s="${s//\"/&quot;}"
+  s="${s//\'/&apos;}"
+  printf '%s' "$s"
+}
+
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 icons_cs="$repo_root/src/Flora.Mac/Icons.cs"
 icon_png="$repo_root/assets/icon.png"
 if [[ ! -f "$icns" || "$icons_cs" -nt "$icns" || "$icon_png" -nt "$icns" ]]; then
-  set="$(mktemp -d)/Flora.iconset"
+  iconset_tmp="$(mktemp -d)"
+  set="$iconset_tmp/Flora.iconset"
   dotnet "$icon_tool/Flora.dll" --export-iconset "$set" >/dev/null
   iconutil -c icns -o "$icns" "$set"
 fi
 
 # A development build finds .NET through LSEnvironment, however it is started (a script, Finder,
 # the login items, the system reopening it after a permission change).
+version_xml="$(xml_escape "$version")"
 env_entry=""
-[[ -n "$dotnet_root" ]] && env_entry="<key>LSEnvironment</key><dict><key>DOTNET_ROOT</key><string>$dotnet_root</string></dict>"
+if [[ -n "$dotnet_root" ]]; then
+  dotnet_root_xml="$(xml_escape "$dotnet_root")"
+  env_entry="<key>LSEnvironment</key><dict><key>DOTNET_ROOT</key><string>$dotnet_root_xml</string></dict>"
+fi
 
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,8 +67,8 @@ cat > "$plist" <<PLIST
   <key>CFBundleExecutable</key><string>Flora</string>
   <key>CFBundleIconFile</key><string>Flora</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleShortVersionString</key><string>$version_xml</string>
+  <key>CFBundleVersion</key><string>$version_xml</string>
   <key>LSMinimumSystemVersion</key><string>14.2</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>

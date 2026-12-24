@@ -163,21 +163,33 @@ public func hy_tts_synthesize(_ text: UnsafePointer<CChar>, _ voiceId: UnsafePoi
     var samples: [Int16] = []
     var converter: AVAudioConverter?
     var finished = false
+    let stateLock = NSLock()
     let done = DispatchSemaphore(value: 0)
     // The synthesizer hands its buffers over on the main thread, always: the app's run loop must be
     // running, and this must not be called on it.
     let synth = AVSpeechSynthesizer()
     synth.write(utterance) { buffer in
-        guard !finished else { return }
+        stateLock.lock()
+        if finished {
+            stateLock.unlock()
+            return
+        }
         guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
             finished = true
+            stateLock.unlock()
             done.signal()
             return
         }
         if converter == nil || converter!.inputFormat != pcm.format { converter = AVAudioConverter(from: pcm.format, to: target) }
-        guard let converter else { return }
+        guard let converter else {
+            stateLock.unlock()
+            return
+        }
         let capacity = AVAudioFrameCount(Double(pcm.frameLength) * 24000 / pcm.format.sampleRate) + 64
-        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
+            stateLock.unlock()
+            return
+        }
         var given = false
         var error: NSError?
         converter.convert(to: out, error: &error) { _, status in
@@ -189,14 +201,26 @@ public func hy_tts_synthesize(_ text: UnsafePointer<CChar>, _ voiceId: UnsafePoi
         if error == nil, let p = out.int16ChannelData?[0] {
             samples.append(contentsOf: UnsafeBufferPointer(start: p, count: Int(out.frameLength)))
         }
+        stateLock.unlock()
     }
     let ok = done.wait(timeout: .now() + 60) == .success
+    if !ok {
+        stateLock.lock()
+        finished = true
+        stateLock.unlock()
+        synth.stopSpeaking(at: .immediate)
+    }
     withExtendedLifetime(synth) {}
-    guard ok, !samples.isEmpty else { return nil }
+    stateLock.lock()
+    let collected = samples
+    stateLock.unlock()
+    guard ok, !collected.isEmpty, collected.count <= Int(Int32.max) else { return nil }
+    let (byteCount, overflow) = collected.count.multipliedReportingOverflow(by: MemoryLayout<Int16>.size)
+    guard !overflow, byteCount > 0 else { return nil }
     // hy_free releases with free(): malloc'd memory.
-    guard let raw = malloc(samples.count * MemoryLayout<Int16>.size)?.assumingMemoryBound(to: Int16.self) else { return nil }
-    samples.withUnsafeBufferPointer { raw.update(from: $0.baseAddress!, count: samples.count) }
-    frames.pointee = Int32(samples.count)
+    guard let raw = malloc(byteCount)?.assumingMemoryBound(to: Int16.self) else { return nil }
+    collected.withUnsafeBufferPointer { raw.update(from: $0.baseAddress!, count: collected.count) }
+    frames.pointee = Int32(collected.count)
     return raw
 }
 
@@ -214,14 +238,19 @@ public typealias HyKeyCallback = @convention(c) (Int32, UnsafeMutableRawPointer?
 /// A listen-only event tap on modifier changes, on its own thread: says when the key (a right-hand
 /// modifier: its key code and device-dependent flag) goes down and comes back up.
 final class KeyWatch {
-    var keycode: Int64
-    var mask: UInt64
-    let callback: HyKeyCallback
-    let ctx: UnsafeMutableRawPointer?
-    var tap: CFMachPort?
-    var loop: CFRunLoop?
-    var down = false
+    private let lock = NSLock()
+    private var keycode: Int64
+    private var mask: UInt64
+    private let callback: HyKeyCallback
+    private let ctx: UnsafeMutableRawPointer?
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var loop: CFRunLoop?
+    private var down = false
+    private var stopped = false
+    private var loopRunning = false
     private let ready = DispatchSemaphore(value: 0)
+    private let exited = DispatchSemaphore(value: 0)
 
     init(keycode: Int64, mask: UInt64, callback: HyKeyCallback, ctx: UnsafeMutableRawPointer?) {
         self.keycode = keycode
@@ -233,43 +262,142 @@ final class KeyWatch {
     func start() -> Bool {
         let thread = Thread { [self] in
             let me = Unmanaged.passUnretained(self).toOpaque()
-            tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                                    eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue),
-                                    callback: { _, type, event, refcon in
-                                        let watch = Unmanaged<KeyWatch>.fromOpaque(refcon!).takeUnretainedValue()
-                                        watch.handle(type, event)
-                                        return Unmanaged.passUnretained(event)
-                                    }, userInfo: me)
-            guard let tap else { ready.signal(); return }
-            let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-            loop = CFRunLoopGetCurrent()
-            CFRunLoopAddSource(loop, source, .commonModes)
-            CGEvent.tapEnable(tap: tap, enable: true)
+            let createdTap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .listenOnly,
+                eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue),
+                callback: { _, type, event, refcon in
+                    guard let refcon else { return Unmanaged.passUnretained(event) }
+                    let watch = Unmanaged<KeyWatch>.fromOpaque(refcon).takeUnretainedValue()
+                    watch.handle(type, event)
+                    return Unmanaged.passUnretained(event)
+                },
+                userInfo: me
+            )
+            guard let createdTap, let createdSource = CFMachPortCreateRunLoopSource(nil, createdTap, 0) else {
+                if let createdTap {
+                    CFMachPortInvalidate(createdTap)
+                }
+                ready.signal()
+                return
+            }
+            let currentLoop = CFRunLoopGetCurrent()
+            lock.lock()
+            let alreadyStopped = stopped
+            if !alreadyStopped {
+                tap = createdTap
+                source = createdSource
+                loop = currentLoop
+                loopRunning = true
+            }
+            lock.unlock()
+            if alreadyStopped {
+                CFMachPortInvalidate(createdTap)
+                ready.signal()
+                return
+            }
+            CFRunLoopAddSource(currentLoop, createdSource, .commonModes)
+            CGEvent.tapEnable(tap: createdTap, enable: true)
             ready.signal()
             CFRunLoopRun()
+
+            // Tear down the tap and run loop source before signaling exit so no callback can run after stop().
+            lock.lock()
+            let cleanupTap = tap
+            let cleanupSource = source
+            let cleanupLoop = loop
+            tap = nil
+            source = nil
+            loop = nil
+            lock.unlock()
+            if let cleanupTap {
+                CGEvent.tapEnable(tap: cleanupTap, enable: false)
+                CFMachPortInvalidate(cleanupTap)
+            }
+            if let cleanupLoop, let cleanupSource {
+                CFRunLoopRemoveSource(cleanupLoop, cleanupSource, .commonModes)
+            }
+            exited.signal()
         }
         thread.name = "flora.keywatch"
         thread.start()
         ready.wait()
-        return tap != nil
+        lock.lock()
+        let ok = loopRunning && !stopped
+        lock.unlock()
+        return ok
+    }
+
+    func set(keycode: Int64, mask: UInt64) {
+        lock.lock()
+        self.keycode = keycode
+        self.mask = mask
+        self.down = false
+        lock.unlock()
     }
 
     func handle(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            lock.lock()
+            let currentTap = stopped ? nil : tap
+            lock.unlock()
+            if let currentTap { CGEvent.tapEnable(tap: currentTap, enable: true) }
             return
         }
-        guard type == .flagsChanged, event.getIntegerValueField(.keyboardEventKeycode) == keycode else { return }
-        let now = event.flags.rawValue & mask != 0
-        guard now != down else { return }
-        down = now
-        callback(now ? 1 : 0, ctx)
+        guard type == .flagsChanged else { return }
+        let eventKeycode = event.getIntegerValueField(.keyboardEventKeycode)
+        var shouldInvoke = false
+        var newDown = false
+        lock.lock()
+        if !stopped && eventKeycode == keycode {
+            let now = event.flags.rawValue & mask != 0
+            if now != down {
+                down = now
+                newDown = now
+                shouldInvoke = true
+            }
+        }
+        lock.unlock()
+        if shouldInvoke {
+            callback(newDown ? 1 : 0, ctx)
+        }
     }
 
     func stop() {
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
-        if let loop { CFRunLoopStop(loop) }
-        if down { down = false; callback(0, ctx) }
+        lock.lock()
+        if stopped {
+            lock.unlock()
+            return
+        }
+        stopped = true
+        let currentTap = tap
+        let currentSource = source
+        let currentLoop = loop
+        let waitForExit = loopRunning
+        lock.unlock()
+
+        if let currentTap {
+            CGEvent.tapEnable(tap: currentTap, enable: false)
+            CFMachPortInvalidate(currentTap)
+        }
+        if let currentLoop {
+            if let currentSource {
+                CFRunLoopRemoveSource(currentLoop, currentSource, .commonModes)
+            }
+            CFRunLoopStop(currentLoop)
+        }
+        if waitForExit {
+            exited.wait()
+        }
+
+        lock.lock()
+        let wasDown = down
+        down = false
+        lock.unlock()
+        if wasDown {
+            callback(0, ctx)
+        }
     }
 }
 
@@ -284,9 +412,7 @@ public func hy_key_watch_start(_ keycode: Int32, _ mask: UInt64, _ callback: HyK
 @_cdecl("hy_key_watch_set")
 public func hy_key_watch_set(_ h: UnsafeMutableRawPointer, _ keycode: Int32, _ mask: UInt64) {
     let watch = Unmanaged<KeyWatch>.fromOpaque(h).takeUnretainedValue()
-    watch.keycode = Int64(keycode)
-    watch.mask = mask
-    watch.down = false
+    watch.set(keycode: Int64(keycode), mask: mask)
 }
 
 @_cdecl("hy_key_watch_stop")

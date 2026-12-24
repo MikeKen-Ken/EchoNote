@@ -32,9 +32,15 @@ PLIST
 # across rebuilds), else ad hoc (asked again after every build).
 identity="${FLORA_SIGN_IDENTITY:-}"
 if [[ -z "$identity" ]] && security find-certificate -c "Flora Dev" >/dev/null 2>&1; then identity="Flora Dev"; fi
-codesign --force --deep --sign "${identity:--}" "$app" 2>/dev/null
+codesign --force --deep --sign "${identity:--}" "$app"
 
 log="$(mktemp -t flora-cli)"
+follower=""
+cleanup() {
+  if [[ -n "$follower" ]]; then kill "$follower" 2>/dev/null || true; fi
+  rm -f "$log"
+}
+trap cleanup EXIT
 envs=()
 while IFS='=' read -r name value; do
   [[ "$name" == FLORA_* || "$name" == DOTNET_ROOT ]] && envs+=(--env "$name=$value")
@@ -44,7 +50,7 @@ opener=$!
 tail -n +1 -f "$log" &
 follower=$!
 disown "$follower"
-wait "$opener" || true
+status=0
+wait "$opener" || status=$?
 sleep 0.5
-kill "$follower" 2>/dev/null || true
-rm -f "$log"
+exit "$status"

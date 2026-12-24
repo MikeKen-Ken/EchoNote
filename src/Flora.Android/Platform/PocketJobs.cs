@@ -35,21 +35,24 @@ public static class PocketJobs
     {
         var app = context.ApplicationContext ?? context;
         if (app.GetSystemService(Context.ConnectivityService) is not ConnectivityManager manager) return;
-        try
+        lock (Gate)
         {
-            if (enable && changes == null)
+            try
             {
-                var callback = new WifiChanges(app);
-                manager.RegisterDefaultNetworkCallback(callback);
-                changes = callback;
+                if (enable && changes == null)
+                {
+                    var callback = new WifiChanges(app);
+                    manager.RegisterDefaultNetworkCallback(callback);
+                    changes = callback;
+                }
+                else if (!enable && changes != null)
+                {
+                    manager.UnregisterNetworkCallback(changes);
+                    changes = null;
+                }
             }
-            else if (!enable && changes != null)
-            {
-                manager.UnregisterNetworkCallback(changes);
-                changes = null;
-            }
+            catch { Log.Debug("inbox: network callbacks unavailable"); }
         }
-        catch { Log.Debug("inbox: network callbacks unavailable"); }
     }
 
     private static CancellationTokenSource generation = new();
@@ -151,13 +154,20 @@ public static class PocketJobs
 [Register("app.echonote.mobile.Platform.PocketJobService")]
 public sealed class PocketJobService : JobService
 {
+    private readonly object jobGate = new();
     private CancellationTokenSource? current;
 
     public override bool OnStartJob(JobParameters? parameters)
     {
         if (parameters == null) return false;
-        current?.Cancel();
-        var run = current = new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        var run = new CancellationTokenSource();
+        lock (jobGate)
+        {
+            previous = current;
+            current = run;
+        }
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
         _ = Execute(parameters, run);
         return true;
     }
@@ -169,22 +179,30 @@ public sealed class PocketJobService : JobService
             await Task.Yield();
             await PocketJobs.Run(this, run.Token);
         }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Log.Debug($"inbox: job failed ({e.GetType().Name})"); }
         finally
         {
-            if (ReferenceEquals(current, run))
+            lock (jobGate)
             {
-                current = null;
-                JobFinished(parameters, false);
+                if (ReferenceEquals(current, run)) current = null;
+                run.Dispose();
             }
-            run.Dispose();
+            try { JobFinished(parameters, needsReschedule: false); }
+            catch (Exception e) { Log.Debug($"inbox: JobFinished failed ({e.GetType().Name})"); }
         }
     }
 
     public override bool OnStopJob(JobParameters? parameters)
     {
-        var run = current;
-        current = null;
-        run?.Cancel();
+        lock (jobGate)
+        {
+            if (current != null)
+            {
+                try { current.Cancel(); } catch (ObjectDisposedException) { }
+                current = null;
+            }
+        }
         return true;
     }
 }

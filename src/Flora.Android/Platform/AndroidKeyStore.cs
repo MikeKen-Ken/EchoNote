@@ -48,10 +48,10 @@ public sealed class AndroidKeyStore : IKeyStore
                 var payload = File.ReadAllBytes(path);
                 if (payload.Length <= IvLength + TagBytes) return null;
 
-                var secretKey = GetOrCreateSecretKey();
-                var cipher = Cipher.GetInstance(Transformation)
+                using var secretKey = GetOrCreateSecretKey();
+                using var cipher = Cipher.GetInstance(Transformation)
                     ?? throw new InvalidOperationException("AES/GCM cipher unavailable.");
-                var gcmSpec = new GCMParameterSpec(TagBits, payload, 0, IvLength);
+                using var gcmSpec = new GCMParameterSpec(TagBits, payload, 0, IvLength);
                 cipher.Init(Javax.Crypto.CipherMode.DecryptMode, secretKey, gcmSpec);
                 var plainBytes = cipher.DoFinal(payload, IvLength, payload.Length - IvLength);
                 if (plainBytes == null || plainBytes.Length == 0) return null;
@@ -78,8 +78,8 @@ public sealed class AndroidKeyStore : IKeyStore
                 var path = FileOf(providerId);
                 Directory.CreateDirectory(Folder);
 
-                var secretKey = GetOrCreateSecretKey();
-                var cipher = Cipher.GetInstance(Transformation)
+                using var secretKey = GetOrCreateSecretKey();
+                using var cipher = Cipher.GetInstance(Transformation)
                     ?? throw new InvalidOperationException("AES/GCM cipher unavailable.");
                 cipher.Init(Javax.Crypto.CipherMode.EncryptMode, secretKey);
 
@@ -168,23 +168,23 @@ public sealed class AndroidKeyStore : IKeyStore
 
     private static IKey GetOrCreateSecretKey()
     {
-        var keyStore = KeyStore.GetInstance(KeyStoreProvider)
+        using var keyStore = KeyStore.GetInstance(KeyStoreProvider)
             ?? throw new InvalidOperationException("AndroidKeyStore provider unavailable.");
         keyStore.Load(null);
 
         if (keyStore.ContainsAlias(KeyAlias) && keyStore.GetKey(KeyAlias, null) is { } existing)
             return existing;
 
-        var generator = KeyGenerator.GetInstance(KeyProperties.KeyAlgorithmAes!, KeyStoreProvider)
+        using var generator = KeyGenerator.GetInstance(KeyProperties.KeyAlgorithmAes!, KeyStoreProvider)
             ?? throw new InvalidOperationException("AES KeyGenerator unavailable.");
-        var spec = new KeyGenParameterSpec.Builder(
+        using var builder = new KeyGenParameterSpec.Builder(
                 KeyAlias,
                 KeyStorePurpose.Encrypt | KeyStorePurpose.Decrypt)
             .SetBlockModes(KeyProperties.BlockModeGcm!)!
             .SetEncryptionPaddings(KeyProperties.EncryptionPaddingNone!)!
             .SetKeySize(KeyBits)
-            .SetRandomizedEncryptionRequired(true)
-            .Build();
+            .SetRandomizedEncryptionRequired(true);
+        using var spec = builder.Build();
         generator.Init(spec);
         return generator.GenerateKey()
             ?? throw new InvalidOperationException("Failed to generate AndroidKeyStore AES key.");

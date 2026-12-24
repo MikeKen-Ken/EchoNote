@@ -453,6 +453,16 @@ public sealed class AndroidMediaDecoder
         private Task? workerTask;
         private bool started;
         private bool disposed;
+        private int ctsDisposed;
+        private int disposeTransfersToWorker;
+
+        private void DisposeCtsOnce()
+        {
+            if (Interlocked.Exchange(ref ctsDisposed, 1) == 0)
+            {
+                try { cts.Dispose(); } catch { }
+            }
+        }
 
         public void Start()
         {
@@ -486,15 +496,25 @@ public sealed class AndroidMediaDecoder
             if (running == null)
             {
                 ReleaseExtractorAndFd();
-                try { cts.Dispose(); } catch { }
+                DisposeCtsOnce();
             }
             else if (Looper.MainLooper?.IsCurrentThread != true)
             {
                 try { running.Wait(5000); } catch { }
                 if (running.IsCompleted)
                 {
-                    try { cts.Dispose(); } catch { }
+                    DisposeCtsOnce();
                 }
+                else
+                {
+                    Interlocked.Exchange(ref disposeTransfersToWorker, 1);
+                    if (running.IsCompleted) DisposeCtsOnce();
+                }
+            }
+            else
+            {
+                Interlocked.Exchange(ref disposeTransfersToWorker, 1);
+                if (running.IsCompleted) DisposeCtsOnce();
             }
         }
 
@@ -676,6 +696,10 @@ public sealed class AndroidMediaDecoder
                     try { codec.Dispose(); } catch { }
                 }
                 ReleaseExtractorAndFd();
+                if (Volatile.Read(ref disposeTransfersToWorker) != 0)
+                {
+                    DisposeCtsOnce();
+                }
             }
         }
 

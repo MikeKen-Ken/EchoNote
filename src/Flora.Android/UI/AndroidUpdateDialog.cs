@@ -280,9 +280,7 @@ public static class AndroidUpdateDialog
         dialog.DismissEvent += (_, _) =>
         {
             dismissed = true;
-            try { downloadCts?.Cancel(); } catch { }
-            downloadCts?.Dispose();
-            downloadCts = null;
+            try { downloadCts?.Cancel(); } catch (ObjectDisposedException) { }
         };
 
         laterBtn.Click += (_, _) => dialog.Dismiss();
@@ -429,8 +427,9 @@ public static class AndroidUpdateDialog
             {
                 if (downloadCts != null)
                 {
-                    downloadCts.Dispose();
+                    var toDispose = downloadCts;
                     downloadCts = null;
+                    try { toDispose.Dispose(); } catch { }
                 }
             }
         };

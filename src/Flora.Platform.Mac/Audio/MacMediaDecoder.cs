@@ -49,17 +49,27 @@ public static class MacMediaDecoder
         .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         .Select(dir => Path.Combine(dir, name)).FirstOrDefault(File.Exists);
 
+    private static readonly TimeSpan ProcessTimeout = TimeSpan.FromMinutes(5);
+
     private static bool Run(string tool, string[] args)
     {
         try
         {
             var start = new ProcessStartInfo(tool) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
             foreach (var a in args) start.ArgumentList.Add(a);
-            using var p = Process.Start(start)!;
-            var err = p.StandardError.ReadToEndAsync();
-            p.StandardOutput.ReadToEnd();
-            p.WaitForExit();
-            err.Wait();
+            using var p = Process.Start(start);
+            if (p == null) return false;
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit((int)ProcessTimeout.TotalMilliseconds))
+            {
+                try { p.Kill(entireProcessTree: true); }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                try { p.WaitForExit(5000); } catch { }
+                Log.Debug($"decode: {Path.GetFileName(tool)} timed out after {ProcessTimeout.TotalMinutes:F0} min");
+                return false;
+            }
+            Task.WaitAll([stdout, stderr], 5000);
             return p.ExitCode == 0;
         }
         catch (Exception e)

@@ -248,6 +248,7 @@ if ($Version) {
 if ($VersionCode -gt 0) {
     $extraProps += "-p:ApplicationVersion=$VersionCode"
 }
+$signingEnvBackup = @{}
 if ($Keystore) {
     if (-not (Test-Path $Keystore)) {
         throw "Android keystore file not found: $Keystore"
@@ -258,9 +259,13 @@ if ($Keystore) {
     $resolvedKeyPass = if ($KeyPass) { $KeyPass } else { $KeystorePass }
     $extraProps += "-p:AndroidKeyStore=true"
     $extraProps += "-p:AndroidSigningKeyStore=$Keystore"
-    $extraProps += "-p:AndroidSigningStorePass=$KeystorePass"
     $extraProps += "-p:AndroidSigningKeyAlias=$KeyAlias"
-    $extraProps += "-p:AndroidSigningKeyPass=$resolvedKeyPass"
+    # Pass signing passwords via environment variables instead of CLI args so they are never exposed
+    # in process listings or build command logs. MSBuild imports environment variables as properties.
+    $signingEnvBackup["AndroidSigningStorePass"] = $env:AndroidSigningStorePass
+    $signingEnvBackup["AndroidSigningKeyPass"] = $env:AndroidSigningKeyPass
+    $env:AndroidSigningStorePass = $KeystorePass
+    $env:AndroidSigningKeyPass = $resolvedKeyPass
     Write-Host "Using release signing keystore ($KeyAlias)."
 }
 
@@ -269,26 +274,39 @@ $targets = @(
     @{ Rid = "android-x64";   Abi = "x86_64";    OutApk = [System.IO.Path]::Combine($artifacts, "Flora-Android-x64.apk") }
 )
 
-foreach ($t in $targets) {
-    Write-Host "Publishing Android APK ($($t.Rid), $Configuration)..."
-    $publishArgs = @(
-        "publish", $proj,
-        "-c", $Configuration,
-        "-f", "net10.0-android",
-        "-p:AndroidPackageFormat=apk",
-        "-p:RuntimeIdentifier=$($t.Rid)",
-        "-nologo",
-        "-v", "minimal"
-    ) + $extraProps
-    & $dotnet @publishArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet publish failed for $($t.Rid) (exit $LASTEXITCODE)"
-    }
+try {
+    foreach ($t in $targets) {
+        Write-Host "Publishing Android APK ($($t.Rid), $Configuration)..."
+        $publishArgs = @(
+            "publish", $proj,
+            "-c", $Configuration,
+            "-f", "net10.0-android",
+            "-p:AndroidPackageFormat=apk",
+            "-p:RuntimeIdentifier=$($t.Rid)",
+            "-nologo",
+            "-v", "minimal"
+        ) + $extraProps
+        & $dotnet @publishArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish failed for $($t.Rid) (exit $LASTEXITCODE)"
+        }
 
-    $signedApk = Find-SignedApk -Rid $t.Rid -AppId $appId
-    Copy-Item -Path $signedApk -Destination $t.OutApk -Force
-    Write-Host "Verifying $($t.OutApk)..."
-    Test-AndroidApk -ApkPath $t.OutApk -Abi $t.Abi -ZipAlignExe $zipAlign
+        $signedApk = Find-SignedApk -Rid $t.Rid -AppId $appId
+        Copy-Item -Path $signedApk -Destination $t.OutApk -Force
+        Write-Host "Verifying $($t.OutApk)..."
+        Test-AndroidApk -ApkPath $t.OutApk -Abi $t.Abi -ZipAlignExe $zipAlign
+    }
+}
+finally {
+    foreach ($key in $signingEnvBackup.Keys) {
+        $prev = $signingEnvBackup[$key]
+        if ($null -eq $prev) {
+            Remove-Item "Env:$key" -ErrorAction SilentlyContinue
+        }
+        else {
+            Set-Item "Env:$key" $prev
+        }
+    }
 }
 
 Write-Host ""

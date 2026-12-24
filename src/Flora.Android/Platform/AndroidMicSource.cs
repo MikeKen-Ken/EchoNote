@@ -59,9 +59,41 @@ public sealed class AndroidMicSource : IAudioSource
     private readonly object stateGate = new();
     private readonly object lifecycleGate = new();
 
-    private AudioRecord? record;
+    private sealed class CaptureSession(AudioRecord record)
+    {
+        public AudioRecord Record { get; } = record;
+        private int released;
+        private int threadExited;
+
+        /// Called by the capture thread's finally block; releases the AudioRecord if not already done.
+        public void OnThreadExited()
+        {
+            Volatile.Write(ref threadExited, 1);
+            if (Interlocked.CompareExchange(ref released, 1, 0) == 0)
+            {
+                ReleaseAudioRecord(Record);
+            }
+        }
+
+        /// Called by StopCore after Join; never releases a live AudioRecord under a stalled capture thread.
+        public void ReleaseIfThreadExited(bool joinSucceeded)
+        {
+            if (!joinSucceeded && Volatile.Read(ref threadExited) == 0)
+            {
+                Log.Debug("mic: capture thread still blocked past join timeout; deferring AudioRecord release");
+                return;
+            }
+            if (Interlocked.CompareExchange(ref released, 1, 0) == 0)
+            {
+                ReleaseAudioRecord(Record);
+            }
+        }
+    }
+
+    private CaptureSession? activeSession;
     private AudioManager? audioManager;
     private AudioManager.AudioRecordingCallback? recordingCallback;
+    private Handler? callbackHandler;
     private Thread? captureThread;
     private volatile bool running;
     private volatile bool disposed;
@@ -133,23 +165,27 @@ public sealed class AndroidMicSource : IAudioSource
             }
 
             var sessionId = created.AudioSessionId;
+            var session = new CaptureSession(created);
             AudioManager? am = null;
             AudioManager.AudioRecordingCallback? cb = null;
+            Handler? cbHandler = null;
             if (OperatingSystem.IsAndroidVersionAtLeast(29))
             {
                 am = appContext.GetSystemService(Context.AudioService) as AudioManager;
                 if (am != null)
                 {
                     cb = new RecordingCallback(this, sessionId);
-                    am.RegisterAudioRecordingCallback(cb, new Handler(Looper.MainLooper!));
+                    cbHandler = new Handler(Looper.MainLooper!);
+                    am.RegisterAudioRecordingCallback(cb, cbHandler);
                 }
             }
 
             lock (stateGate)
             {
-                record = created;
+                activeSession = session;
                 audioManager = am;
                 recordingCallback = cb;
+                callbackHandler = cbHandler;
                 lastSilenced = false;
                 running = true;
             }
@@ -159,7 +195,7 @@ public sealed class AndroidMicSource : IAudioSource
                 UpdateSilencedFromConfigs(am.ActiveRecordingConfigurations, sessionId);
             }
 
-            var thread = new Thread(() => CaptureLoop(created, captureRate))
+            var thread = new Thread(() => CaptureLoop(session, captureRate))
             {
                 IsBackground = true,
                 Name = "flora-mic",
@@ -169,7 +205,27 @@ public sealed class AndroidMicSource : IAudioSource
             {
                 captureThread = thread;
             }
-            thread.Start();
+            try
+            {
+                thread.Start();
+            }
+            catch (Exception e)
+            {
+                Log.Debug($"mic: capture thread start failed ({e.GetType().Name}: {e.Message})");
+                lock (stateGate)
+                {
+                    running = false;
+                    activeSession = null;
+                    audioManager = null;
+                    recordingCallback = null;
+                    callbackHandler = null;
+                    captureThread = null;
+                    lastSilenced = false;
+                }
+                CleanupCallback(am, cb, cbHandler);
+                session.ReleaseIfThreadExited(joinSucceeded: true);
+                Failed?.Invoke(L.T("无法打开麦克风：") + e.Message);
+            }
         }
     }
 
@@ -183,9 +239,10 @@ public sealed class AndroidMicSource : IAudioSource
 
     private void StopCore(bool disposing)
     {
-        AudioRecord? rec;
+        CaptureSession? session;
         AudioManager? am;
         AudioManager.AudioRecordingCallback? cb;
+        Handler? cbHandler;
         Thread? thread;
         bool wasSilenced;
 
@@ -193,60 +250,82 @@ public sealed class AndroidMicSource : IAudioSource
         {
             lock (stateGate)
             {
-                if (!running && record == null && recordingCallback == null && captureThread == null)
+                if (!running && activeSession == null && recordingCallback == null && captureThread == null)
                 {
                     return;
                 }
 
                 running = false;
-                rec = record;
-                record = null;
+                session = activeSession;
+                activeSession = null;
                 am = audioManager;
                 audioManager = null;
                 cb = recordingCallback;
                 recordingCallback = null;
+                cbHandler = callbackHandler;
+                callbackHandler = null;
                 thread = captureThread;
                 captureThread = null;
                 wasSilenced = lastSilenced;
                 lastSilenced = false;
             }
 
-            if (OperatingSystem.IsAndroidVersionAtLeast(29) && am != null && cb != null)
+            CleanupCallback(am, cb, cbHandler);
+
+            if (session != null)
             {
-                try { am.UnregisterAudioRecordingCallback(cb); } catch { }
-                var callbackToDispose = cb;
-                if (Looper.MainLooper is { } mainLooper)
-                {
-                    new Handler(mainLooper).Post(() =>
-                    {
-                        try { callbackToDispose.Dispose(); } catch { }
-                    });
-                }
-                else
-                {
-                    try { callbackToDispose.Dispose(); } catch { }
-                }
+                try { session.Record.Stop(); } catch { }
             }
 
-            if (rec != null)
-            {
-                try { rec.Stop(); } catch { }
-            }
-
+            var joinSucceeded = true;
             if (thread != null && thread != Thread.CurrentThread)
             {
-                try { thread.Join(2000); } catch { }
+                try { joinSucceeded = thread.Join(2000); } catch { joinSucceeded = false; }
             }
 
-            if (rec != null)
-            {
-                ReleaseAudioRecord(rec);
-            }
+            // Only release AudioRecord here when the capture thread has exited. If Join timed out,
+            // CaptureLoop's finally block owns the final Release/Dispose via OnThreadExited().
+            session?.ReleaseIfThreadExited(joinSucceeded);
         }
 
         if (wasSilenced && !disposing)
         {
             SilencedChanged?.Invoke(false);
+        }
+    }
+
+    private static void CleanupCallback(
+        AudioManager? am,
+        AudioManager.AudioRecordingCallback? cb,
+        Handler? cbHandler)
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(29) && am != null && cb != null)
+        {
+            try { am.UnregisterAudioRecordingCallback(cb); } catch { }
+            if (cbHandler != null)
+            {
+                cbHandler.Post(() =>
+                {
+                    try { cb.Dispose(); } catch { }
+                    try { cbHandler.Dispose(); } catch { }
+                });
+            }
+            else if (Looper.MainLooper is { } mainLooper)
+            {
+                using var tempHandler = new Handler(mainLooper);
+                tempHandler.Post(() =>
+                {
+                    try { cb.Dispose(); } catch { }
+                });
+            }
+            else
+            {
+                try { cb.Dispose(); } catch { }
+            }
+        }
+        else if (cbHandler != null)
+        {
+            try { cbHandler.Dispose(); } catch { }
         }
     }
 
@@ -299,101 +378,109 @@ public sealed class AndroidMicSource : IAudioSource
         try { rec.Dispose(); } catch { }
     }
 
-    private void CaptureLoop(AudioRecord rec, int captureRate)
+    private void CaptureLoop(CaptureSession session, int captureRate)
     {
         try
         {
-            global::Android.OS.Process.SetThreadPriority(global::Android.OS.ThreadPriority.Audio);
-        }
-        catch
-        {
-            // Continue with managed AboveNormal priority if OS rejects native audio priority.
-        }
-
-        var captureChunkSamples = captureRate * ChunkMs / 1000;
-        var resampler = captureRate == OutputSampleRate ? null : new Resampler(captureRate, OutputSampleRate);
-        var pcm = new short[captureChunkSamples];
-        var mono = new float[captureChunkSamples];
-        var offset = 0;
-
-        double levelSumSq = 0;
-        float levelPeak = 0;
-        var levelSamples = 0;
-
-        while (running)
-        {
-            int read;
+            var rec = session.Record;
             try
             {
-                read = rec.Read(pcm, offset, captureChunkSamples - offset);
+                global::Android.OS.Process.SetThreadPriority(global::Android.OS.ThreadPriority.Audio);
             }
-            catch (Exception e)
+            catch
             {
-                if (!running) break;
-                Log.Debug($"mic: read exception ({e.GetType().Name}: {e.Message})");
-                Failed?.Invoke(L.T("无法打开麦克风：") + e.Message);
-                break;
+                // Continue with managed AboveNormal priority if OS rejects native audio priority.
             }
 
-            if (!running) break;
+            var captureChunkSamples = captureRate * ChunkMs / 1000;
+            var resampler = captureRate == OutputSampleRate ? null : new Resampler(captureRate, OutputSampleRate);
+            var pcm = new short[captureChunkSamples];
+            var mono = new float[captureChunkSamples];
+            var offset = 0;
 
-            if (read > 0)
+            double levelSumSq = 0;
+            float levelPeak = 0;
+            var levelSamples = 0;
+
+            while (running)
             {
-                offset += read;
-                if (offset < captureChunkSamples) continue;
-
-                for (var i = 0; i < captureChunkSamples; i++)
+                int read;
+                try
                 {
-                    mono[i] = pcm[i] / 32768f;
+                    read = rec.Read(pcm, offset, captureChunkSamples - offset);
                 }
-                offset = 0;
-
-                float[] samples;
-                if (resampler != null)
+                catch (Exception e)
                 {
-                    samples = resampler.Process(mono);
+                    if (!running) break;
+                    Log.Debug($"mic: read exception ({e.GetType().Name}: {e.Message})");
+                    Failed?.Invoke(L.T("无法打开麦克风：") + e.Message);
+                    break;
+                }
+
+                if (!running) break;
+
+                if (read > 0)
+                {
+                    offset += read;
+                    if (offset < captureChunkSamples) continue;
+
+                    for (var i = 0; i < captureChunkSamples; i++)
+                    {
+                        mono[i] = pcm[i] / 32768f;
+                    }
+                    offset = 0;
+
+                    float[] samples;
+                    if (resampler != null)
+                    {
+                        samples = resampler.Process(mono);
+                    }
+                    else
+                    {
+                        samples = new float[captureChunkSamples];
+                        Array.Copy(mono, samples, captureChunkSamples);
+                    }
+
+                    if (muted)
+                    {
+                        Array.Clear(samples);
+                    }
+
+                    for (var i = 0; i < samples.Length; i++)
+                    {
+                        var v = samples[i];
+                        levelSumSq += v * v;
+                        var a = Math.Abs(v);
+                        if (a > levelPeak) levelPeak = a;
+                    }
+                    levelSamples += samples.Length;
+                    if (levelSamples >= LevelLogSamples)
+                    {
+                        var rms = Math.Sqrt(levelSumSq / levelSamples);
+                        Log.Debug($"mic: level rms={rms:F4} peak={levelPeak:F4} rate={captureRate} Hz");
+                        levelSumSq = 0;
+                        levelPeak = 0;
+                        levelSamples = 0;
+                    }
+
+                    Samples?.Invoke(samples);
+                }
+                else if (read == 0)
+                {
+                    Thread.Sleep(5);
                 }
                 else
                 {
-                    samples = new float[captureChunkSamples];
-                    Array.Copy(mono, samples, captureChunkSamples);
+                    if (!running) break;
+                    Log.Debug($"mic: read failed ({read})");
+                    Failed?.Invoke(L.T("无法打开麦克风：") + $"AudioRecord error {read}");
+                    break;
                 }
-
-                if (muted)
-                {
-                    Array.Clear(samples);
-                }
-
-                for (var i = 0; i < samples.Length; i++)
-                {
-                    var v = samples[i];
-                    levelSumSq += v * v;
-                    var a = Math.Abs(v);
-                    if (a > levelPeak) levelPeak = a;
-                }
-                levelSamples += samples.Length;
-                if (levelSamples >= LevelLogSamples)
-                {
-                    var rms = Math.Sqrt(levelSumSq / levelSamples);
-                    Log.Debug($"mic: level rms={rms:F4} peak={levelPeak:F4} rate={captureRate} Hz");
-                    levelSumSq = 0;
-                    levelPeak = 0;
-                    levelSamples = 0;
-                }
-
-                Samples?.Invoke(samples);
             }
-            else if (read == 0)
-            {
-                Thread.Sleep(5);
-            }
-            else
-            {
-                if (!running) break;
-                Log.Debug($"mic: read failed ({read})");
-                Failed?.Invoke(L.T("无法打开麦克风：") + $"AudioRecord error {read}");
-                break;
-            }
+        }
+        finally
+        {
+            session.OnThreadExited();
         }
     }
 

@@ -108,12 +108,22 @@ public sealed record MacVoice(string Id, string Name, string Language, int Quali
 public static class MacVoices
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    private static readonly object Lock = new();
     private static IReadOnlyList<MacVoice>? all;
 
-    public static IReadOnlyList<MacVoice> All => all ??= Load();
+    public static IReadOnlyList<MacVoice> All
+    {
+        get
+        {
+            lock (Lock) return all ??= Load();
+        }
+    }
 
     /// Read again (the user may have added voices in System Settings).
-    public static void Refresh() => all = null;
+    public static void Refresh()
+    {
+        lock (Lock) all = null;
+    }
 
     private static IReadOnlyList<MacVoice> Load()
     {
@@ -169,7 +179,11 @@ public sealed class MacSpeakPlatform : ISpeakPlatform
     {
         var samples = MacNative.hy_tts_synthesize(text, voice.Id, voice.Language, out var frames);
         if (samples == null) return null;
-        try { return Wav.Build(new ReadOnlySpan<byte>(samples, frames * 2), Rate); }
+        try
+        {
+            if (frames <= 0 || frames > int.MaxValue / 2) return null;
+            return Wav.Build(new ReadOnlySpan<byte>(samples, frames * 2), Rate);
+        }
         finally { MacNative.hy_free((IntPtr)samples); }
     }
 
@@ -279,33 +293,46 @@ public static class Wav
         if (s.Length < 12 || !s[..4].SequenceEqual("RIFF"u8) || !s[8..12].SequenceEqual("WAVE"u8))
             throw new InvalidDataException("wav: not a RIFF/WAVE file");
         int rate = 0, channels = 1, bits = 16;
+        var hasFmt = false;
         var at = 12;
-        while (at + 8 <= s.Length)
+        while (at <= s.Length - 8)
         {
             var id = s.Slice(at, 4);
             var size = BinaryPrimitives.ReadInt32LittleEndian(s[(at + 4)..]);
+            if (size < 0) throw new InvalidDataException("wav: negative chunk size");
             var body = at + 8;
+            long chunkEnd = (long)body + size;
             if (id.SequenceEqual("fmt "u8))
             {
+                if (size < 16 || chunkEnd > s.Length)
+                    throw new InvalidDataException("wav: truncated fmt chunk");
                 channels = BinaryPrimitives.ReadInt16LittleEndian(s[(body + 2)..]);
                 rate = BinaryPrimitives.ReadInt32LittleEndian(s[(body + 4)..]);
                 bits = BinaryPrimitives.ReadInt16LittleEndian(s[(body + 14)..]);
+                hasFmt = true;
             }
             else if (id.SequenceEqual("data"u8))
             {
-                if (bits != 16 || rate <= 0) throw new InvalidDataException($"wav: {bits}-bit at {rate} Hz");
-                var length = Math.Min(size, s.Length - body);
-                var data = s.Slice(body, length - length % (2 * channels));
+                if (!hasFmt || bits != 16 || rate <= 0 || channels <= 0)
+                    throw new InvalidDataException($"wav: {bits}-bit, {channels} ch at {rate} Hz");
+                var remaining = s.Length - body;
+                var length = Math.Min(size, remaining);
+                var frameBytes = 2 * channels;
+                var usable = length - length % frameBytes;
+                if (usable <= 0) throw new InvalidDataException("wav: no data");
+                var data = s.Slice(body, usable);
                 if (channels == 1) return (data.ToArray(), rate);
                 var mono = new byte[data.Length / channels];
-                for (int i = 0, o = 0; i < data.Length; i += 2 * channels, o += 2)
+                for (int i = 0, o = 0; i < data.Length; i += frameBytes, o += 2)
                 {
                     mono[o] = data[i];
                     mono[o + 1] = data[i + 1];
                 }
                 return (mono, rate);
             }
-            at = body + size + (size & 1);
+            long next = chunkEnd + (size & 1);
+            if (next <= at || next > s.Length) break;
+            at = (int)next;
         }
         throw new InvalidDataException("wav: no data");
     }
@@ -337,6 +364,8 @@ public sealed unsafe class MacKeyWatch : IDisposable
     public event Action? Down;
     public event Action? Up;
 
+    private readonly object gate = new();
+    private bool disposed;
     private IntPtr handle;
     private GCHandle self;
 
@@ -348,17 +377,28 @@ public sealed unsafe class MacKeyWatch : IDisposable
         var watch = new MacKeyWatch();
         watch.self = GCHandle.Alloc(watch);
         var (code, mask) = For(key);
-        watch.handle = MacNative.hy_key_watch_start(code, mask, &OnKey, GCHandle.ToIntPtr(watch.self));
+        try
+        {
+            watch.handle = MacNative.hy_key_watch_start(code, mask, &OnKey, GCHandle.ToIntPtr(watch.self));
+        }
+        catch
+        {
+            if (watch.self.IsAllocated) watch.self.Free();
+            throw;
+        }
         if (watch.handle != IntPtr.Zero) return watch;
-        watch.self.Free();
+        if (watch.self.IsAllocated) watch.self.Free();
         return null;
     }
 
     public void Set(SpeakKey key)
     {
-        if (handle == IntPtr.Zero) return;
-        var (code, mask) = For(key);
-        MacNative.hy_key_watch_set(handle, code, mask);
+        lock (gate)
+        {
+            if (disposed || handle == IntPtr.Zero) return;
+            var (code, mask) = For(key);
+            MacNative.hy_key_watch_set(handle, code, mask);
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
@@ -378,9 +418,24 @@ public sealed unsafe class MacKeyWatch : IDisposable
 
     public void Dispose()
     {
-        if (handle == IntPtr.Zero) return;
-        MacNative.hy_key_watch_stop(handle);
-        handle = IntPtr.Zero;
-        self.Free();
+        IntPtr h;
+        GCHandle s;
+        lock (gate)
+        {
+            if (disposed || handle == IntPtr.Zero)
+            {
+                disposed = true;
+                return;
+            }
+            disposed = true;
+            h = handle;
+            s = self;
+            handle = IntPtr.Zero;
+            self = default;
+        }
+        // Native stop invalidates the tap and waits for the run loop thread to exit before returning,
+        // so freeing the GCHandle afterward cannot race any in-flight callback.
+        try { MacNative.hy_key_watch_stop(h); }
+        finally { if (s.IsAllocated) s.Free(); }
     }
 }

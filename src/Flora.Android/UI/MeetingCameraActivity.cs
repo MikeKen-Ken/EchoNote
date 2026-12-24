@@ -35,6 +35,7 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
     private bool recording;
     private double seconds;
     private readonly Handler timer = new(Looper.MainLooper!);
+    private Java.Lang.Runnable? tickRunnable;
 
     protected override void OnCreate(Bundle? state)
     {
@@ -102,22 +103,30 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
         {
             var manager = (CameraManager)GetSystemService(CameraService)!;
             var ids = manager.GetCameraIdList();
+            if (ids == null || ids.Length == 0) { Fail(); return; }
             var id = ids.FirstOrDefault(x => manager.GetCameraCharacteristics(x)
                 .Get(CameraCharacteristics.LensFacing!) is Java.Lang.Integer facing &&
-                facing.IntValue() == (int)LensFacing.Back) ?? ids.First();
+                facing.IntValue() == (int)LensFacing.Back) ?? ids[0];
             using var info = manager.GetCameraCharacteristics(id);
             angle = ((Java.Lang.Integer)info.Get(CameraCharacteristics.SensorOrientation!)!).IntValue();
-            var map = (StreamConfigurationMap)info.Get(CameraCharacteristics.ScalerStreamConfigurationMap!)!;
-            var sizes = map.GetOutputSizes(Java.Lang.Class.FromType(typeof(MediaRecorder)))!;
-            var chosen = sizes.Where(s => s.Width <= 1280 && s.Height <= 720)
-                .OrderByDescending(s => s.Width * s.Height).FirstOrDefault() ?? sizes.Last();
+            var map = info.Get(CameraCharacteristics.ScalerStreamConfigurationMap!) as StreamConfigurationMap;
+            var sizes = map?.GetOutputSizes(Java.Lang.Class.FromType(typeof(MediaRecorder)));
+            if (sizes == null || sizes.Length == 0) { Fail(); return; }
+            var chosen = sizes.Where(s => s != null && s.Width > 0 && s.Height > 0 && s.Width <= 1280 && s.Height <= 720)
+                .OrderByDescending(s => s.Width * s.Height).FirstOrDefault()
+                ?? sizes.LastOrDefault(s => s != null && s.Width > 0 && s.Height > 0);
+            if (chosen == null) { Fail(); return; }
             width = chosen.Width;
             height = chosen.Height;
             holder.SetFixedSize(width, height);
             var parent = (FrameLayout)preview!.Parent!;
             var ratio = angle % 180 == 0 ? (double)width / height : (double)height / width;
-            var w = Math.Min(parent.Width, (int)(parent.Height * ratio));
-            preview.LayoutParameters = new FrameLayout.LayoutParams(w, (int)(w / ratio), GravityFlags.Center);
+            if (parent.Width > 0 && parent.Height > 0 && ratio > 0)
+            {
+                var w = Math.Min(parent.Width, (int)(parent.Height * ratio));
+                var h = Math.Max(1, (int)(w / ratio));
+                preview.LayoutParameters = new FrameLayout.LayoutParams(Math.Max(1, w), h, GravityFlags.Center);
+            }
             displaySurface = holder.Surface;
             manager.OpenCamera(id, new DeviceCallback(this), timer);
         }
@@ -198,7 +207,8 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
             recorder!.Start();
             recording = true;
             var start = SystemClock.ElapsedRealtime();
-            void Tick()
+            CancelTick();
+            tickRunnable = new Java.Lang.Runnable(() =>
             {
                 if (!recording) return;
                 var elapsed = (SystemClock.ElapsedRealtime() - start) / 1000;
@@ -206,10 +216,10 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
                 if (!file.Exists) { Fail(); return; }
                 if (file.Length >= PocketMedia.Limit - 4 * 1024 * 1024 || elapsed >= 240 ||
                     FloraApplication.CurrentModel.LiveSessionId != mark.Id) { Save(); return; }
-                action!.Text = L.T("结束录像") + " · " + TranscriptExport.Clock(elapsed);
-                timer.PostDelayed(Tick, 500);
-            }
-            Tick();
+                if (action != null) action.Text = L.T("结束录像") + " · " + TranscriptExport.Clock(elapsed);
+                if (tickRunnable != null) timer.PostDelayed(tickRunnable, 500);
+            });
+            tickRunnable.Run();
         }
         catch { Fail(); }
     }
@@ -218,28 +228,64 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
     {
         if (!recording) return;
         recording = false;
+        CancelTick();
         try
         {
             session?.StopRepeating();
             recorder!.Stop();
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length == 0)
+            {
+                DeletePartialFile();
+                SetResult(Result.Canceled);
+                Finish();
+                return;
+            }
             SetResult(Result.Ok, new Intent().PutExtra("seconds", seconds));
             Finish();
         }
-        catch { Fail(); }
+        catch (Java.Lang.RuntimeException)
+        {
+            // Android throws RuntimeException when MediaRecorder.Stop() runs before any frame is written.
+            DeletePartialFile();
+            SetResult(Result.Canceled);
+            Finish();
+        }
+        catch { DeletePartialFile(); Fail(); }
         finally { ReleaseCamera(); }
     }
 
     private void Fail()
     {
-        if (IsFinishing || IsDestroyed) return;
         recording = false;
+        DeletePartialFile();
+        ReleaseCamera();
+        if (IsFinishing || IsDestroyed) return;
         Toast.MakeText(this, L.T("无法调用相机"), ToastLength.Short)?.Show();
         Finish();
+    }
+
+    private void DeletePartialFile()
+    {
+        if (!path.EndsWith(".mp4", StringComparison.Ordinal)) return;
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    private void CancelTick()
+    {
+        if (tickRunnable != null)
+        {
+            timer.RemoveCallbacks(tickRunnable);
+            tickRunnable.Dispose();
+            tickRunnable = null;
+        }
+        timer.RemoveCallbacksAndMessages(null);
     }
 
     private void ReleaseCamera()
     {
         recording = false;
+        CancelTick();
         try { session?.Close(); } catch { }
         session = null;
         try { camera?.Close(); } catch { }
@@ -257,5 +303,11 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
         if (recording) Save();
         if (preview != null) { ReleaseCamera(); Finish(); }
         base.OnPause();
+    }
+
+    protected override void OnDestroy()
+    {
+        ReleaseCamera();
+        base.OnDestroy();
     }
 }

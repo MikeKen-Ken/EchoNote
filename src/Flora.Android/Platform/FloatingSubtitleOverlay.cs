@@ -104,16 +104,22 @@ public sealed class FloatingSubtitleOverlay
     public static void ShowForSession()
     {
         if (instance == null) return;
-        instance.dismissedForSession = false;
-        instance.SyncVisibility();
+        instance.model.Ui(() =>
+        {
+            instance.dismissedForSession = false;
+            instance.SyncVisibilityCore();
+        });
     }
 
     /// Hides the floating subtitle overlay for the rest of the current session (can be reopened anytime).
     public static void HideForSession()
     {
         if (instance == null) return;
-        instance.dismissedForSession = true;
-        instance.HideOverlay();
+        instance.model.Ui(() =>
+        {
+            instance.dismissedForSession = true;
+            instance.HideOverlay();
+        });
     }
 
     public static bool HasOverlayPermission(Context context) =>
@@ -184,7 +190,9 @@ public sealed class FloatingSubtitleOverlay
         }
     }
 
-    private void SyncVisibility()
+    private void SyncVisibility() => model.Ui(SyncVisibilityCore);
+
+    private void SyncVisibilityCore()
     {
         var shouldShow = model.IsListening
             && model.Settings.AndroidFloatingSubtitles
@@ -483,7 +491,8 @@ public sealed class FloatingSubtitleOverlay
             };
 
             shell.Alpha = (float)AppSettings.ClampOpacity(model.Settings.OverlayOpacity);
-            shell.SetOnTouchListener(new DragListener(windowManager, shell, layoutParams));
+            var touchSlop = ViewConfiguration.Get(appContext)?.ScaledTouchSlop ?? Dp(8);
+            shell.SetOnTouchListener(new DragListener(windowManager, shell, layoutParams, touchSlop));
             windowManager.AddView(shell, layoutParams);
             overlayView = shell;
 
@@ -517,6 +526,8 @@ public sealed class FloatingSubtitleOverlay
         statusText = null;
         micMiniBtn = null;
         pauseMiniBtn = null;
+        miniBtns.Clear();
+        layoutParams = null;
         primaryText = null;
         secondaryText = null;
         VisibilityChanged?.Invoke();
@@ -528,11 +539,13 @@ public sealed class FloatingSubtitleOverlay
         return clean.Length <= maxChars ? clean : "…" + clean[^maxChars..];
     }
 
-    private sealed class DragListener(IWindowManager wm, View view, WindowManagerLayoutParams lp)
+    private sealed class DragListener(IWindowManager wm, View view, WindowManagerLayoutParams lp, int touchSlop)
         : Java.Lang.Object, View.IOnTouchListener
     {
+        private readonly int touchSlopSq = touchSlop * touchSlop;
         private int startX, startY;
         private float touchX, touchY;
+        private bool dragging;
 
         public bool OnTouch(View? v, MotionEvent? e)
         {
@@ -540,16 +553,39 @@ public sealed class FloatingSubtitleOverlay
             switch (e.Action)
             {
                 case MotionEventActions.Down:
+                    dragging = false;
                     startX = lp.X;
                     startY = lp.Y;
                     touchX = e.RawX;
                     touchY = e.RawY;
                     return false;
                 case MotionEventActions.Move:
-                    lp.X = startX + (int)(e.RawX - touchX);
-                    lp.Y = startY + (int)(e.RawY - touchY);
+                    var dx = e.RawX - touchX;
+                    var dy = e.RawY - touchY;
+                    if (!dragging && (dx * dx + dy * dy) < touchSlopSq)
+                        return false;
+                    dragging = true;
+                    var metrics = view.Resources?.DisplayMetrics;
+                    var nextX = startX + (int)dx;
+                    var nextY = startY + (int)dy;
+                    if (metrics != null)
+                    {
+                        var viewW = view.Width > 0 ? view.Width : lp.Width;
+                        var viewH = view.Height > 0 ? view.Height : 0;
+                        var maxX = Math.Max(0, (metrics.WidthPixels - viewW) / 2);
+                        var maxY = Math.Max(0, metrics.HeightPixels - viewH);
+                        nextX = Math.Clamp(nextX, -maxX, maxX);
+                        nextY = Math.Clamp(nextY, 0, maxY);
+                    }
+                    lp.X = nextX;
+                    lp.Y = nextY;
                     try { wm.UpdateViewLayout(view, lp); } catch { }
                     return true;
+                case MotionEventActions.Up:
+                case MotionEventActions.Cancel:
+                    var wasDragging = dragging;
+                    dragging = false;
+                    return wasDragging;
                 default:
                     return false;
             }

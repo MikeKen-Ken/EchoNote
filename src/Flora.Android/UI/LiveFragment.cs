@@ -61,6 +61,7 @@ public sealed partial class LiveFragment : Fragment
     private AndroidAppModel Model => FloraApplication.CurrentModel;
 
     private readonly Handler tickHandler = new(Looper.MainLooper!);
+    private Java.Lang.Runnable? watchdogRunnable;
     private Java.Lang.Runnable? tickRunnable;
     private ObjectAnimator? dotAnimator;
     private ActivityResultLauncher? permissionLauncher;
@@ -1144,24 +1145,39 @@ public sealed partial class LiveFragment : Fragment
 
     private void ScheduleStartWatchdog()
     {
-        tickHandler.PostDelayed(() =>
+        if (watchdogRunnable == null)
         {
-            if (!isStarted || !startingMeeting) return;
-            if (Model.IsListening)
+            watchdogRunnable = new Java.Lang.Runnable(() =>
             {
-                startingMeeting = false;
-                SyncAll();
-            }
-            else if (!MeetingForegroundService.IsBusy)
-            {
-                startingMeeting = false;
-                RenderReadyState();
-            }
-            else
-            {
-                ScheduleStartWatchdog();
-            }
-        }, 400);
+                if (!isStarted || !startingMeeting) return;
+                if (Model.IsListening)
+                {
+                    startingMeeting = false;
+                    SyncAll();
+                }
+                else if (!MeetingForegroundService.IsBusy)
+                {
+                    startingMeeting = false;
+                    RenderReadyState();
+                }
+                else if (watchdogRunnable != null)
+                {
+                    tickHandler.PostDelayed(watchdogRunnable, 400);
+                }
+            });
+        }
+        tickHandler.RemoveCallbacks(watchdogRunnable);
+        tickHandler.PostDelayed(watchdogRunnable, 400);
+    }
+
+    private void CancelStartWatchdog()
+    {
+        if (watchdogRunnable != null)
+        {
+            tickHandler.RemoveCallbacks(watchdogRunnable);
+            watchdogRunnable.Dispose();
+            watchdogRunnable = null;
+        }
     }
 
     // MARK: Active Meeting State
@@ -1768,6 +1784,7 @@ public sealed partial class LiveFragment : Fragment
 
     private void StopTickAndPulse()
     {
+        CancelStartWatchdog();
         if (tickRunnable != null)
         {
             tickHandler.RemoveCallbacks(tickRunnable);

@@ -69,6 +69,7 @@ public sealed class MainActivity : AppCompatActivity
     private AndroidX.AppCompat.App.AlertDialog? updateDialog;
     private static bool keyStoreSelfTested;
     private static bool startupUpdateChecked;
+    private bool startupUpdateCheckInFlight;
 
     private AndroidAppModel Model => FloraApplication.CurrentModel;
 
@@ -437,6 +438,8 @@ public sealed class MainActivity : AppCompatActivity
         isResumed = true;
         Flora.App.Platform.PocketJobs.Kick(this, restore: true);
         ApplyLanguage();
+        if (Model.Settings.OnboardingDone && Model.Models.Ready)
+            ScheduleStartupUpdateCheckOnce();
     }
 
     protected override void OnPostResume()
@@ -537,6 +540,8 @@ public sealed class MainActivity : AppCompatActivity
         public void OnActivityResult(Java.Lang.Object? result)
         {
             owner.ApplyLanguage();
+            if (owner.Model.Settings.OnboardingDone && owner.Model.Models.Ready)
+                owner.ScheduleStartupUpdateCheckOnce();
         }
     }
 
@@ -619,8 +624,8 @@ public sealed class MainActivity : AppCompatActivity
 
     private void ScheduleStartupUpdateCheckOnce()
     {
-        if (startupUpdateChecked) return;
-        startupUpdateChecked = true;
+        if (startupUpdateChecked || startupUpdateCheckInFlight) return;
+        startupUpdateCheckInFlight = true;
         _ = RunStartupUpdateCheckAsync();
     }
 
@@ -629,8 +634,9 @@ public sealed class MainActivity : AppCompatActivity
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(3));
-            if (IsDestroyed || IsFinishing) return;
+            if (IsDestroyed || IsFinishing || !isResumed) return;
             var hasNew = await Model.Updates.CheckAsync(silent: true);
+            startupUpdateChecked = true;
             if (!hasNew || Model.Updates.Available is not { } release) return;
             Model.Ui(() =>
             {
@@ -642,6 +648,10 @@ public sealed class MainActivity : AppCompatActivity
         catch (Exception e)
         {
             Log.Debug($"updates: startup check failed ({e.GetType().Name})");
+        }
+        finally
+        {
+            startupUpdateCheckInFlight = false;
         }
     }
 

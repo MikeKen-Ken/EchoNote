@@ -75,6 +75,9 @@ public sealed class MacAppModel
     public event Action<MeetingEndWatch.Pending?>? EndPending;
     public event Action? SpeakChanged;
 
+    private readonly SemaphoreSlim engineGate = new(1, 1);
+    private readonly SemaphoreSlim listenGate = new(1, 1);
+    private int engineEpoch;
     private Task? loading;
     private ListenEngine? listenEngine;
     private Voiceprints? voiceprints;
@@ -150,7 +153,11 @@ public sealed class MacAppModel
         {
             Models.PreferChinaMirror = Settings.ChinaMirror;
             if (Ai.State == AiClient.KeyState.Unchecked) _ = Ai.Check();
-            if (ModelsReady) loading = Task.Run(Load);
+            if (ModelsReady)
+            {
+                var initEpoch = Volatile.Read(ref engineEpoch);
+                loading = Task.Run(() => Load(initEpoch));
+            }
             ApplySpeakKey();
             _ = Task.Run(() => AudioArchive.PruneExpired(Store, Settings.AudioRetentionDays));
             Sync.RequestAutoSync(2500);
@@ -164,101 +171,125 @@ public sealed class MacAppModel
     }
 
     /// Loads the active speech recognizer and builds the engines that need it.
-    private void Load()
+    private void Load(int expectedEpoch)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var asrModel = ActiveAsrModel;
         var asrLang = Settings.AsrLanguage;
         var threads = AppSettings.ClampAsrThreads(Settings.AsrThreads);
         var useRemote = Settings.UseRemoteAsr && Settings.RemoteAsr.IsConfigured();
-        ISpeechRecognizer rec;
-        TimeSpan? partialEvery;
-        float maxSpeech;
-        if (useRemote)
-        {
-            rec = new RemoteAsrRecognizer(
-                Settings.RemoteAsr,
-                localFallbackFactory: () => Models.IsReady(asrModel)
-                    ? new Recognizer(Models, threads: threads, model: asrModel, language: asrLang)
-                    : null,
-                onRemoteFailure: Say)
-            {
-                Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, []),
-            };
-            // Remote HTTP ASR runs once per completed sentence (or ~10 s acoustic energy valley) to avoid
-            // 0.6 s draft request storms while keeping latency ~0.5-1.2 s and local CPU near zero.
-            partialEvery = TimeSpan.Zero;
-            maxSpeech = 10f;
-        }
-        else
-        {
-            rec = new Recognizer(Models, threads: threads, model: asrModel, language: asrLang)
-            {
-                Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, []),
-            };
-            // Whisper decodes autoregressively over a 30 s window: use 12 s max segments (cut at acoustic
-            // energy valleys) so full sentences stay intact without mid-word chops or cut-boundary ellipses,
-            // and pace live drafts by model speed (backlog guard skips drafts if behind).
-            partialEvery = asrModel switch
-            {
-                AsrModel.WhisperBase => TimeSpan.FromMilliseconds(1000),
-                AsrModel.WhisperSmall => TimeSpan.FromMilliseconds(1800),
-                _ => (TimeSpan?)null,
-            };
-            maxSpeech = 12f;
-        }
-        var listen = new ListenEngine(rec, Models, partialEvery: partialEvery, maxSpeech: maxSpeech);
-        // Voiceprints load on first use; without the model, lines just stay 对方.
+        ISpeechRecognizer? rec = null;
+        ListenEngine? listen = null;
         Voiceprints? prints = null;
-        var printsFailed = false;
-        Voiceprints? Prints()
+        try
         {
-            if (prints != null || printsFailed) return prints;
-            try { prints = new Voiceprints(Models); voiceprints = prints; }
-            catch (Exception e)
+            TimeSpan? partialEvery;
+            float maxSpeech;
+            if (useRemote)
             {
-                printsFailed = true;
-                Log.Debug($"voiceprint model failed to load: {e.Message}");
+                rec = new RemoteAsrRecognizer(
+                    Settings.RemoteAsr,
+                    localFallbackFactory: () => Models.IsReady(asrModel)
+                        ? new Recognizer(Models, threads: threads, model: asrModel, language: asrLang)
+                        : null,
+                    onRemoteFailure: Say)
+                {
+                    Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, []),
+                };
+                // Remote HTTP ASR runs once per completed sentence (or ~10 s acoustic energy valley) to avoid
+                // 0.6 s draft request storms while keeping latency ~0.5-1.2 s and local CPU near zero.
+                partialEvery = TimeSpan.Zero;
+                maxSpeech = 10f;
             }
-            return prints;
+            else
+            {
+                rec = new Recognizer(Models, threads: threads, model: asrModel, language: asrLang)
+                {
+                    Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, []),
+                };
+                // Whisper decodes autoregressively over a 30 s window: use 12 s max segments (cut at acoustic
+                // energy valleys) so full sentences stay intact without mid-word chops or cut-boundary ellipses,
+                // and pace live drafts by model speed (backlog guard skips drafts if behind).
+                partialEvery = asrModel switch
+                {
+                    AsrModel.WhisperBase => TimeSpan.FromMilliseconds(1000),
+                    AsrModel.WhisperSmall => TimeSpan.FromMilliseconds(1800),
+                    _ => (TimeSpan?)null,
+                };
+                maxSpeech = 12f;
+            }
+            listen = new ListenEngine(rec, Models, partialEvery: partialEvery, maxSpeech: maxSpeech);
+            // Voiceprints load on first use; without the model, lines just stay 对方.
+            var printsFailed = false;
+            Voiceprints? Prints()
+            {
+                if (prints != null || printsFailed) return prints;
+                try
+                {
+                    prints = new Voiceprints(Models);
+                    if (Volatile.Read(ref engineEpoch) == expectedEpoch) voiceprints = prints;
+                }
+                catch (Exception e)
+                {
+                    printsFailed = true;
+                    Log.Debug($"voiceprint model failed to load: {e.Message}");
+                }
+                return prints;
+            }
+            var tagger = new SpeakerTagger(Prints);
+            // A long stretch holding two people (no pause between them) is cut where the voice changes.
+            listen.Turns = (samples, heard) =>
+            {
+                if (!Settings.SpeakerVoices || Prints() is not { } p) return [];
+                var finder = new TurnFinder(p.Embed, tagger.Nearest);
+                return finder.Points(samples, heard.SentenceEnds());
+            };
+            var meeting = new MeetingController(Settings, Store, Translator, Notes, listen, SystemLanguages,
+                tagger, new SpeakerNamer(Ai, Store), Voices);
+            var speak = new SpeakEngine(Settings, rec, Translator, () => meeting.TheirLanguage, SystemLanguages, Ai, new MacSpeakPlatform());
+            meeting.SubtitleChanged += s => Ui(() => Subtitle?.Invoke(s));
+            meeting.LineChanged += id => Ui(() => LineChanged?.Invoke(id));
+            meeting.StateChanged += () => Ui(() => StateChanged?.Invoke());
+            meeting.Error += m => Ui(() => Toast?.Invoke(m));
+            meeting.EndPending += p => Ui(() => EndPending?.Invoke(p));
+            meeting.Redo = (slice, lines, step) => Prints() is { } vp ? MeetingRedo.Run(slice, lines, vp.Embed, rec.Recognize, step) : null;
+            meeting.ArchiveAudio = (id, paths) => MacAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths);
+            meeting.CheckLine = CheckLine;
+            meeting.RefineLine = RefineLineAsync;
+            meeting.Redone += (id, relabelled, split) => Ui(() => Toast?.Invoke(
+                L.F("已用整场录音重新校对了发言人：{0} 句有调整{1}，纪要会随之更新。", relabelled + split, (split > 0 ? $"（其中 {split} 句拆成了两个人）" : ""))));
+            speak.MyMic = Routing.MyMicId;
+            speak.StateChanged += () => Ui(() => SpeakChanged?.Invoke());
+            speak.Problem += m => Ui(() => Toast?.Invoke(m));
+            speak.Spoke += (src, sl, dst, dl) => meeting.AddMine(src, sl, dst, dl);
+
+            if (Volatile.Read(ref engineEpoch) != expectedEpoch)
+            {
+                try { listen.Dispose(); } catch { }
+                try { rec.Dispose(); } catch { }
+                try { prints?.Dispose(); } catch { }
+                return;
+            }
+            listenEngine = listen;
+            Recognizer = rec;
+            Meeting = meeting;
+            Speak = speak;
+            Log.Debug(useRemote
+                ? $"app: remote recognizer ({Settings.RemoteAsr.Provider}/{Settings.RemoteAsr.Protocol}) ready in {watch.ElapsedMilliseconds} ms"
+                : $"app: recognizer ({AsrModels.IdOf(asrModel)}, lang={asrLang}) loaded in {watch.ElapsedMilliseconds} ms");
         }
-        var tagger = new SpeakerTagger(Prints);
-        // A long stretch holding two people (no pause between them) is cut where the voice changes.
-        listen.Turns = (samples, heard) =>
+        catch
         {
-            if (!Settings.SpeakerVoices || Prints() is not { } p) return [];
-            var finder = new TurnFinder(p.Embed, tagger.Nearest);
-            return finder.Points(samples, heard.SentenceEnds());
-        };
-        var meeting = new MeetingController(Settings, Store, Translator, Notes, listen, SystemLanguages,
-            tagger, new SpeakerNamer(Ai, Store), Voices);
-        var speak = new SpeakEngine(Settings, rec, Translator, () => meeting.TheirLanguage, SystemLanguages, Ai, new MacSpeakPlatform());
-        meeting.SubtitleChanged += s => Ui(() => Subtitle?.Invoke(s));
-        meeting.LineChanged += id => Ui(() => LineChanged?.Invoke(id));
-        meeting.StateChanged += () => Ui(() => StateChanged?.Invoke());
-        meeting.Error += m => Ui(() => Toast?.Invoke(m));
-        meeting.EndPending += p => Ui(() => EndPending?.Invoke(p));
-        meeting.Redo = (slice, lines, step) => Prints() is { } vp ? MeetingRedo.Run(slice, lines, vp.Embed, rec.Recognize, step) : null;
-        meeting.ArchiveAudio = (id, paths) => MacAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths);
-        meeting.CheckLine = CheckLine;
-        meeting.RefineLine = RefineLineAsync;
-        meeting.Redone += (id, relabelled, split) => Ui(() => Toast?.Invoke(
-            L.F("已用整场录音重新校对了发言人：{0} 句有调整{1}，纪要会随之更新。", relabelled + split, (split > 0 ? $"（其中 {split} 句拆成了两个人）" : ""))));
-        speak.MyMic = Routing.MyMicId;
-        speak.StateChanged += () => Ui(() => SpeakChanged?.Invoke());
-        speak.Problem += m => Ui(() => Toast?.Invoke(m));
-        speak.Spoke += (src, sl, dst, dl) => meeting.AddMine(src, sl, dst, dl);
-        listenEngine = listen;
-        Recognizer = rec;
-        Meeting = meeting;
-        Speak = speak;
-        Log.Debug(useRemote
-            ? $"app: remote recognizer ({Settings.RemoteAsr.Provider}/{Settings.RemoteAsr.Protocol}) ready in {watch.ElapsedMilliseconds} ms"
-            : $"app: recognizer ({AsrModels.IdOf(asrModel)}, lang={asrLang}) loaded in {watch.ElapsedMilliseconds} ms");
+            try { listen?.Dispose(); } catch { }
+            try { rec?.Dispose(); } catch { }
+            try { prints?.Dispose(); } catch { }
+            throw;
+        }
     }
 
-    private void UnloadEngines()
+    private void UnloadEnginesCore()
     {
+        Interlocked.Increment(ref engineEpoch);
         var oldRec = Recognizer;
         var oldListen = listenEngine;
         var oldPrints = voiceprints;
@@ -271,6 +302,23 @@ public sealed class MacAppModel
         try { oldListen?.Dispose(); } catch { }
         try { oldRec?.Dispose(); } catch { }
         try { oldPrints?.Dispose(); } catch { }
+    }
+
+    private async Task UnloadEnginesAsync()
+    {
+        await engineGate.WaitAsync();
+        try
+        {
+            if (loading != null)
+            {
+                try { await loading; } catch { }
+            }
+            UnloadEnginesCore();
+        }
+        finally
+        {
+            engineGate.Release();
+        }
     }
 
     /// Switches between local ASR and remote ASR, saving the encrypted API key when touched and reloading engines.
@@ -300,11 +348,7 @@ public sealed class MacAppModel
             }
         }
 
-        if (loading != null)
-        {
-            try { await loading; } catch { }
-        }
-        UnloadEngines();
+        await UnloadEnginesAsync();
         StateChanged?.Invoke();
         if (ModelsReady)
         {
@@ -323,11 +367,7 @@ public sealed class MacAppModel
         Settings.AsrModel = AsrModels.IdOf(nextModel);
         if (language != null) Settings.AsrLanguage = language;
         Settings.Save();
-        if (loading != null)
-        {
-            try { await loading; } catch { }
-        }
-        UnloadEngines();
+        await UnloadEnginesAsync();
         StateChanged?.Invoke();
         if (Models.IsReady(nextModel))
         {
@@ -352,16 +392,28 @@ public sealed class MacAppModel
     {
         if (Meeting != null) return true;
         if (!ModelsReady) return false;
-        loading ??= Task.Run(Load);
-        try { await loading; }
-        catch (Exception e)
+        await engineGate.WaitAsync();
+        try
         {
-            loading = null;
-            Log.Debug($"app: recognizer failed {e.Message}");
-            Toast?.Invoke(L.T("识别模型加载失败：") + e.Message);
-            return false;
+            if (Meeting != null) return true;
+            if (!ModelsReady) return false;
+            var epoch = Volatile.Read(ref engineEpoch);
+            loading ??= Task.Run(() => Load(epoch));
+            try { await loading; }
+            catch (Exception e)
+            {
+                loading = null;
+                Log.Debug($"app: recognizer failed {e.Message}");
+                Toast?.Invoke(L.T("识别模型加载失败：") + e.Message);
+                return false;
+            }
+            if (Meeting == null) loading = null;
+            return Meeting != null;
         }
-        return Meeting != null;
+        finally
+        {
+            engineGate.Release();
+        }
     }
 
     /// Developer switch (--feed): listen to this audio file instead of the PC, at real speed.
@@ -372,34 +424,58 @@ public sealed class MacAppModel
 
     public async Task<bool> StartListening(string? resumeSessionId = null)
     {
-        if (IsListening) return true;
-        if (!await EnsureEngines()) return false;
-        IAudioSource source;
-        if (FeedFile != null)
-            source = FeedMicFile != null ? new BothEnds(new MacFileSource(FeedFile), new MacFileSource(FeedMicFile)) : new MacFileSource(FeedFile);
-        else
+        await listenGate.WaitAsync();
+        try
         {
-            // macOS asks for each permission the first time, and the capture waits for the answer:
-            // ask here, off the UI thread, before the meeting's clock starts.
-            if (!await Task.Run(AskPermissions)) return false;
-            // Both ends of the meeting, each recognized on its own: the far side in the video and me
-            // in the room can talk at once. The microphone can be closed and opened again from the
-            // panel or the subtitles mid-meeting; while closed the device is let go and the channel
-            // hears silence, on the same clock.
-            var hasMic = await Task.Run(() => MacAudioDevices.Inputs().Count > 0);
-            micSwitch = hasMic ? new SwitchableSource(() => new MacMicSource(ListenMicId()), Settings.ListenMic) : null;
-            var mic = micSwitch != null ? new SteadySource(micSwitch) : null;
-            // While I hold the interpreting key my words become a 我 line of their own, so the
-            // microphone is muted for them here; and our own voice in my speakers is never heard as theirs.
-            source = new BothEnds(new SteadySource(new MacLoopbackSource()), mic,
-                muteMic: () => Speak?.Status == SpeakEngine.State.Recording || Speak?.IsMonitoringPlayback == true,
-                mutePc: () => Speak?.IsMonitoringPlayback == true);
+            if (IsListening) return true;
+            if (!await EnsureEngines()) return false;
+            IAudioSource source;
+            SwitchableSource? createdMicSwitch = null;
+            if (FeedFile != null)
+                source = FeedMicFile != null ? new BothEnds(new MacFileSource(FeedFile), new MacFileSource(FeedMicFile)) : new MacFileSource(FeedFile);
+            else
+            {
+                // macOS asks for each permission the first time, and the capture waits for the answer:
+                // ask here, off the UI thread, before the meeting's clock starts.
+                if (!await Task.Run(AskPermissions)) return false;
+                // Both ends of the meeting, each recognized on its own: the far side in the video and me
+                // in the room can talk at once. The microphone can be closed and opened again from the
+                // panel or the subtitles mid-meeting; while closed the device is let go and the channel
+                // hears silence, on the same clock.
+                var hasMic = await Task.Run(() => MacAudioDevices.Inputs().Count > 0);
+                createdMicSwitch = hasMic ? new SwitchableSource(() => new MacMicSource(ListenMicId()), Settings.ListenMic) : null;
+                var mic = createdMicSwitch != null ? new SteadySource(createdMicSwitch) : null;
+                // While I hold the interpreting key my words become a 我 line of their own, so the
+                // microphone is muted for them here; and our own voice in my speakers is never heard as theirs.
+                source = new BothEnds(new SteadySource(new MacLoopbackSource()), mic,
+                    muteMic: () => Speak?.Status == SpeakEngine.State.Recording || Speak?.IsMonitoringPlayback == true,
+                    mutePc: () => Speak?.IsMonitoringPlayback == true);
+            }
+            // Starting a Core Audio tap or device can take a moment: never on the UI thread.
+            var meeting = Meeting;
+            if (meeting == null)
+            {
+                try { source.Dispose(); } catch { }
+                return false;
+            }
+            micSwitch = createdMicSwitch;
+            try
+            {
+                await Task.Run(() => meeting.Start(source, resumeSessionId));
+            }
+            catch
+            {
+                if (ReferenceEquals(micSwitch, createdMicSwitch)) micSwitch = null;
+                try { source.Dispose(); } catch { }
+                throw;
+            }
+            StateChanged?.Invoke();
+            return true;
         }
-        // Starting a Core Audio tap or device can take a moment: never on the UI thread.
-        var meeting = Meeting!;
-        await Task.Run(() => meeting.Start(source, resumeSessionId));
-        StateChanged?.Invoke();
-        return true;
+        finally
+        {
+            listenGate.Release();
+        }
     }
 
     /// System Audio Recording, and the microphone when it is on. False (with the reason said) when

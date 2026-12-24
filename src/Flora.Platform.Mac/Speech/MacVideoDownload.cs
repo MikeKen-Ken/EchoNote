@@ -25,12 +25,15 @@ public static class MacVideoDownload
         var executable = MacMediaDecoder.Tool("yt-dlp") ?? await Install(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(directory);
-        var result = await Run(executable, url, directory, direct: false, token).ConfigureAwait(false);
+        var workDir = Path.Combine(directory, $"dl-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(workDir);
+        var result = await Run(executable, url, workDir, direct: false, token).ConfigureAwait(false);
         if (result.Code != 0 && VideoLinkErrors.ShouldRetryDirect(uri, result.Error))
-            result = await Run(executable, url, directory, direct: true, token).ConfigureAwait(false);
-        var output = Directory.EnumerateFiles(directory, "media.*").FirstOrDefault(f => !f.EndsWith(".part", StringComparison.Ordinal));
+            result = await Run(executable, url, workDir, direct: true, token).ConfigureAwait(false);
+        var output = Directory.EnumerateFiles(workDir, "media.*").FirstOrDefault(IsMediaOutputFile);
         if (result.Code != 0 || output == null)
         {
+            try { Directory.Delete(workDir, recursive: true); } catch { }
             Log.Debug($"link: yt-dlp exit {result.Code}");
             throw new InvalidOperationException(VideoLinkErrors.FailureMessage(result.Error));
         }
@@ -40,6 +43,15 @@ public static class MacVideoDownload
             try { title = System.Text.Json.JsonSerializer.Deserialize<string>(first) ?? title; }
             catch (System.Text.Json.JsonException) { }
         return new(output, title);
+    }
+
+    internal static bool IsMediaOutputFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return !name.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith(".info.json", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith(".temp", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<(int Code, string Output, string Error)> Run(string executable, string url, string directory, bool direct, CancellationToken token)
@@ -63,14 +75,21 @@ public static class MacVideoDownload
             "--no-cache-dir", "--encoding", "utf-8", "--format", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best[ext=mp4]/best",
             "--output", Path.Combine(directory, "media.%(ext)s"), "--print", "after_move:%(title)j", "--", url }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException(L.T("视频下载失败，请检查链接或网络"));
-        using var registration = token.Register(() =>
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        });
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            using var killWait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { await process.WaitForExitAsync(killWait.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { Log.Debug("link: yt-dlp did not exit within 5s after kill"); }
+            throw;
+        }
         await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return (process.ExitCode, await stdout, await stderr);
