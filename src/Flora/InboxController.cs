@@ -23,6 +23,10 @@ internal sealed class InboxController : IDisposable
     public RecordingInbox Queue { get; }
     private readonly CancellationTokenSource stop = new();
     private readonly object gate = new();
+    private Task? watchTask;
+    private Task? processTask;
+    private Task? notesTask;
+    private int disposed;
     private CancellationTokenSource? active;
     private string? current;
     private bool committing;
@@ -41,9 +45,18 @@ internal sealed class InboxController : IDisposable
 
     public void Start()
     {
-        _ = Task.Run(WatchLoop);
-        _ = Task.Run(ProcessLoop);
-        _ = Task.Run(NotesLoop);
+        lock (gate)
+        {
+            if (disposed != 0 || watchTask != null) return;
+            watchTask = Task.Run(WatchLoop);
+            processTask = Task.Run(ProcessLoop);
+            notesTask = Task.Run(NotesLoop);
+        }
+    }
+
+    private InboxItem[] SnapshotItems()
+    {
+        lock (gate) return Queue.Items.ToArray();
     }
 
     private async Task NotesLoop()
@@ -52,14 +65,17 @@ internal sealed class InboxController : IDisposable
         {
             try
             {
+                var items = SnapshotItems();
                 if (!model.IsListening && !model.Notes.IsBusy &&
                     await Automation.RunNextAsync(model.Store, model.Ai, id =>
-                        Queue.Items.Any(i => i.Id == id && i.State == InboxState.Complete && i.Title.Length > 0)
+                        items.Any(i => i.Id == id && i.State == InboxState.Complete && i.Title.Length > 0)
                         && model.Notes.GeneratingId != id, model.Notes.Language, stop.Token))
                     continue;
             }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch { AutomationIssue = "无法保存设置，请检查磁盘空间和权限。"; }
-            await Task.Delay(1500, stop.Token);
+            try { await Task.Delay(1500, stop.Token); }
+            catch (OperationCanceledException) { return; }
         }
     }
 
@@ -74,7 +90,8 @@ internal sealed class InboxController : IDisposable
             }
             catch (OperationCanceledException) { return; }
             catch { FolderIssue = "暂时无法读取目录或文件，将自动重试。"; }
-            await Task.Delay(3000, stop.Token);
+            try { await Task.Delay(3000, stop.Token); }
+            catch (OperationCanceledException) { return; }
         }
     }
 
@@ -111,6 +128,7 @@ internal sealed class InboxController : IDisposable
                 QueueIssue = null;
                 if (item != null) await Process(item, active!.Token);
             }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch (Exception) { QueueIssue = "无法保存队列，请检查磁盘空间和权限。"; }
             finally
             {
@@ -122,7 +140,8 @@ internal sealed class InboxController : IDisposable
                     committing = false;
                 }
             }
-            await Task.Delay(1000, stop.Token);
+            try { await Task.Delay(1000, stop.Token); }
+            catch (OperationCanceledException) { return; }
         }
     }
 
@@ -188,8 +207,29 @@ internal sealed class InboxController : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         Phone.Dispose();
         stop.Cancel();
         Automation.Stop();
+        Task[] tasks;
+        lock (gate)
+            tasks = new[] { watchTask, processTask, notesTask }.OfType<Task>().ToArray();
+        if (tasks.Length == 0)
+        {
+            stop.Dispose();
+            return;
+        }
+        var all = Task.WhenAll(tasks);
+        try
+        {
+            if (all.Wait(TimeSpan.FromSeconds(2)))
+                stop.Dispose();
+            else
+                _ = all.ContinueWith(_ => stop.Dispose(), TaskScheduler.Default);
+        }
+        catch
+        {
+            stop.Dispose();
+        }
     }
 }

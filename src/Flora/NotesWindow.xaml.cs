@@ -16,6 +16,18 @@ public partial class LiveMeetingPanel : UserControl
     private readonly AppModel model;
     private readonly ObservableCollection<LineVM> lines = [];
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer storeRefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private ScrollViewer? linesScroll;
+    private ScrollViewer? TryGetLinesScroll()
+    {
+        if (linesScroll == null)
+        {
+            LinesList.ApplyTemplate();
+            linesScroll = LinesList.Template?.FindName("LinesScroll", LinesList) as ScrollViewer;
+        }
+        return linesScroll;
+    }
+    internal ScrollViewer LinesScroll => TryGetLinesScroll()!;
     private string? sessionId;
     internal string? DisplayedSessionId => ReadyPanel.Visibility == Visibility.Visible ? null : sessionId;
     private DateTime startedAt;
@@ -37,6 +49,7 @@ public partial class LiveMeetingPanel : UserControl
         host.Closed += (_, _) =>
         {
             clock.Stop();
+            storeRefreshTimer.Stop();
             Theme.Changed -= OnThemeChanged;
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
             model.LineChanged -= OnLine;
@@ -69,12 +82,20 @@ public partial class LiveMeetingPanel : UserControl
         model.StateChanged += RenderPauseState;
         model.StateChanged += RenderNotes;
         clock.Tick += (_, _) => Tick();
+        storeRefreshTimer.Tick += (_, _) =>
+        {
+            storeRefreshTimer.Stop();
+            if (IsVisible) OnLine("");
+        };
         RenderTranslate();
         RenderMic();
         RenderPauseState();
     }
 
-    private void StoreChanged() => Dispatcher.BeginInvoke(() => { if (IsVisible) OnLine(""); });
+    private void StoreChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        if (IsVisible && !storeRefreshTimer.IsEnabled) storeRefreshTimer.Start();
+    });
 
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
     {
@@ -292,7 +313,7 @@ public partial class LiveMeetingPanel : UserControl
         RenderNotes();
         RenderSpeak();
         OnLine("");
-        if (newRun) LinesScroll.ScrollToEnd();
+        if (newRun) TryGetLinesScroll()?.ScrollToEnd();
         ApplyCapturable();
     }
 
@@ -446,9 +467,13 @@ public partial class LiveMeetingPanel : UserControl
         if (id != sessionId || !lines.Any(l => l.Id == lineId && l.T == seconds)) return false;
         var at = LineVM.Locate(lines, lineId);
         FollowLatest.Visibility = model.IsListening ? Visibility.Visible : Visibility.Collapsed;
-        LinesScroll.UpdateLayout();
+        var scroll = TryGetLinesScroll();
+        if (scroll == null) return true;
+        scroll.UpdateLayout();
         if (LinesList.ItemContainerGenerator.ContainerFromIndex(at) is FrameworkElement row)
-            row.BringIntoView(new Rect(0, 0, row.ActualWidth, Math.Min(row.ActualHeight, LinesScroll.ViewportHeight)));
+            row.BringIntoView(new Rect(0, 0, row.ActualWidth, Math.Min(row.ActualHeight, scroll.ViewportHeight)));
+        else if (at >= 0)
+            scroll.ScrollToVerticalOffset(Math.Max(0, at));
         return true;
     }
 
@@ -456,21 +481,22 @@ public partial class LiveMeetingPanel : UserControl
     {
         LineVM.Locate(lines, null);
         FollowLatest.Visibility = Visibility.Collapsed;
-        LinesScroll.ScrollToEnd();
+        TryGetLinesScroll()?.ScrollToEnd();
     }
 
     private void OnLine(string id)
     {
         if (sessionId == null) return;
         if (!model.IsListening) FocusHistory.AllowReplay(AudioArchive.FindAudioFile(model.Store.SessionFolder(sessionId)) != null);
-        var atBottom = FollowLatest.Visibility != Visibility.Visible && LinesScroll.VerticalOffset >= LinesScroll.ScrollableHeight - 30;
+        var scroll = TryGetLinesScroll();
+        var atBottom = FollowLatest.Visibility != Visibility.Visible && (scroll == null || scroll.VerticalOffset >= scroll.ScrollableHeight - 30);
         if (model.Store.Snapshot(sessionId) is { } s)
         {
             LineVM.Sync(lines, s, model.Settings.TranslationOn, model.Meeting is { } m ? m.Shown : null, model.SpeakerDisplayFor(s));
             SpeechTimeline.Show(s, lines);
         }
         EmptyHint.Visibility = lines.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (atBottom) LinesScroll.ScrollToEnd();
+        if (atBottom) scroll?.ScrollToEnd();
     }
 
     private void OnSubtitle(MeetingController.Subtitle s)
@@ -479,14 +505,15 @@ public partial class LiveMeetingPanel : UserControl
         // Only the line being said shows here; finished lines are in the list.
         if (s.Live)
         {
-            var atBottom = FollowLatest.Visibility != Visibility.Visible && LinesScroll.VerticalOffset >= LinesScroll.ScrollableHeight - 30;
+            var scroll = TryGetLinesScroll();
+            var atBottom = FollowLatest.Visibility != Visibility.Visible && (scroll == null || scroll.VerticalOffset >= scroll.ScrollableHeight - 30);
             LivePanel.Visibility = Visibility.Visible;
             EmptyHint.Visibility = Visibility.Collapsed;
             LiveSrc.Text = s.Partial;
             LiveDst.Text = model.Settings.TranslationOn ? s.PartialTranslation : "";
             LiveDst.Visibility = LiveDst.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             UiText.Set(LiveWho, "Text", () => L.T("正在说…"));
-            if (atBottom) LinesScroll.ScrollToEnd();
+            if (atBottom) scroll?.ScrollToEnd();
         }
         else
         {

@@ -27,9 +27,11 @@ public sealed class ScreenSnipWindow : Window
 
     public byte[]? CapturedPng { get; private set; }
 
-    private ScreenSnipWindow(BitmapSource capture, double leftDip, double topDip, double widthDip, double heightDip, double sx, double sy)
+    private ScreenSnipWindow(BitmapSource capture, int vx, int vy, double leftDip, double topDip, double widthDip, double heightDip, double sx, double sy)
     {
         fullCapture = capture;
+        virtualX = vx;
+        virtualY = vy;
         originX = leftDip;
         originY = topDip;
         scaleX = sx;
@@ -129,17 +131,52 @@ public sealed class ScreenSnipWindow : Window
                 selectionRect.Visibility = Visibility.Collapsed;
                 return;
             }
-            var px = Math.Clamp((int)Math.Round(selectionDip.X * scaleX), 0, fullCapture.PixelWidth - 1);
-            var py = Math.Clamp((int)Math.Round(selectionDip.Y * scaleY), 0, fullCapture.PixelHeight - 1);
-            var pw = Math.Clamp((int)Math.Round(selectionDip.Width * scaleX), 1, fullCapture.PixelWidth - px);
-            var ph = Math.Clamp((int)Math.Round(selectionDip.Height * scaleY), 1, fullCapture.PixelHeight - py);
-            CaptureAndClose(new Int32Rect(px, py, pw, ph));
+            var topLeftScreen = PointToScreen(new Point(selectionDip.Left, selectionDip.Top));
+            var bottomRightScreen = PointToScreen(new Point(selectionDip.Right, selectionDip.Bottom));
+            var crop = MapSelectionToPixels(
+                topLeftScreen.X, topLeftScreen.Y,
+                bottomRightScreen.X, bottomRightScreen.Y,
+                virtualX, virtualY,
+                fullCapture.PixelWidth, fullCapture.PixelHeight);
+            CaptureAndClose(crop);
         };
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape) { DialogResult = false; Close(); }
+            if (e.Key == Key.Escape)
+            {
+                CancelDrag();
+                DialogResult = false;
+                Close();
+            }
             else if (e.Key == Key.Enter) CaptureAndClose(new Int32Rect(0, 0, fullCapture.PixelWidth, fullCapture.PixelHeight));
         };
+        Deactivated += (_, _) => CancelDrag();
+    }
+
+    private readonly int virtualX;
+    private readonly int virtualY;
+
+    private void CancelDrag()
+    {
+        dragStart = null;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        selectionRect.Visibility = Visibility.Collapsed;
+    }
+
+    internal static Int32Rect MapSelectionToPixels(double x1, double y1, double x2, double y2,
+        int virtualX, int virtualY, int pixelWidth, int pixelHeight)
+    {
+        var minX = Math.Min(x1, x2) - virtualX;
+        var minY = Math.Min(y1, y2) - virtualY;
+        var maxX = Math.Max(x1, x2) - virtualX;
+        var maxY = Math.Max(y1, y2) - virtualY;
+        var maxW = Math.Max(1, pixelWidth);
+        var maxH = Math.Max(1, pixelHeight);
+        var px = Math.Clamp((int)Math.Round(minX), 0, maxW - 1);
+        var py = Math.Clamp((int)Math.Round(minY), 0, maxH - 1);
+        var pw = Math.Clamp((int)Math.Round(maxX - minX), 1, maxW - px);
+        var ph = Math.Clamp((int)Math.Round(maxY - minY), 1, maxH - py);
+        return new Int32Rect(px, py, pw, ph);
     }
 
     private void CaptureAndClose(Int32Rect crop)
@@ -180,21 +217,33 @@ public sealed class ScreenSnipWindow : Window
         if (vw <= 0 || vh <= 0) return null;
 
         var screenDc = GetDC(IntPtr.Zero);
-        var memDc = CreateCompatibleDC(screenDc);
-        var hBitmap = CreateCompatibleBitmap(screenDc, vw, vh);
+        if (screenDc == IntPtr.Zero) return null;
+        IntPtr memDc = IntPtr.Zero;
+        IntPtr hBitmap = IntPtr.Zero;
         BitmapSource? bmp = null;
         try
         {
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == IntPtr.Zero) return null;
+            hBitmap = CreateCompatibleBitmap(screenDc, vw, vh);
+            if (hBitmap == IntPtr.Zero) return null;
             var old = SelectObject(memDc, hBitmap);
-            BitBlt(memDc, 0, 0, vw, vh, screenDc, vx, vy, 0x00CC0020); // SRCCOPY
-            SelectObject(memDc, old);
+            if (old == IntPtr.Zero) return null;
+            try
+            {
+                if (!BitBlt(memDc, 0, 0, vw, vh, screenDc, vx, vy, 0x00CC0020)) return null; // SRCCOPY
+            }
+            finally
+            {
+                SelectObject(memDc, old);
+            }
             bmp = Imaging.CreateBitmapSourceFromHBitmap(hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
             bmp.Freeze();
         }
         finally
         {
-            DeleteObject(hBitmap);
-            DeleteDC(memDc);
+            if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);
         }
         if (bmp == null) return null;
@@ -206,7 +255,7 @@ public sealed class ScreenSnipWindow : Window
         var sx = vw / Math.Max(1.0, widthDip);
         var sy = vh / Math.Max(1.0, heightDip);
 
-        var win = new ScreenSnipWindow(bmp, leftDip, topDip, widthDip, heightDip, sx, sy);
+        var win = new ScreenSnipWindow(bmp, vx, vy, leftDip, topDip, widthDip, heightDip, sx, sy);
         return win.ShowDialog() == true ? win.CapturedPng : null;
     }
 

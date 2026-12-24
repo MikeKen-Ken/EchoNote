@@ -109,6 +109,8 @@ public sealed partial class AppModel
     public event Action<MeetingEndWatch.Pending?>? EndPending;
 
     private readonly Dispatcher ui = Application.Current.Dispatcher;
+    private readonly SemaphoreSlim engineGate = new(1, 1);
+    private readonly CancellationTokenSource shutdownCts = new();
     private Task? loading;
     private ListenEngine? listenEngine;
     private Voiceprints? voiceprints;
@@ -335,66 +337,82 @@ public sealed partial class AppModel
     /// Switches between local ASR and remote ASR, saving the encrypted API key when touched and reloading engines.
     public async Task<bool> ApplyRemoteAsrSettings(bool useRemote, RemoteAsrSettings config, string? newApiKey = null, bool apiKeyTouched = false)
     {
-        if (IsListening) return false;
-        if (apiKeyTouched)
+        await engineGate.WaitAsync();
+        try
         {
-            if (string.IsNullOrWhiteSpace(newApiKey)) AIKey.Remove(RemoteAsrSettings.KeyId);
-            else AIKey.Save(RemoteAsrSettings.KeyId, newApiKey.Trim());
-        }
-        Settings.UseRemoteAsr = useRemote;
-        Settings.RemoteAsr = config.Clone();
-        Settings.Save();
-
-        if (useRemote && !Models.IsVadReady)
-        {
-            try
+            if (IsListening) return false;
+            if (apiKeyTouched)
             {
-                await Models.EnsureVadAsync();
+                if (string.IsNullOrWhiteSpace(newApiKey)) AIKey.Remove(RemoteAsrSettings.KeyId);
+                else AIKey.Save(RemoteAsrSettings.KeyId, newApiKey.Trim());
             }
-            catch (Exception ex)
-            {
-                Log.Debug($"remote-asr: vad download failed ({ex.GetType().Name})");
-                Say(L.T("下载语音检测模型失败，请检查网络后重试"));
-                return false;
-            }
-        }
+            Settings.UseRemoteAsr = useRemote;
+            Settings.RemoteAsr = config.Clone();
+            Settings.Save();
 
-        if (loading != null)
-        {
-            try { await loading; } catch { }
-        }
-        UnloadEngines();
-        StateChanged?.Invoke();
-        if (ModelsReady)
-        {
-            var ok = await EnsureEngines();
+            if (useRemote && !Models.IsVadReady)
+            {
+                try
+                {
+                    await Models.EnsureVadAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug($"remote-asr: vad download failed ({ex.GetType().Name})");
+                    Say(L.T("下载语音检测模型失败，请检查网络后重试"));
+                    return false;
+                }
+            }
+
+            if (loading != null)
+            {
+                try { await loading; } catch { }
+            }
+            UnloadEngines();
             StateChanged?.Invoke();
-            return ok;
+            if (ModelsReady)
+            {
+                var ok = await EnsureEnginesCoreAsync();
+                StateChanged?.Invoke();
+                return ok;
+            }
+            return true;
         }
-        return true;
+        finally
+        {
+            engineGate.Release();
+        }
     }
 
     /// Switches the active ASR model (and/or Whisper language hint) when idle, reloading the recognizer if ready.
     public async Task<bool> SwitchAsrModel(AsrModel nextModel, string? language = null)
     {
-        if (IsListening) return false;
-        Settings.UseRemoteAsr = false;
-        Settings.AsrModel = AsrModels.IdOf(nextModel);
-        if (language != null) Settings.AsrLanguage = language;
-        Settings.Save();
-        if (loading != null)
+        await engineGate.WaitAsync();
+        try
         {
-            try { await loading; } catch { }
-        }
-        UnloadEngines();
-        StateChanged?.Invoke();
-        if (Models.IsReady(nextModel))
-        {
-            var ok = await EnsureEngines();
+            if (IsListening) return false;
+            Settings.UseRemoteAsr = false;
+            Settings.AsrModel = AsrModels.IdOf(nextModel);
+            if (language != null) Settings.AsrLanguage = language;
+            Settings.Save();
+            if (loading != null)
+            {
+                try { await loading; } catch { }
+            }
+            UnloadEngines();
             StateChanged?.Invoke();
-            return ok;
+            if (Models.IsReady(nextModel))
+            {
+                var ok = await EnsureEnginesCoreAsync();
+                StateChanged?.Invoke();
+                return ok;
+            }
+            return true;
         }
-        return true;
+        finally
+        {
+            engineGate.Release();
+        }
     }
 
     /// Deletes a non-active ASR model's files to free disk space.
@@ -408,6 +426,19 @@ public sealed partial class AppModel
 
     /// Makes sure the engines exist: false when the models still need downloading.
     public async Task<bool> EnsureEngines()
+    {
+        await engineGate.WaitAsync();
+        try
+        {
+            return await EnsureEnginesCoreAsync();
+        }
+        finally
+        {
+            engineGate.Release();
+        }
+    }
+
+    private async Task<bool> EnsureEnginesCoreAsync()
     {
         if (Meeting != null) return true;
         if (!ModelsReady) return false;
@@ -431,32 +462,40 @@ public sealed partial class AppModel
 
     public async Task<bool> StartListening(string? resumeSessionId = null)
     {
-        if (IsListening) return true;
-        if (!await EnsureEngines()) return false;
-        IAudioSource source;
-        if (FeedFile != null)
-            source = FeedMicFile != null ? new BothEnds(new FileSource(FeedFile), new FileSource(FeedMicFile)) : new FileSource(FeedFile);
-        else
+        await engineGate.WaitAsync();
+        try
         {
-            // Listening to the cable would hear only our own interpreted voice, never the meeting.
-            DefaultDevices.KeepRealSpeaker();
-            // Both ends of the meeting, each recognized on its own: the far side in the video and me
-            // in the room can talk at once. While I hold the interpreting key my words become a 我
-            // line of their own, so the microphone is muted for them here.
-            // The microphone can be closed and opened again from the panel or the subtitles mid-meeting;
-            // while closed the device is let go and the channel hears silence, on the same clock.
-            micSwitch = DefaultDevices.Mics().Count > 0 ? new SwitchableSource(() => new MicSource(ListenMicId), Settings.ListenMic) : null;
-            var mic = micSwitch != null ? new SteadySource(micSwitch) : null;
-            source = new BothEnds(
-                new SteadySource(new LoopbackSource()),
-                mic,
-                muteMic: () => Speak?.Status == SpeakEngine.State.Recording || Speak?.IsMonitoringPlayback == true,
-                mutePc: () => Speak?.IsMonitoringPlayback == true);
+            if (IsListening) return true;
+            if (!await EnsureEnginesCoreAsync()) return false;
+            IAudioSource source;
+            if (FeedFile != null)
+                source = FeedMicFile != null ? new BothEnds(new FileSource(FeedFile), new FileSource(FeedMicFile)) : new FileSource(FeedFile);
+            else
+            {
+                // Listening to the cable would hear only our own interpreted voice, never the meeting.
+                DefaultDevices.KeepRealSpeaker();
+                // Both ends of the meeting, each recognized on its own: the far side in the video and me
+                // in the room can talk at once. While I hold the interpreting key my words become a 我
+                // line of their own, so the microphone is muted for them here.
+                // The microphone can be closed and opened again from the panel or the subtitles mid-meeting;
+                // while closed the device is let go and the channel hears silence, on the same clock.
+                micSwitch = DefaultDevices.Mics().Count > 0 ? new SwitchableSource(() => new MicSource(ListenMicId), Settings.ListenMic) : null;
+                var mic = micSwitch != null ? new SteadySource(micSwitch) : null;
+                source = new BothEnds(
+                    new SteadySource(new LoopbackSource()),
+                    mic,
+                    muteMic: () => Speak?.Status == SpeakEngine.State.Recording || Speak?.IsMonitoringPlayback == true,
+                    mutePc: () => Speak?.IsMonitoringPlayback == true);
+            }
+            BeginCoach(resumeSessionId);
+            Meeting!.Start(source, resumeSessionId);
+            StateChanged?.Invoke();
+            return true;
         }
-        BeginCoach(resumeSessionId);
-        Meeting!.Start(source, resumeSessionId);
-        StateChanged?.Invoke();
-        return true;
+        finally
+        {
+            engineGate.Release();
+        }
     }
 
     public Task<bool> ResumeMeeting(string sessionId) => StartListening(sessionId);
@@ -564,10 +603,12 @@ public sealed partial class AppModel
     /// A misheard word written right everywhere in one meeting: each line holding it is corrected
     /// (and marked, as glossary corrections are), and lines that had a translation are translated
     /// again. Returns how many places changed.
-    public int CorrectMeeting(string sessionId, string heard, string right)
+    public int CorrectMeeting(string sessionId, string heard, string right, CancellationToken ct = default)
     {
         if (heard.Length == 0 || heard == right) return 0;
-        var changed = new List<TranscriptLine>();
+        var toTranslate = new List<(string Id, string Src, string SrcLang, string DstLang)>();
+        var anyChanged = false;
+        var translateOn = Settings.TranslationOn;
         var count = 0;
         Store.Mutate(sessionId, s =>
         {
@@ -577,20 +618,65 @@ public sealed partial class AppModel
                 count += Glossary.CountOf(l.Src, heard);
                 l.Src = l.Src.Replace(heard, right);
                 l.Fixes = LineFix.Merge(l.Fixes, [new LineFix { From = heard, To = right }]);
-                changed.Add(l);
+                anyChanged = true;
+                if (l.Dst != null && translateOn)
+                    toTranslate.Add((l.Id, l.Src, l.SrcLang, l.DstLang));
             }
         });
-        if (changed.Count > 0 && sessionId == LiveSessionId) Ui(ObserveCoach);
-        foreach (var l in changed.Where(l => l.Dst != null && Settings.TranslationOn))
+        if (anyChanged && sessionId == LiveSessionId) Ui(ObserveCoach);
+        if (toTranslate.Count > 0)
         {
-            var line = l;
-            _ = Task.Run(async () =>
-            {
-                var dst = await Translator.Translate(line.Src, line.SrcLang, line.DstLang, TranslationService.Kind.Sentence);
-                if (dst != null) Store.Mutate(sessionId, _ => line.Dst = dst);
-            });
+            var linked = ct.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(shutdownCts.Token, ct)
+                : null;
+            var token = linked?.Token ?? shutdownCts.Token;
+            _ = RetranslateCorrectedLinesAsync(sessionId, toTranslate, token, linked);
         }
         return count;
+    }
+
+    private async Task RetranslateCorrectedLinesAsync(
+        string sessionId,
+        List<(string Id, string Src, string SrcLang, string DstLang)> targets,
+        CancellationToken ct,
+        CancellationTokenSource? linked = null)
+    {
+        using var _ = linked;
+        using var gate = new SemaphoreSlim(4, 4);
+        try
+        {
+            var tasks = targets.Select(async item =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var dst = await Translator.Translate(item.Src, item.SrcLang, item.DstLang, TranslationService.Kind.Sentence);
+                    if (dst == null || ct.IsCancellationRequested) return;
+                    Store.Mutate(sessionId, s =>
+                    {
+                        var live = s.Lines.FirstOrDefault(x => x.Id == item.Id);
+                        if (live != null && live.Src == item.Src)
+                            live.Dst = dst;
+                    });
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    Log.Debug($"correct: retranslate failed ({ex.GetType().Name})");
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            });
+            await Task.WhenAll(tasks);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log.Debug($"correct: batch failed ({ex.GetType().Name})");
+        }
     }
 
     /// Attaches a PNG screenshot to a meeting and optionally runs AI vision extraction in the background.
@@ -817,6 +903,7 @@ public sealed partial class AppModel
 
     public void Shutdown()
     {
+        shutdownCts.Cancel();
         ProjectMemory.Changed -= MemoryChanged;
         EndCoach();
         Inbox?.Dispose();

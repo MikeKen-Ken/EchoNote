@@ -20,6 +20,7 @@ internal sealed class PhoneWindow : Window
     private LanReceiver? receiver => host.Receiver;
     private bool showingInvite;
     private bool busy;
+    private bool closed;
     private Button start, forget;
 
     public PhoneWindow(PhoneHost host)
@@ -67,23 +68,14 @@ internal sealed class PhoneWindow : Window
         panel.Children.Add(background);
         panel.Children.Add(status);
         panel.Children.Add(qr);
-        try
-        {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
-                foreach (var a in nic.GetIPProperties().UnicastAddresses)
-                    if (!IPAddress.IsLoopback(a.Address) && LanPeer.Local(a.Address)) addresses.Items.Add(a.Address.ToString());
-        }
-        catch (NetworkInformationException) { }
-        if (addresses.Items.Count > 0) addresses.SelectedIndex = 0;
-        else { status.Text = L.T("请连接局域网后重试。"); start.IsEnabled = false; }
-        if (host.Address != null && addresses.Items.Contains(host.Address)) addresses.SelectedItem = host.Address;
-        if (host.Background) start.IsEnabled = addresses.IsEnabled = false;
+        start.IsEnabled = false;
+        addresses.IsEnabled = false;
         if (receiver != null)
         {
-            addresses.IsEnabled = false;
             status.Text = L.T("已配对，等待手机发送录音。");
         }
         else if (host.Background) status.Text = L.T("等待原局域网恢复，可关闭后台接收后更换地址。");
+        _ = LoadAddressesAsync();
         start.Click += async (_, _) => await Begin();
         forget.Click += (_, _) =>
         {
@@ -117,8 +109,50 @@ internal sealed class PhoneWindow : Window
                 status.Text = L.T("已配对，等待手机发送录音。");
             }
         };
-        Closed += (_, _) => { tick.Stop(); if (!host.Background) Stop(); };
+        Closed += (_, _) => { closed = true; tick.Stop(); if (!host.Background) Stop(); };
         tick.Start();
+    }
+
+    private async Task LoadAddressesAsync()
+    {
+        var found = await Task.Run(() =>
+        {
+            var list = new List<string>();
+            try
+            {
+                foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
+                    foreach (var a in nic.GetIPProperties().UnicastAddresses)
+                        if (!IPAddress.IsLoopback(a.Address) && LanPeer.Local(a.Address)) list.Add(a.Address.ToString());
+            }
+            catch (NetworkInformationException) { }
+            return list;
+        });
+        if (closed) return;
+        foreach (var addr in found)
+            if (!addresses.Items.Contains(addr)) addresses.Items.Add(addr);
+        if (host.Address != null && addresses.Items.Contains(host.Address)) addresses.SelectedItem = host.Address;
+        else if (addresses.Items.Count > 0 && addresses.SelectedIndex < 0) addresses.SelectedIndex = 0;
+        if (receiver != null)
+        {
+            addresses.IsEnabled = false;
+            status.Text = L.T("已配对，等待手机发送录音。");
+        }
+        else if (host.Background)
+        {
+            start.IsEnabled = addresses.IsEnabled = false;
+            status.Text = L.T("等待原局域网恢复，可关闭后台接收后更换地址。");
+        }
+        else if (addresses.Items.Count == 0)
+        {
+            status.Text = L.T("请连接局域网后重试。");
+            start.IsEnabled = false;
+            addresses.IsEnabled = false;
+        }
+        else if (!busy)
+        {
+            start.IsEnabled = true;
+            addresses.IsEnabled = true;
+        }
     }
 
     private bool DisableBackground()

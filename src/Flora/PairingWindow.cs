@@ -278,14 +278,30 @@ public sealed class PairingWindow : Window
             emptyNote.Visibility = Visibility.Visible;
         }
 
-        var result = await Task.Run<(string? Code, BitmapSource? Image)>(() =>
+        (string? Code, BitmapSource? Image) result;
+        try
         {
-            var payload = ConfigPairing.BuildPayload(model.Settings, includeSync, includeAi);
-            if (payload.Sync == null && payload.Ai == null) return (null, null);
-            var code = ConfigPairing.Encode(payload, pin);
-            var matrix = ConfigPairing.EncodeQrMatrix(code, quietZone: 2);
-            return (code, RenderMatrix(matrix));
-        });
+            result = await Task.Run<(string? Code, BitmapSource? Image)>(() =>
+            {
+                var payload = ConfigPairing.BuildPayload(model.Settings, includeSync, includeAi);
+                if (payload.Sync == null && payload.Ai == null) return (null, null);
+                var code = ConfigPairing.Encode(payload, pin);
+                var matrix = ConfigPairing.EncodeQrMatrix(code, quietZone: 2);
+                return (code, RenderMatrix(matrix));
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"pairing: rebuild failed ({ex.GetType().Name})");
+            if (epoch != rebuildEpoch || !IsLoaded) return;
+            currentCode = null;
+            qrImage.Source = null;
+            qrImage.Visibility = Visibility.Collapsed;
+            emptyNote.Text = L.T("无法生成加密二维码，请检查本机配置后重试。");
+            emptyNote.Visibility = Visibility.Visible;
+            copyBtn.IsEnabled = false;
+            return;
+        }
 
         if (epoch != rebuildEpoch || !IsLoaded) return;
 

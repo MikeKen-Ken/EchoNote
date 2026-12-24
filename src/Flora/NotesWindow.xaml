@@ -133,49 +133,7 @@
                                     Style="{StaticResource NightBtn}" Padding="7,2" FontSize="12" Click="FollowLatest_Click"/>
                             <TextBlock Text="{local:Loc Key='逐字稿'}" VerticalAlignment="Center" Foreground="{DynamicResource NightMuted}" FontWeight="SemiBold"/>
                         </DockPanel>
-                <ScrollViewer x:Name="LinesScroll" VerticalScrollBarVisibility="Auto" Padding="12,4,12,4">
-                    <StackPanel>
-                        <ItemsControl x:Name="LinesList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid x:Name="lineRow" Margin="0,0,0,14" LayoutTransform="{StaticResource ReadingTransform}">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="3"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Rectangle Fill="{Binding WhoBrush}" RadiusX="1.5" RadiusY="1.5"/>
-                                        <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <!-- Click the speaker to reassign this line or rename them for the whole meeting. -->
-                                                <Border x:Name="whoChip" CornerRadius="4" Padding="4,0,4,1" Margin="-4,0,0,0" Background="Transparent"
-                                                        Cursor="Hand" ToolTip="{local:Loc Key='点击修正这句的发言人或改名'}" MouseLeftButtonUp="Who_Click">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="11" FontWeight="SemiBold"/>
-                                                        <TextBlock x:Name="pen" Text="✎" Foreground="{Binding WhoBrush}" FontSize="10" Margin="4,0,0,0" Opacity="0"/>
-                                                    </StackPanel>
-                                                </Border>
-                                                <TextBlock Text="{Binding Time}" Foreground="{DynamicResource NightFaint}" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="{Binding StarGlyph}" Foreground="{Binding StarBrushNight}" Opacity="{Binding StarOpacity}"
-                                                           FontSize="12" Margin="8,0,0,0" Cursor="Hand" VerticalAlignment="Center"
-                                                           ToolTip="{local:Loc Key='标星重点（AI 整理纪要时优先纳入）'}" MouseLeftButtonUp="Star_Click"/>
-                                            </StackPanel>
-                                            <TextBlock Text="{Binding Dst}" Visibility="{Binding DstVisibility}" FontSize="15" Foreground="{DynamicResource InkStrong}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                                            <TextBlock Text="{Binding Src}" Foreground="{DynamicResource NightMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                        </StackPanel>
-                                    </Grid>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Located}" Value="True">
-                                            <Setter TargetName="lineRow" Property="Background" Value="{DynamicResource PrimarySoft}"/>
-                                        </DataTrigger>
-                                        <Trigger SourceName="whoChip" Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="whoChip" Property="Background" Value="{DynamicResource NightHover}"/>
-                                            <Setter TargetName="pen" Property="Opacity" Value="0.9"/>
-                                        </Trigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <Border x:Name="LivePanel" Visibility="Collapsed" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8"
+                        <Border x:Name="LivePanel" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="12,4,12,4"
                                 LayoutTransform="{StaticResource ReadingTransform}">
                             <StackPanel>
                                 <TextBlock x:Name="LiveWho" Foreground="{DynamicResource NightMuted}" FontSize="11"/>
@@ -183,10 +141,64 @@
                                 <TextBlock x:Name="LiveSrc" Foreground="{DynamicResource NightFaint}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock x:Name="EmptyHint" FontSize="13" Foreground="{DynamicResource NightFaint}" TextWrapping="Wrap" Margin="2,16,2,0"
-                                   Text="{local:Loc Key='电脑里有人说话时，逐字稿会一句句出现在这里。'}"/>
-                    </StackPanel>
-                </ScrollViewer>
+                        <Grid>
+                            <ItemsControl x:Name="LinesList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Standard"
+                                          VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+                                <ItemsControl.Template>
+                                    <ControlTemplate TargetType="ItemsControl">
+                                        <ScrollViewer x:Name="LinesScroll" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Focusable="False" Padding="12,4,12,4">
+                                            <ItemsPresenter/>
+                                        </ScrollViewer>
+                                    </ControlTemplate>
+                                </ItemsControl.Template>
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <VirtualizingStackPanel/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid x:Name="lineRow" Margin="0,0,0,14" LayoutTransform="{StaticResource ReadingTransform}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="3"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Rectangle Fill="{Binding WhoBrush}" RadiusX="1.5" RadiusY="1.5"/>
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <!-- Click the speaker to reassign this line or rename them for the whole meeting. -->
+                                                    <Border x:Name="whoChip" CornerRadius="4" Padding="4,0,4,1" Margin="-4,0,0,0" Background="Transparent"
+                                                            Cursor="Hand" ToolTip="{local:Loc Key='点击修正这句的发言人或改名'}" MouseLeftButtonUp="Who_Click">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="11" FontWeight="SemiBold"/>
+                                                            <TextBlock x:Name="pen" Text="✎" Foreground="{Binding WhoBrush}" FontSize="10" Margin="4,0,0,0" Opacity="0"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Time}" Foreground="{DynamicResource NightFaint}" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding StarGlyph}" Foreground="{Binding StarBrushNight}" Opacity="{Binding StarOpacity}"
+                                                               FontSize="12" Margin="8,0,0,0" Cursor="Hand" VerticalAlignment="Center"
+                                                               ToolTip="{local:Loc Key='标星重点（AI 整理纪要时优先纳入）'}" MouseLeftButtonUp="Star_Click"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Dst}" Visibility="{Binding DstVisibility}" FontSize="15" Foreground="{DynamicResource InkStrong}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                <TextBlock Text="{Binding Src}" Foreground="{DynamicResource NightMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding Located}" Value="True">
+                                                <Setter TargetName="lineRow" Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                            </DataTrigger>
+                                            <Trigger SourceName="whoChip" Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="whoChip" Property="Background" Value="{DynamicResource NightHover}"/>
+                                                <Setter TargetName="pen" Property="Opacity" Value="0.9"/>
+                                            </Trigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock x:Name="EmptyHint" FontSize="13" Foreground="{DynamicResource NightFaint}" TextWrapping="Wrap" Margin="14,20,14,0"
+                                       VerticalAlignment="Top" IsHitTestVisible="False"
+                                       Text="{local:Loc Key='电脑里有人说话时，逐字稿会一句句出现在这里。'}"/>
+                        </Grid>
                     </DockPanel>
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Text="{local:Loc Key='纪要'}" Foreground="{DynamicResource NightMuted}" FontWeight="SemiBold" Margin="12,0,0,4"/>

@@ -13,7 +13,9 @@ internal sealed class PhoneHost : IDisposable
     private readonly RecordingInbox queue;
     private readonly SessionStore store;
     private readonly DispatcherTimer retry = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly object gate = new();
     private readonly bool preview;
+    private int restoring;
     private bool disposed;
     public LanReceiver? Receiver { get; private set; }
     public string? Address { get; private set; }
@@ -42,20 +44,43 @@ internal sealed class PhoneHost : IDisposable
     private void Restore()
     {
         if (disposed || !Background || Address == null) return;
-        try
+        if (Interlocked.Exchange(ref restoring, 1) == 1) return;
+        var address = Address;
+        _ = Task.Run(() =>
         {
-            if (!NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up)
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(a => a.Address.ToString() == Address))
+            try
             {
-                CloseReceiver();
-                return;
+                if (disposed || !Background) return;
+                bool hasAddress = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                    .Any(a => a.Address.ToString() == address);
+                if (!hasAddress)
+                {
+                    CloseReceiver();
+                    return;
+                }
+                lock (gate)
+                {
+                    if (disposed || !Background || Address != address) return;
+                    if (Receiver != null && !Receiver.Completion.IsCompleted) return;
+                }
+                var identity = AIKey.Read(Identity);
+                var key = AIKey.Read(Device);
+                if (identity == null || key == null) return;
+                lock (gate)
+                {
+                    if (disposed || !Background || Address != address) return;
+                    CloseReceiverLocked();
+                    Receiver = Create(address, identity, key, _ => Task.FromResult(false));
+                }
             }
-            if (Receiver != null && !Receiver.Completion.IsCompleted) return;
-            CloseReceiver();
-            if (AIKey.Read(Identity) is not { } identity || AIKey.Read(Device) is not { } key) return;
-            Receiver = Create(Address, identity, key, _ => Task.FromResult(false));
-        }
-        catch { /* Wi-Fi may reconnect after the app or resume from sleep. */ }
+            catch { /* Wi-Fi may reconnect after the app or resume from sleep. */ }
+            finally
+            {
+                Interlocked.Exchange(ref restoring, 0);
+            }
+        });
     }
 
     private LanReceiver Create(string address, string identity, string? key, Func<string, Task<bool>> confirm) =>
@@ -64,11 +89,14 @@ internal sealed class PhoneHost : IDisposable
 
     public LanReceiver Open(string address, string identity, Func<string, Task<bool>> confirm)
     {
-        if (preview || disposed || Receiver != null) throw new InvalidOperationException();
-        var key = AIKey.Read(Device);
-        Address = address;
-        Receiver = Create(address, identity, key, key == null ? confirm : _ => Task.FromResult(false));
-        return Receiver;
+        lock (gate)
+        {
+            if (preview || disposed || Receiver != null) throw new InvalidOperationException();
+            var key = AIKey.Read(Device);
+            Address = address;
+            Receiver = Create(address, identity, key, key == null ? confirm : _ => Task.FromResult(false));
+            return Receiver;
+        }
     }
 
     public void SetBackground(bool enabled)
@@ -89,16 +117,24 @@ internal sealed class PhoneHost : IDisposable
         Background = enabled;
     }
 
-    public void CloseReceiver()
+    private void CloseReceiverLocked()
     {
         Receiver?.Dispose();
         Receiver = null;
     }
 
+    public void CloseReceiver()
+    {
+        lock (gate) CloseReceiverLocked();
+    }
+
     public void Dispose()
     {
-        disposed = true;
-        retry.Stop();
-        CloseReceiver();
+        lock (gate)
+        {
+            disposed = true;
+            retry.Stop();
+            CloseReceiverLocked();
+        }
     }
 }

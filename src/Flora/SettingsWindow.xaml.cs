@@ -26,6 +26,11 @@ public partial class SettingsWindow : Window
     private bool remoteAsrKeyDirty;
     private bool remoteAsrTesting;
     private bool closing;
+    private readonly Action onGlossaryChanged;
+    private readonly Action onUpdatesChanged;
+    private readonly Action onAiChanged;
+    private readonly Action onStateChanged;
+    private System.Windows.Threading.DispatcherTimer? voiceInstallTick;
 
     public SettingsWindow(AppModel model)
     {
@@ -62,7 +67,12 @@ public partial class SettingsWindow : Window
         GlossaryOn.IsChecked = s.GlossaryOn;
         GlossaryAiOn.IsChecked = s.GlossaryAiCheck;
         UiText.Set(GlossaryHelp, "Text", () => L.F("词库里有 {0} 个词条。人名、产品名、术语被认错时会自动改对，翻译和纪要也按词库的写法和译法来。", model.Glossary.Terms.Count));
-        model.Glossary.Changed += () => Dispatcher.BeginInvoke(() => UiText.Set(GlossaryHelp, "Text", () => L.F("词库里有 {0} 个词条。人名、产品名、术语被认错时会自动改对，翻译和纪要也按词库的写法和译法来。", model.Glossary.Terms.Count)));
+        onGlossaryChanged = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (closing) return;
+            UiText.Set(GlossaryHelp, "Text", () => L.F("词库里有 {0} 个词条。人名、产品名、术语被认错时会自动改对，翻译和纪要也按词库的写法和译法来。", model.Glossary.Terms.Count));
+        });
+        model.Glossary.Changed += onGlossaryChanged;
         Capturable.IsChecked = s.HideFromCaptures;
         RenderFrom();
 
@@ -87,18 +97,25 @@ public partial class SettingsWindow : Window
         LoginOn.IsChecked = s.LaunchAtLogin;
         TrayStartOn.IsChecked = s.TrayClickStarts;
         UiText.Set(AboutText, "Text", () => L.T("语音识别与发言人区分都在本机完成。开源组件与许可见安装目录里的 THIRD_PARTY_NOTICES.md。"));
-        App.Updates.Changed += () => Dispatcher.BeginInvoke(RenderUpdates);
+        onUpdatesChanged = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (closing) return;
+            RenderUpdates();
+        });
+        App.Updates.Changed += onUpdatesChanged;
         RenderUpdates();
 
-        model.Ai.Changed += () => Dispatcher.BeginInvoke(() =>
+        onAiChanged = () => Dispatcher.BeginInvoke(() =>
         {
             if (closing) return;
             RenderKey();
             RenderVoiceClone();
         });
+        model.Ai.Changed += onAiChanged;
         // The translation switch also lives in the panel and the tray menu.
-        model.StateChanged += () =>
+        onStateChanged = () => Dispatcher.BeginInvoke(() =>
         {
+            if (closing) return;
             // Templates may have changed in the template center.
             if (!TemplateDefaultBox.IsDropDownOpen) FillTemplates();
             var was = loading;
@@ -107,11 +124,14 @@ public partial class SettingsWindow : Window
             loading = was;
             RenderModels();
             RenderSyncStatus();
-        };
+        });
+        model.StateChanged += onStateChanged;
         model.Voices.Changed += OnVoicesChanged;
         Closing += (_, _) =>
         {
             closing = true;
+            voiceInstallTick?.Stop();
+            voiceInstallTick = null;
             FlushCloneVoiceId();
             StopAndDisposeRecorder();
             CancelVoiceCloneTask();
@@ -119,19 +139,24 @@ public partial class SettingsWindow : Window
         Deactivated += (_, _) => FlushCloneVoiceId();
         Closed += (_, _) =>
         {
+            closing = true;
+            voiceInstallTick?.Stop();
+            voiceInstallTick = null;
             Theme.Changed -= OnThemeChanged;
+            PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
+            model.Glossary.Changed -= onGlossaryChanged;
+            App.Updates.Changed -= onUpdatesChanged;
+            model.Ai.Changed -= onAiChanged;
+            model.StateChanged -= onStateChanged;
             model.Voices.Changed -= OnVoicesChanged;
             modelDownloadCts?.Cancel();
+            CancelFetch();
+            KeyBox.Clear();
         };
         Activated += (_, _) => { _ = RefreshDevices(); RenderVoices(); RenderVoiceClone(); RenderVoiceLibraryCount(); RenderModels(); RenderSyncStatus(); };
         ClonePromptBox.Text = VoiceCloneProvider.DefaultSampleText;
         UrlBox.TextChanged += (_, _) => DraftChanged();
         KeyBox.PasswordChanged += (_, _) => DraftChanged();
-        Closed += (_, _) =>
-        {
-            CancelFetch();
-            KeyBox.Clear();
-        };
         RenderProviders();
         RenderKey();
         RenderCable();
@@ -873,17 +898,32 @@ public partial class SettingsWindow : Window
         // Windows reports no progress to us: show the time so far, so a slow download doesn't look frozen.
         var started = DateTime.Now;
         var tick = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        voiceInstallTick = tick;
         tick.Tick += (_, _) =>
         {
+            if (closing)
+            {
+                tick.Stop();
+                return;
+            }
             var t = DateTime.Now - started;
             UiText.Set(VoiceMissingText, "Text", () => L.F("正在从 Windows 更新下载{0}语音 · 已用 {1}:{2:00}", name, (int)t.TotalMinutes, t.Seconds));
         };
         tick.Start();
         UiText.Set(VoiceMissingText, "Text", () => L.F("正在从 Windows 更新下载{0}语音 · 已用 0:00", name));
         UiText.Set(VoiceHelp, "Text", () => L.T("Windows 更新有时较慢，可能要几分钟；可以先关掉这个窗口，装好后重新打开设置就能选声音。"));
-        var result = await Voices.Install(lang);
-        tick.Stop();
-        installingVoice = false;
+        Voices.InstallResult result;
+        try
+        {
+            result = await Voices.Install(lang);
+        }
+        finally
+        {
+            tick.Stop();
+            if (ReferenceEquals(voiceInstallTick, tick)) voiceInstallTick = null;
+            installingVoice = false;
+        }
+        if (closing) return;
         RenderVoices();
         UiText.Set(VoiceHelp, "Text", () => result switch
         {

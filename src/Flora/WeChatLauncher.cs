@@ -59,7 +59,7 @@ public partial class WeChatWindow
                         SetForegroundWindow(hwnd);
                         return;
                     }
-                    catch (InvalidOperationException) { }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                 }
             }
             if (!running)

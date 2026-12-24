@@ -38,8 +38,13 @@ public partial class MainWindow : Window
     private bool listPending;
     /// What the notes on show were built from: unchanged, they aren't built again.
     private string? notesKey;
+    private string? snapshotsKey;
     private string? waitingNotesSessionId;
     private int glossaryRevision;
+    private bool treeDirty = true;
+    private bool liveOnlyPending;
+    private int lastSessionCount;
+    private readonly Dictionary<(string SessionId, string SnapId, string FileName, DateTime MtimeUtc), System.Windows.Media.Imaging.BitmapSource?> snapshotCache = [];
     private readonly LocalAudioPlayer audioPlayer = new();
     private readonly System.Windows.Threading.DispatcherTimer audioTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private string? currentAudioPath;
@@ -109,7 +114,7 @@ public partial class MainWindow : Window
         Refresh();
     }
 
-    private void StoreUpdated() => Dispatcher.BeginInvoke(RequestList);
+    private void StoreUpdated() => Dispatcher.BeginInvoke(() => RequestList(liveOnly: true));
     private void StateUpdated() => Dispatcher.BeginInvoke(RefreshSelectedDetails);
     private void GlossaryUpdated() => Dispatcher.BeginInvoke(() => { glossaryRevision++; RefreshSelectedDetails(); });
 
@@ -117,17 +122,22 @@ public partial class MainWindow : Window
     {
         RenderThemeButton();
         notesKey = null;
+        snapshotsKey = null;
         if (selected != null) ShowDetail(selected);
     });
 
     private void LanguageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        cachedChatRows = null;
+        snapshotsKey = null;
+        treeDirty = true;
         Followup.LanguageChanged();
         Refresh();
     }
 
     public void Refresh()
     {
+        treeDirty = true;
         AppName.Text = Brand.Name;
         UiText.Set(ListenBtn, "Content", () => model.IsListening ? L.T("● 收听中 · 点击结束") : L.T("开始收听"));
         ListenBtn.Style = (Style)FindResource(model.IsListening ? "OnAirBtn" : "PrimaryBtn");
@@ -159,11 +169,13 @@ public partial class MainWindow : Window
 
     /// The list and details again, soon: now if they were last drawn over a second ago, else once
     /// that second is up; when the window is minimised, as it comes back.
-    private void RequestList()
+    private void RequestList(bool liveOnly = false)
     {
         if (libraryClosed) return;
         Followup.StoreChanged();
         listPending = true;
+        if (!liveOnly) liveOnlyPending = false;
+        else if (!listTimer.IsEnabled) liveOnlyPending = true;
         if (WindowState == WindowState.Minimized || listTimer.IsEnabled) return;
         var wait = listShown + listTimer.Interval - DateTime.Now;
         if (wait <= TimeSpan.Zero) RefreshList();
@@ -245,12 +257,31 @@ public partial class MainWindow : Window
     {
         listTimer.Stop();
         listTimer.Interval = TimeSpan.FromSeconds(1);
+        var liveOnly = liveOnlyPending && targetId == null;
+        liveOnlyPending = false;
         listPending = false;
         listShown = DateTime.Now;
         RefreshTodoBadge();
         var q = SearchBox.Text.Trim();
         SearchHint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (liveOnly && !treeDirty && treeGroups.Count > 0 && q.Length == 0 && treeQuery.Length == 0 &&
+            treeScope == archiveScope && model.LiveSessionId is { } liveId &&
+            model.Store.All.Count == lastSessionCount && model.Store.Get(liveId) is { } liveSession)
+        {
+            var liveRow = treeGroups.SelectMany(g => g.Children).FirstOrDefault(r => r.Id == liveId);
+            if (liveRow != null)
+            {
+                var mark = Mark(liveId);
+                var stamp = liveSession.StartedAt.ToLocalTime();
+                liveRow.Title = (mark.Favorite ? "★ " : "") + "● " + DisplayTitle(liveSession);
+                liveRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(liveSession), liveSession.Lines.Count);
+                if (selected == liveId) ShowDetail(liveId);
+                return;
+            }
+        }
         var rows = ConversationRows(q);
+        treeDirty = false;
+        lastSessionCount = model.Store.All.Count;
         var keep = targetId ?? ActiveId;
         refreshingList = true;
         // Only counts and titles changed (a meeting running): those rows change in place. A new tree
@@ -344,12 +375,82 @@ public partial class MainWindow : Window
         var builtIn = model.TemplateFor(s).BuiltIn;
         var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode,
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
-            s.Notes is { IsEmpty: false } ? System.Text.Json.JsonSerializer.Serialize(s.Notes) : "");
+            NotesCacheKey(s.Notes));
         if (key == notesKey && NotesHost.Content != null) { QueueSearch(); return; }
         notesKey = key;
         noteLocations.Clear();
         NotesHost.Content = BuildNotesContent(s, generating, notesErr, names, builtIn, displayMode);
         QueueSearch();
+    }
+
+    internal static string NotesCacheKey(MeetingNotes? notes)
+    {
+        if (notes == null || notes.IsEmpty) return "";
+        ulong h = 14695981039346656037UL;
+        void Add(long v)
+        {
+            unchecked
+            {
+                h ^= (ulong)v;
+                h *= 1099511628211UL;
+            }
+        }
+        void AddStr(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) { Add(0); return; }
+            Add(value.Length);
+            foreach (var ch in value) Add(ch);
+        }
+        void AddItems(List<NoteItem>? list)
+        {
+            if (list == null) { Add(-1); return; }
+            Add(list.Count);
+            foreach (var item in list)
+            {
+                AddStr(item.Text);
+                AddStr(item.Owner);
+                AddStr(item.Due);
+                Add(item.Done == true ? 1 : 0);
+                Add(item.T.HasValue ? BitConverter.DoubleToInt64Bits(item.T.Value) : -1);
+            }
+        }
+        Add(notes.UpdatedAt?.Ticks ?? 0);
+        Add(notes.Final ? 1 : 0);
+        Add(notes.Covered);
+        AddStr(notes.TemplateId);
+        AddStr(notes.Title);
+        AddStr(notes.Summary);
+        Add(notes.Topics.Count);
+        foreach (var t in notes.Topics)
+        {
+            Add(BitConverter.DoubleToInt64Bits(t.Start));
+            AddStr(t.Title);
+            AddStr(t.Summary);
+            Add(t.Points.Count);
+            foreach (var p in t.Points) AddStr(p);
+        }
+        AddItems(notes.Conclusions);
+        AddItems(notes.Todos);
+        Add(notes.Terms.Count);
+        foreach (var term in notes.Terms)
+        {
+            AddStr(term.Name);
+            AddStr(term.Note);
+            Add(term.Heard.Count);
+            foreach (var heard in term.Heard) AddStr(heard);
+        }
+        Add(notes.Sections?.Count ?? -1);
+        if (notes.Sections != null)
+        {
+            foreach (var sec in notes.Sections)
+            {
+                AddStr(sec.Key);
+                AddStr(sec.Title);
+                AddStr(sec.Style);
+                AddItems(sec.Items);
+            }
+        }
+        return $"{notes.UpdatedAt?.Ticks ?? 0}:{notes.Covered}:{(notes.Final ? 1 : 0)}:{h:X16}";
     }
 
     private UIElement BuildNotesContent(Session s, bool generating, string? notesErr,
@@ -584,6 +685,7 @@ public partial class MainWindow : Window
 
     private void Search_Changed(object sender, TextChangedEventArgs e)
     {
+        treeDirty = true;
         if (SearchBox.IsKeyboardFocused) ShowLibrary();
         searchTimer.Stop();
         if (SearchBox.Text.Trim().Length == 0) RefreshList();
@@ -1110,24 +1212,79 @@ public partial class MainWindow : Window
         ShowDetail(id);
     }
 
+    private static System.Windows.Media.Imaging.BitmapSource? TryDecodeImage(string path, int? decodePixelWidth = null)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            if (decodePixelWidth is { } w) bmp.DecodePixelWidth = w;
+            bmp.StreamSource = fs;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"snapshot: decode failed ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
     private void RenderSnapshots(Session session)
     {
-        SnapshotsStrip.Children.Clear();
         var items = session.Snapshots;
         if (items == null || items.Count == 0)
         {
+            snapshotsKey = null;
+            SnapshotsStrip.Children.Clear();
             SnapshotsCard.Visibility = Visibility.Collapsed;
             return;
         }
-        SnapshotsCard.Visibility = Visibility.Visible;
-        SnapshotsCountText.Text = L.F("{0} 张截图", items.Count);
         var folder = Path.Combine(model.Store.SessionFolder(session.Id), "snapshots");
-        var localStart = session.StartedAt.ToLocalTime();
-
-        foreach (var snap in items.OrderBy(x => x.T))
+        var ordered = items.OrderBy(x => x.T).ToList();
+        var entries = new List<(MeetingSnapshot Snap, string ImgPath, bool Exists, DateTime MtimeUtc)>(ordered.Count);
+        var keyParts = new System.Text.StringBuilder();
+        keyParts.Append(session.Id).Append('|').Append(model.Ai.HasKey ? '1' : '0').Append('|').Append(L.Language);
+        foreach (var snap in ordered)
         {
             var imgPath = Path.Combine(folder, snap.FileName);
-            if (!File.Exists(imgPath)) continue;
+            var exists = File.Exists(imgPath);
+            var mtime = DateTime.MinValue;
+            if (exists)
+            {
+                try { mtime = File.GetLastWriteTimeUtc(imgPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { exists = false; }
+            }
+            entries.Add((snap, imgPath, exists, mtime));
+            keyParts.Append('|').Append(snap.Id).Append(':').Append(snap.FileName).Append(':').Append(mtime.Ticks)
+                .Append(':').Append(exists ? '1' : '0').Append(':').Append(snap.Caption?.Length ?? -1);
+            if (!string.IsNullOrEmpty(snap.Caption)) keyParts.Append(':').Append(snap.Caption);
+        }
+        var nextKey = keyParts.ToString();
+        if (nextKey == snapshotsKey) return;
+        snapshotsKey = nextKey;
+
+        // Keep cache bounded to the active session.
+        foreach (var stale in snapshotCache.Keys.Where(k => k.SessionId != session.Id).ToList())
+            snapshotCache.Remove(stale);
+
+        SnapshotsStrip.Children.Clear();
+        SnapshotsCard.Visibility = Visibility.Visible;
+        SnapshotsCountText.Text = L.F("{0} 张截图", ordered.Count);
+        var localStart = session.StartedAt.ToLocalTime();
+
+        foreach (var (snap, imgPath, exists, mtime) in entries)
+        {
+            if (!exists) continue;
+            var cacheKey = (session.Id, snap.Id, snap.FileName, mtime);
+            if (!snapshotCache.TryGetValue(cacheKey, out var bmp))
+            {
+                bmp = TryDecodeImage(imgPath, decodePixelWidth: 360);
+                snapshotCache[cacheKey] = bmp;
+            }
 
             var tile = new Border
             {
@@ -1141,27 +1298,29 @@ public partial class MainWindow : Window
             };
             var stack = new StackPanel();
 
-            var bmp = new System.Windows.Media.Imaging.BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 360;
-            bmp.UriSource = new Uri(imgPath);
-            bmp.EndInit();
-            bmp.Freeze();
-
+            var capturedPath = imgPath;
+            var capturedTime = NotesPrompt.ClockAt(localStart, snap.T);
             var thumbBorder = new Border
             {
                 Height = 104,
                 CornerRadius = new CornerRadius(7),
                 ClipToBounds = true,
-                Cursor = Cursors.Hand,
-                Background = System.Windows.Media.Brushes.Black,
-                Child = new Image { Source = bmp, Stretch = System.Windows.Media.Stretch.UniformToFill },
-                ToolTip = L.T("点击查看大图"),
+                Cursor = bmp != null ? Cursors.Hand : Cursors.Arrow,
+                Background = bmp != null ? System.Windows.Media.Brushes.Black : Theme.SurfaceAlt,
+                Child = bmp != null
+                    ? new Image { Source = bmp, Stretch = System.Windows.Media.Stretch.UniformToFill }
+                    : new TextBlock
+                    {
+                        Text = L.T("截图无法读取"),
+                        FontSize = 11.5,
+                        Foreground = Theme.Grey,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                ToolTip = bmp != null ? L.T("点击查看大图") : L.T("截图文件已损坏或暂不可读取"),
             };
-            var capturedPath = imgPath;
-            var capturedTime = NotesPrompt.ClockAt(localStart, snap.T);
-            thumbBorder.MouseLeftButtonUp += (_, _) => ShowImageLightbox(capturedPath, capturedTime, snap.Caption);
+            if (bmp != null)
+                thumbBorder.MouseLeftButtonUp += (_, _) => ShowImageLightbox(capturedPath, capturedTime, snap.Caption);
             stack.Children.Add(thumbBorder);
 
             var meta = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
@@ -1183,7 +1342,7 @@ public partial class MainWindow : Window
             DockPanel.SetDock(delBtn, Dock.Right);
             meta.Children.Add(delBtn);
 
-            if (string.IsNullOrWhiteSpace(snap.Caption) && model.Ai.HasKey)
+            if (bmp != null && string.IsNullOrWhiteSpace(snap.Caption) && model.Ai.HasKey)
             {
                 var visionBtn = new Button
                 {
@@ -1239,12 +1398,12 @@ public partial class MainWindow : Window
     private void ShowImageLightbox(string imagePath, string clock, string? caption)
     {
         if (!File.Exists(imagePath)) return;
-        var full = new System.Windows.Media.Imaging.BitmapImage();
-        full.BeginInit();
-        full.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-        full.UriSource = new Uri(imagePath);
-        full.EndInit();
-        full.Freeze();
+        var full = TryDecodeImage(imagePath);
+        if (full == null)
+        {
+            model.Say(L.T("截图文件已损坏或暂不可读取"));
+            return;
+        }
 
         var win = new Window
         {

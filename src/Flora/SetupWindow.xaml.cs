@@ -24,6 +24,10 @@ public partial class SetupWindow : Window
     private bool loadingRemoteUi;
     private bool remoteKeyDirty;
     private bool remoteBusy;
+    private bool closed;
+    private bool cableChecking;
+    private bool? cableInstalled;
+    private readonly Action onAiChanged;
 
     private void Inbox_Click(object sender, RoutedEventArgs e) => InboxWindow.ShowFor(this, model);
 
@@ -42,11 +46,19 @@ public partial class SetupWindow : Window
         Logo.Source = Icons.Mark(80, true);
         SpeakOn.IsChecked = model.Settings.SpeakEnabled;
         model.Subtitle += OnSubtitle;
-        model.Ai.Changed += () => Dispatcher.BeginInvoke(RenderKey);
+        onAiChanged = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (closed) return;
+            RenderKey();
+        });
+        model.Ai.Changed += onAiChanged;
         FillPresets();
         Activated += (_, _) => RenderCable();
         Closed += (_, _) =>
         {
+            closed = true;
+            PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
+            model.Ai.Changed -= onAiChanged;
             model.Subtitle -= OnSubtitle;
             download?.Cancel();
         };
@@ -480,7 +492,7 @@ public partial class SetupWindow : Window
 
     private void OnSubtitle(MeetingController.Subtitle s)
     {
-        if (s.Source.Length == 0) return;
+        if (closed || s.Source.Length == 0) return;
         UiText.Set(TryDst, "Text", () => s.Translation.Length > 0 ? (s.Translation.Length > 80 ? "…" + s.Translation[^80..] : s.Translation) : L.T("（译文稍后出现）"));
         TrySrc.Text = s.Source.Length > 120 ? "…" + s.Source[^120..] : s.Source;
     }
@@ -554,16 +566,32 @@ public partial class SetupWindow : Window
 
     private void GetKey_Click(object sender, RoutedEventArgs e) => Native.Open(Chosen.KeyUrl);
 
-    private void RenderCable()
+    private void ApplyCableState(bool ok)
     {
-        if (installing) return;
-        var ok = VirtualCable.Installed;
         UiText.Set(CableText, "Text", () => ok ? L.T("✓ 已安装 VB-CABLE 虚拟麦克风") : L.T("还没有虚拟麦克风"));
         UiText.Set(CableHelp, "Text", () => ok ? "" : L.T("从 VB-Audio 官网下载免费的 VB-CABLE，校验后打开它的安装程序，需要管理员权限。"));
         CableHelp.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
         CableBtn.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
         CableBtn.IsEnabled = true;
         UiText.Set(CableBtn, "Content", () => L.T("一键安装"));
+    }
+
+    private void RenderCable()
+    {
+        if (installing || closed) return;
+        if (cableInstalled is { } cached) ApplyCableState(cached);
+        if (cableChecking) return;
+        cableChecking = true;
+        _ = Task.Run(() => VirtualCable.Installed).ContinueWith(t =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                cableChecking = false;
+                if (closed || installing || !t.IsCompletedSuccessfully) return;
+                cableInstalled = t.Result;
+                ApplyCableState(t.Result);
+            });
+        }, TaskScheduler.Default);
     }
 
     private bool installing;

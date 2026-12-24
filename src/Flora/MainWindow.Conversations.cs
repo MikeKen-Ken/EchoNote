@@ -17,6 +17,13 @@ public partial class MainWindow
     private IReadOnlyDictionary<string, ChatThread> threads = new Dictionary<string, ChatThread>();
     private string? linkedFolder, chatId, tagOwner, notice;
     private bool libraryClosed, resetting, marksFailed;
+    private IReadOnlyDictionary<string, ChatThread>? cachedChatThreads;
+    private IReadOnlyDictionary<string, ConversationMark>? cachedChatMarks;
+    private string? cachedChatQuery;
+    private int cachedChatScope = -1;
+    private int cachedChatOrigin = -1;
+    private bool cachedChatFavorite;
+    private List<(DateTime? Stamp, SessionRow Row)>? cachedChatRows;
     internal Task ConversationsReady { get; private set; } = Task.CompletedTask;
     internal event Action? ConversationSourceChanged;
     internal bool ChatSourceAvailable => chatFolder != null;
@@ -75,6 +82,8 @@ public partial class MainWindow
     {
         chatFolder = folder;
         threads = list;
+        cachedChatRows = null;
+        treeDirty = true;
         ConversationSourceChanged?.Invoke();
         RefreshList();
     }
@@ -147,16 +156,41 @@ public partial class MainWindow
                     { Archived = model.Store.IsArchived(s.Id) }));
             }
         if (OriginFilter.SelectedIndex != 1)
-            foreach (var chat in threads.Values)
+        {
+            var favOnly = FavoriteOnly.IsChecked == true;
+            if (cachedChatRows != null &&
+                ReferenceEquals(cachedChatThreads, threads) &&
+                ReferenceEquals(cachedChatMarks, marks) &&
+                cachedChatQuery == q &&
+                cachedChatScope == archiveScope &&
+                cachedChatOrigin == OriginFilter.SelectedIndex &&
+                cachedChatFavorite == favOnly)
             {
-                var mark = Mark(chat.Id);
-                if (!Include(mark) || !MatchesArchiveScope(chat.Id)) continue;
-                if (!tag && q.Length > 0 && !mark.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    && !chat.Messages.Any(m => m.Matches(q))) continue;
-                var time = chat.Last?.ToString("MM-dd HH:mm") ?? L.T("日期不详");
-                rows.Add((chat.Last, new SessionRow(chat.Id, Title(mark, chat.Title),
-                    L.T("微信") + " · " + time + " · " + L.F("{0} 条消息", chat.Messages.Length)) { Archived = mark.Archived }));
+                rows.AddRange(cachedChatRows);
             }
+            else
+            {
+                var chatList = new List<(DateTime? Stamp, SessionRow Row)>();
+                foreach (var chat in threads.Values)
+                {
+                    var mark = Mark(chat.Id);
+                    if (!Include(mark) || !MatchesArchiveScope(chat.Id)) continue;
+                    if (!tag && q.Length > 0 && !mark.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        && !chat.Messages.Any(m => m.Matches(q))) continue;
+                    var time = chat.Last?.ToString("MM-dd HH:mm") ?? L.T("日期不详");
+                    chatList.Add((chat.Last, new SessionRow(chat.Id, Title(mark, chat.Title),
+                        L.T("微信") + " · " + time + " · " + L.F("{0} 条消息", chat.Messages.Length)) { Archived = mark.Archived }));
+                }
+                rows.AddRange(chatList);
+                cachedChatThreads = threads;
+                cachedChatMarks = marks;
+                cachedChatQuery = q;
+                cachedChatScope = archiveScope;
+                cachedChatOrigin = OriginFilter.SelectedIndex;
+                cachedChatFavorite = favOnly;
+                cachedChatRows = chatList;
+            }
+        }
         return rows.OrderByDescending(r => r.Stamp).Select(r => r.Row).ToList();
     }
 
@@ -164,6 +198,7 @@ public partial class MainWindow
     private void ConversationFilter_Click(object sender, RoutedEventArgs e)
     {
         if (SessionList == null || resetting) return;
+        treeDirty = true;
         if (Followup?.IsVisible == true) ShowLibrary();
         SetMergeMode(false);
         searchTimer.Stop();
@@ -204,6 +239,8 @@ public partial class MainWindow
         try
         {
             marks = shelf.Save(MarkKey(id), Mark(id), mark);
+            cachedChatRows = null;
+            treeDirty = true;
             RefreshList();
             return true;
         }
@@ -226,7 +263,7 @@ public partial class MainWindow
     {
         if (ActiveId is not { } id || id == model.Store.LiveId) return;
         if (IsChat(id)) SaveMark(id, Mark(id) with { Archived = !Archived(id) });
-        else LibraryAction(() => { model.Store.SetArchived(id, !Archived(id)); RefreshList(); });
+        else LibraryAction(() => { model.Store.SetArchived(id, !Archived(id)); treeDirty = true; RefreshList(); });
     }
 
     private void Tags_Click(object sender, RoutedEventArgs e)
@@ -258,7 +295,7 @@ public partial class MainWindow
         {
             if (SaveMark(id, Mark(id) with { Group = group })) ConversationSourceChanged?.Invoke();
         }
-        else LibraryAction(() => { model.Store.MoveToGroup(id, group); RefreshList(id); });
+        else LibraryAction(() => { model.Store.MoveToGroup(id, group); treeDirty = true; RefreshList(id); });
         // Expand only the destination actually saved, including a previously collapsed source.
         if (GroupFor(id) == group)
             foreach (var node in treeGroups.Where(g => g.Children.Any(r => r.Id == id))) node.IsExpanded = true;

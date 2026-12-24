@@ -24,6 +24,7 @@ public partial class App : Application
     private readonly MeetingStartWatch meetingStartWatch = new();
     private Timer? meetingDetectTimer;
     private int meetingDetectBusy;
+    private volatile bool quitting;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -124,13 +125,13 @@ public partial class App : Application
     {
         meetingDetectTimer = new Timer(_ =>
         {
-            if (Interlocked.Exchange(ref meetingDetectBusy, 1) == 1) return;
+            if (quitting || Interlocked.Exchange(ref meetingDetectBusy, 1) == 1) return;
             try
             {
-                if (!Model.ModelsReady || !Model.Settings.OnboardingDone) return;
+                if (quitting || !Model.ModelsReady || !Model.Settings.OnboardingDone) return;
                 var active = MeetingController.DefaultMeetingApps();
                 var hit = meetingStartWatch.Tick(DateTime.UtcNow, active, Model.IsListening, Model.Settings.MeetingDetectPrompt);
-                if (hit is not { } detected) return;
+                if (quitting || hit is not { } detected) return;
                 Dispatcher.BeginInvoke(() => ShowMeetingPrompt(detected.AppId, detected.AppName));
             }
             catch (Exception ex)
@@ -146,7 +147,7 @@ public partial class App : Application
 
     private void ShowMeetingPrompt(string appId, string appName)
     {
-        if (Model.IsListening || meetingPromptWindow is { IsVisible: true }) return;
+        if (quitting || Model.IsListening || meetingPromptWindow is { IsVisible: true }) return;
         meetingPromptWindow = new MeetingPromptWindow(
             appName,
             onStart: () => _ = ToggleListening(),
@@ -420,15 +421,21 @@ public partial class App : Application
 
     public void OpenGlossary()
     {
-        glossaryWindow ??= new GlossaryWindow(Model);
-        glossaryWindow.Closed += (_, _) => glossaryWindow = null;
+        if (glossaryWindow == null)
+        {
+            glossaryWindow = new GlossaryWindow(Model);
+            glossaryWindow.Closed += (_, _) => glossaryWindow = null;
+        }
         Bring(glossaryWindow);
     }
 
     public void OpenTemplates(string? select = null)
     {
-        templateWindow ??= new TemplateWindow(Model, select);
-        templateWindow.Closed += (_, _) => templateWindow = null;
+        if (templateWindow == null)
+        {
+            templateWindow = new TemplateWindow(Model, select);
+            templateWindow.Closed += (_, _) => templateWindow = null;
+        }
         Bring(templateWindow);
     }
 
@@ -438,8 +445,11 @@ public partial class App : Application
     {
         UiWatch.Time("open settings", () =>
         {
-            settingsWindow ??= new SettingsWindow(Model);
-            settingsWindow.Closed += (_, _) => settingsWindow = null;
+            if (settingsWindow == null)
+            {
+                settingsWindow = new SettingsWindow(Model);
+                settingsWindow.Closed += (_, _) => settingsWindow = null;
+            }
             if (tabIndex >= 0 && tabIndex < settingsWindow.Pages.Items.Count)
                 settingsWindow.Pages.SelectedIndex = tabIndex;
             Bring(settingsWindow);
@@ -448,8 +458,11 @@ public partial class App : Application
 
     public void OpenSetup()
     {
-        setupWindow ??= new SetupWindow(Model);
-        setupWindow.Closed += (_, _) => setupWindow = null;
+        if (setupWindow == null)
+        {
+            setupWindow = new SetupWindow(Model);
+            setupWindow.Closed += (_, _) => setupWindow = null;
+        }
         Bring(setupWindow);
     }
 
@@ -507,6 +520,9 @@ public partial class App : Application
 
     public void Quit()
     {
+        quitting = true;
+        updateTimer?.Stop();
+        updateTimer = null;
         meetingDetectTimer?.Dispose();
         meetingDetectTimer = null;
         meetingPromptWindow?.Close();

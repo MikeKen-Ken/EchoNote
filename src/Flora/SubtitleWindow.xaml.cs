@@ -11,7 +11,13 @@ public partial class SubtitleWindow : Window
 {
     private readonly AppModel model;
     private readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly Action<string> onLineChanged;
+    private readonly Action onStoreChanged;
     private MeetingController.Subtitle? lastSubtitle;
+    private (string? LineId, bool Live, int SpeakerRev)? lastBadgeKey;
+    private (double FontSize, bool TranslationOn)? lastFitKey;
+    private int speakerRev;
+    private bool closed;
     private bool placed;
     private bool syncingOpacity = true;
 
@@ -33,15 +39,42 @@ public partial class SubtitleWindow : Window
         quiet.Tick += (_, _) =>
         {
             quiet.Stop();
+            if (closed) return;
             lastSubtitle = null;
             if (!model.IsPaused) Idle();
         };
+        SourceText.SizeChanged += (_, _) =>
+        {
+            var next = SourceText.ActualHeight > SourceBox.Height + 1 ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+            if (SourceText.VerticalAlignment != next) SourceText.VerticalAlignment = next;
+        };
+        onLineChanged = _ =>
+        {
+            if (closed) return;
+            speakerRev++;
+            RefreshSpeakerBadge();
+        };
+        onStoreChanged = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (closed) return;
+            speakerRev++;
+            RefreshSpeakerBadge();
+        });
         model.StateChanged += RenderMic;
         model.StateChanged += RenderPause;
-        model.LineChanged += _ => RefreshSpeakerBadge();
-        model.Store.Changed += () => Dispatcher.BeginInvoke(RefreshSpeakerBadge);
+        model.LineChanged += onLineChanged;
+        model.Store.Changed += onStoreChanged;
         Theme.Changed += OnThemeChanged;
-        Closed += (_, _) => Theme.Changed -= OnThemeChanged;
+        Closed += (_, _) =>
+        {
+            closed = true;
+            quiet.Stop();
+            model.StateChanged -= RenderMic;
+            model.StateChanged -= RenderPause;
+            model.LineChanged -= onLineChanged;
+            model.Store.Changed -= onStoreChanged;
+            Theme.Changed -= OnThemeChanged;
+        };
         RenderMic();
         RenderPause();
         Idle();
@@ -49,6 +82,8 @@ public partial class SubtitleWindow : Window
 
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
     {
+        if (closed) return;
+        lastBadgeKey = null;
         RenderMic();
         RenderPause();
     });
@@ -114,13 +149,16 @@ public partial class SubtitleWindow : Window
 
     private void ApplySpeakerBadge(MeetingController.Subtitle s)
     {
-        var (_, number) = model.SpeakerOf(s.LineId);
+        var key = (s.LineId, s.Live, speakerRev);
+        if (lastBadgeKey == key) return;
+        lastBadgeKey = key;
+        var (who, number) = model.SpeakerOf(s.LineId);
         var accent = number is { } n ? Theme.Speaker(n) : Theme.Primary;
         WhoBadge.Background = Theme.NightRaised;
         WhoBadge.BorderBrush = accent;
         WhoDot.Fill = accent;
         WhoText.Foreground = Theme.NightText;
-        UiText.Set(WhoText, "Text", () => model.SpeakerOf(s.LineId).Who);
+        UiText.Set(WhoText, "Text", () => who);
         UiText.Set(StatusText, "Text", () => s.Live ? L.T("正在说") : "");
         Bar.BorderBrush = accent;
     }
@@ -150,16 +188,20 @@ public partial class SubtitleWindow : Window
     private void Fit()
     {
         var size = model.Settings.SubtitleFontSize;
+        var translateOn = model.Settings.TranslationOn;
+        var key = (size, translateOn);
+        if (lastFitKey == key) return;
+        lastFitKey = key;
         TranslationText.FontSize = size;
         TranslationText.LineHeight = Math.Round(size * 1.4);
         TranslationBox.Height = TranslationText.LineHeight * 2;
-        TranslationBox.Visibility = model.Settings.TranslationOn ? Visibility.Visible : Visibility.Collapsed;
+        TranslationBox.Visibility = translateOn ? Visibility.Visible : Visibility.Collapsed;
         // The original grows with the translation (15 at the default 26), so a big translation never sits over a tiny line.
         var source = Math.Max(15, Math.Round(size * 15 / 26));
         SourceText.FontSize = source;
         SourceText.LineHeight = Math.Round(source * 1.4);
         // With no translation the original is all there is: give it a third line.
-        SourceBox.Height = SourceText.LineHeight * (model.Settings.TranslationOn ? 2 : 3);
+        SourceBox.Height = SourceText.LineHeight * (translateOn ? 2 : 3);
     }
 
     public void ApplyCapturable()
@@ -232,10 +274,6 @@ public partial class SubtitleWindow : Window
         // The boxes show the end of each stream; what is far out of sight needn't be laid out.
         TranslationText.Text = model.Settings.TranslationOn ? Tail(s.Translation, 400) : "";
         SourceText.Text = Tail(s.Source, 400);
-        // The original sits right under the translation while it fits, and shows its end once it doesn't.
-        SourceText.VerticalAlignment = VerticalAlignment.Top;
-        SourceBox.UpdateLayout();
-        if (SourceText.ActualHeight > SourceBox.Height + 1) SourceText.VerticalAlignment = VerticalAlignment.Bottom;
         quiet.Stop();
         if (!s.Live) quiet.Start();
     }

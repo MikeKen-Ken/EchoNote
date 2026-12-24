@@ -34,6 +34,9 @@ public partial class FollowupView : UserControl
     private MeetingReview? cached;
     private int revision;
     private CancellationTokenSource? loading;
+    private CancellationTokenSource? saving;
+    private bool pendingSourceReload;
+    private string? pendingSourceSelection;
     private bool setup, filling, editing, busy;
     private SavedHighlight? undo;
     private long lastRemoval;
@@ -84,6 +87,10 @@ public partial class FollowupView : UserControl
         Visibility = Visibility.Collapsed;
         loading?.Cancel();
         loading = null;
+        saving?.Cancel();
+        saving = null;
+        pendingSourceReload = false;
+        pendingSourceSelection = null;
         setup = true;
         ScopePick.ItemsSource = null;
         Query.Clear();
@@ -163,6 +170,12 @@ public partial class FollowupView : UserControl
         if (Visibility != Visibility.Visible || Mode is 0 or 3) return;
         // Clear the previous list immediately, even if another row is being edited.
         var key = (Results.SelectedItem as Row)?.Key;
+        if (saving != null)
+        {
+            pendingSourceReload = true;
+            pendingSourceSelection = key;
+            return;
+        }
         LockDraft(false);
         Reload(key);
     }
@@ -471,7 +484,7 @@ public partial class FollowupView : UserControl
     {
         if (busy || staleDraft || Results.SelectedItem is not Row { Promise: { Ambiguous: false } p } row ||
             string.IsNullOrWhiteSpace(Subject.Text) || Progress.SelectedIndex < 0) return;
-        using var run = loading = new CancellationTokenSource();
+        using var run = saving = new CancellationTokenSource();
         busy = true;
         LockDraft(editing);
         var group = Group;
@@ -482,7 +495,7 @@ public partial class FollowupView : UserControl
             // underlying export may have been unlinked, moved, or changed since the list loaded.
             var current = await Task.Run(() => MeetingReview.Confirmable(p.Line, id => model.Store.Snapshot(id, freezeLines: true), display)
                 && ConversationTimeline.ChatsCurrent([p.Line], source, run.Token), run.Token);
-            if (loading != run || run.IsCancellationRequested) return;
+            if (saving != run || run.IsCancellationRequested) return;
             var data = book.Read();
             var existing = data.Actions.FirstOrDefault(a => a.Sources.Contains(p.Line.Entry.Key));
             var assigned = p.Line.Entry.Meeting is { } id ? model.Store.GroupOf(id) :
@@ -507,7 +520,7 @@ public partial class FollowupView : UserControl
         catch (StaleActionException) { Tell("来源或跟进状态已变更，请放弃修改后刷新。"); }
         catch (Exception ex)
         {
-            if (loading == run)
+            if (saving == run)
             {
                 Log.Debug($"review: confirm failed ({ex.GetType().Name})");
                 Tell("保存失败，请核对本机记录和写入权限后重试。");
@@ -515,7 +528,26 @@ public partial class FollowupView : UserControl
         }
         finally
         {
-            if (loading == run) { loading = null; busy = false; LockDraft(editing); }
+            bool reloadAfter = false;
+            string? reloadKey = null;
+            if (saving == run)
+            {
+                saving = null;
+                busy = false;
+                LockDraft(editing);
+                if (pendingSourceReload && Visibility == Visibility.Visible)
+                {
+                    reloadAfter = true;
+                    reloadKey = pendingSourceSelection;
+                    pendingSourceReload = false;
+                    pendingSourceSelection = null;
+                }
+            }
+            if (reloadAfter)
+            {
+                LockDraft(false);
+                Reload(reloadKey);
+            }
         }
     }
 
