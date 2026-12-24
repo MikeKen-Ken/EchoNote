@@ -48,7 +48,7 @@ public class AndroidAndMacFixesTests
 
         var pocket = Read("src", "Flora.Android", "Platform", "PocketRecorder.cs");
         Assert.Contains("private bool isForeground;", pocket);
-        Assert.Contains("if (!isForeground) EnsureForeground();", pocket);
+        Assert.Contains("try { if (!isForeground) EnsureForeground(); } catch { }", pocket);
     }
 
     // #3 [P0] Native AudioRecord & Pcm16WavWriter ownership handoff on stalled thread
@@ -118,6 +118,8 @@ public class AndroidAndMacFixesTests
         Assert.Contains("MeetingForegroundService.TryReservePocketMic()", pocket);
         Assert.Contains("MeetingForegroundService.ReleasePocketMic()", pocket);
         Assert.Contains("private static volatile bool active;", pocket);
+        Assert.Contains("private bool ownsMicReservation;", pocket);
+        Assert.Contains("if (releaseReservation)", pocket);
     }
 
     // #5 [P1] PocketRecorder transient silence, WakeLock cleanup, event unsubscribe, and Recover collision handling
@@ -183,7 +185,7 @@ public class AndroidAndMacFixesTests
         Assert.Contains("private readonly SemaphoreSlim engineGate = new(1, 1);", mac);
         Assert.Contains("private readonly SemaphoreSlim listenGate = new(1, 1);", mac);
         Assert.Contains("private int engineEpoch;", mac);
-        Assert.Contains("await listenGate.WaitAsync();", mac);
+        Assert.True(Regex.Matches(mac, @"await listenGate\.WaitAsync\(\);").Count >= 3);
         Assert.Contains("await engineGate.WaitAsync();", mac);
         Assert.Contains("source.Dispose();", mac);
     }

@@ -324,58 +324,76 @@ public sealed class MacAppModel
     /// Switches between local ASR and remote ASR, saving the encrypted API key when touched and reloading engines.
     public async Task<bool> ApplyRemoteAsrSettings(bool useRemote, RemoteAsrSettings config, string? newApiKey = null, bool apiKeyTouched = false)
     {
-        if (IsListening) return false;
-        if (apiKeyTouched)
+        // Strict lock order: listenGate -> engineGate (matches StartListening).
+        await listenGate.WaitAsync();
+        try
         {
-            if (string.IsNullOrWhiteSpace(newApiKey)) AIKey.Remove(RemoteAsrSettings.KeyId);
-            else AIKey.Save(RemoteAsrSettings.KeyId, newApiKey.Trim());
-        }
-        Settings.UseRemoteAsr = useRemote;
-        Settings.RemoteAsr = config.Clone();
-        Settings.Save();
-
-        if (useRemote && !Models.IsVadReady)
-        {
-            try
+            if (IsListening) return false;
+            if (apiKeyTouched)
             {
-                await Models.EnsureVadAsync();
+                if (string.IsNullOrWhiteSpace(newApiKey)) AIKey.Remove(RemoteAsrSettings.KeyId);
+                else AIKey.Save(RemoteAsrSettings.KeyId, newApiKey.Trim());
             }
-            catch (Exception ex)
-            {
-                Log.Debug($"remote-asr: vad download failed ({ex.GetType().Name})");
-                Say(L.T("下载语音检测模型失败，请检查网络后重试"));
-                return false;
-            }
-        }
+            Settings.UseRemoteAsr = useRemote;
+            Settings.RemoteAsr = config.Clone();
+            Settings.Save();
 
-        await UnloadEnginesAsync();
-        StateChanged?.Invoke();
-        if (ModelsReady)
-        {
-            var ok = await EnsureEngines();
+            if (useRemote && !Models.IsVadReady)
+            {
+                try
+                {
+                    await Models.EnsureVadAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug($"remote-asr: vad download failed ({ex.GetType().Name})");
+                    Say(L.T("下载语音检测模型失败，请检查网络后重试"));
+                    return false;
+                }
+            }
+
+            await UnloadEnginesAsync();
             StateChanged?.Invoke();
-            return ok;
+            if (ModelsReady)
+            {
+                var ok = await EnsureEngines();
+                StateChanged?.Invoke();
+                return ok;
+            }
+            return true;
         }
-        return true;
+        finally
+        {
+            listenGate.Release();
+        }
     }
 
     /// Switches the active ASR model (and/or Whisper language hint) when idle, reloading the recognizer if ready.
     public async Task<bool> SwitchAsrModel(AsrModel nextModel, string? language = null)
     {
-        if (IsListening) return false;
-        Settings.UseRemoteAsr = false;
-        Settings.AsrModel = AsrModels.IdOf(nextModel);
-        if (language != null) Settings.AsrLanguage = language;
-        Settings.Save();
-        await UnloadEnginesAsync();
-        StateChanged?.Invoke();
-        if (Models.IsReady(nextModel))
+        // Strict lock order: listenGate -> engineGate (matches StartListening).
+        await listenGate.WaitAsync();
+        try
         {
-            var ok = await EnsureEngines();
+            if (IsListening) return false;
+            Settings.UseRemoteAsr = false;
+            Settings.AsrModel = AsrModels.IdOf(nextModel);
+            if (language != null) Settings.AsrLanguage = language;
+            Settings.Save();
+            await UnloadEnginesAsync();
             StateChanged?.Invoke();
-            return ok;
+            if (Models.IsReady(nextModel))
+            {
+                var ok = await EnsureEngines();
+                StateChanged?.Invoke();
+                return ok;
+            }
+            return true;
         }
-        return true;
+        finally
+        {
+            listenGate.Release();
+        }
     }
 
     /// Deletes a non-active ASR model's files to free disk space.

@@ -31,6 +31,7 @@ public sealed class PocketRecorder : Service
     private readonly Handler main = new(Looper.MainLooper!);
     private bool stopped;
     private bool isForeground;
+    private bool ownsMicReservation;
     private static volatile bool active;
     public static bool Active => active;
     public static string? Error { get; private set; }
@@ -95,8 +96,13 @@ public sealed class PocketRecorder : Service
     {
         if (intent?.Action == Finish)
         {
-            // Satisfy Android 8+ FGS start contract if a stop intent lands before initial StartForeground.
-            if (!isForeground) EnsureForeground();
+            // Satisfy Android 8+ FGS start contract if a stop intent lands before initial StartForeground,
+            // without crashing if Android 14+ rejects TypeMicrophone start eligibility on shutdown.
+            try { if (!isForeground) EnsureForeground(); } catch { }
+            lock (StateGate)
+            {
+                if (active) ownsMicReservation = true;
+            }
             End();
             return StartCommandResult.NotSticky;
         }
@@ -106,11 +112,16 @@ public sealed class PocketRecorder : Service
             EnsureForeground();
             lock (StateGate)
             {
-                if (!active)
+                if (active)
+                {
+                    ownsMicReservation = true;
+                }
+                else
                 {
                     if (!MeetingForegroundService.TryReservePocketMic())
                         throw new InvalidOperationException("microphone busy");
                     active = true;
+                    ownsMicReservation = true;
                 }
                 if (string.IsNullOrEmpty(CurrentWav))
                 {
@@ -262,12 +273,21 @@ public sealed class PocketRecorder : Service
                 try { if (w.IsHeld) w.Release(); } catch { }
                 try { w.Dispose(); } catch { }
             }
+            var releaseReservation = false;
             lock (StateGate)
             {
-                active = false;
+                if (ownsMicReservation)
+                {
+                    ownsMicReservation = false;
+                    active = false;
+                    releaseReservation = true;
+                }
             }
-            MeetingForegroundService.ReleasePocketMic();
-            PocketJobs.Kick(this);
+            if (releaseReservation)
+            {
+                MeetingForegroundService.ReleasePocketMic();
+                PocketJobs.Kick(this);
+            }
         }
     }
 
