@@ -66,11 +66,31 @@ internal sealed class InboxController : IDisposable
             try
             {
                 var items = SnapshotItems();
+                string? handledId = null;
+                var hadNotesBefore = false;
                 if (!model.IsListening && !model.Notes.IsBusy &&
                     await Automation.RunNextAsync(model.Store, model.Ai, id =>
-                        items.Any(i => i.Id == id && i.State == InboxState.Complete && i.Title.Length > 0)
-                        && model.Notes.GeneratingId != id, model.Notes.Language, stop.Token))
+                    {
+                        var ok = items.Any(i => i.Id == id && i.State == InboxState.Complete && i.Title.Length > 0)
+                            && model.Notes.GeneratingId != id;
+                        if (ok && handledId == null)
+                        {
+                            handledId = id;
+                            hadNotesBefore = model.Store.Get(id)?.Notes != null;
+                        }
+                        return ok;
+                    }, model.Notes.Language, stop.Token))
+                {
+                    if (handledId != null && !hadNotesBefore
+                        && Automation.Status(handledId) == null
+                        && model.Store.Get(handledId)?.Notes != null
+                        && model.Store.GroupOf(handledId) is { } groupId
+                        && model.Store.GroupExportFolder(groupId) != null)
+                    {
+                        _ = model.TryAutoExportAsync(handledId, quiet: true);
+                    }
                     continue;
+                }
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch { AutomationIssue = "无法保存设置，请检查磁盘空间和权限。"; }

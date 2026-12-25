@@ -30,6 +30,13 @@
                         <Button x:Name="NewNote" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="{local:Loc Key='新建记忆'}" Click="NewClick" Padding="9,6"/>
                         <TextBlock x:Name="CountLabel" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <ComboBox x:Name="CustomerFilter" MinWidth="0" MinHeight="28" DisplayMemberPath="Label"
+                                  SelectionChanged="CustomerFilterChanged" AutomationProperties.Name="{local:Loc Key='客户筛选'}"/>
+                        <TextBox x:Name="MemoryQuery" Style="{StaticResource Field}" Padding="8,5" Margin="0,6,0,0"
+                                 Tag="{local:Loc Key='搜索内容、来源或客户'}" TextChanged="MemoryQueryChanged"
+                                 AutomationProperties.Name="{local:Loc Key='搜索记忆'}"/>
+                    </StackPanel>
                     <Grid>
                         <ListBox x:Name="Entries" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0"
                                  SelectionChanged="EntryChanged" HorizontalContentAlignment="Stretch"
@@ -66,6 +73,20 @@
                             <TextBlock x:Name="Mode" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,8" TextWrapping="Wrap"/>
                             <TextBlock Text="{local:Loc Key='独立副本仅存本机。删除原记录或解除微信关联后，副本仍会保留。'}"
                                        Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                            <Border x:Name="DiffHint" Visibility="Collapsed"
+                                    Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}"
+                                    BorderThickness="1" CornerRadius="6" Padding="11,9" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="DiffTitle" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource WarnText}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="DiffSummary" FontSize="12.5" Foreground="{DynamicResource Ink}"
+                                               TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="DiffPriorLabel" Text="{local:Loc Key='原记录内容'}" FontSize="11"
+                                               FontWeight="SemiBold" Foreground="{DynamicResource Muted}" Margin="0,6,0,2" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="DiffPrior" FontSize="12.5" Foreground="{DynamicResource Muted}"
+                                               TextWrapping="Wrap" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Border>
                             <StackPanel x:Name="Editor">
                                 <TextBlock Style="{StaticResource Overline}" Text="{local:Loc Key='记忆分类'}"/>
                                 <ComboBox x:Name="Category" SelectedIndex="0" Margin="0,4,0,10" AutomationProperties.Name="{local:Loc Key='记忆分类'}">

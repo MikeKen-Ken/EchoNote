@@ -4,13 +4,15 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Flora.Localization;
 using Microsoft.Win32;
 
 namespace Flora.App;
 
-/// Global cross-meeting action item dashboard with completion checkboxes, owner/group filtering,
-/// one-click jump back to the source meeting, and RFC 5545 (.ics) calendar export.
+/// Global cross-meeting action item dashboard combining cloud-synced meeting-note suggestions
+/// with local-only confirmed cross-source commitments, with completion toggles, source/owner/group
+/// filtering, one-click promotion/jump, and RFC 5545 (.ics) calendar export.
 public sealed class TodoCenterWindow : Window
 {
     private static Brush BgGround => Theme.Ground;
@@ -19,12 +21,19 @@ public sealed class TodoCenterWindow : Window
     private static Brush WarnBorder => Theme.WarnBorder;
     private static Brush WarnInk => Theme.WarnText;
     private static Brush DoneBg => Theme.FieldBg;
+    private static Brush ConfirmedBg => Theme.OnAirSoft;
+    private static Brush ConfirmedBorder => Theme.OnAirBorder;
+    private static Brush ConfirmedInk => Theme.OnAir;
+    private static Brush NoteBg => Theme.SurfaceAlt;
 
     private readonly AppModel model;
     private readonly Action<string> onJumpSession;
+    private readonly ResearchBook book = new(Paths.Roaming);
+    private readonly DispatcherTimer searchDebounce;
 
     private readonly TextBlock statsText;
     private readonly Button exportAllBtn;
+    private readonly ComboBox sourceBox;
     private readonly ComboBox ownerBox;
     private readonly ComboBox groupBox;
     private readonly TextBox searchBox;
@@ -33,6 +42,11 @@ public sealed class TodoCenterWindow : Window
 
     private int filterStatus; // 0 = pending, 1 = all, 2 = done
     private bool suppressFilter;
+    private bool closed;
+    private bool hasLoaded;
+    private int loadVersion;
+    private List<TodoEntry> cachedAll = [];
+    private Dictionary<string, LinkedAction> renderedActions = new(StringComparer.Ordinal);
     private List<TodoEntry> currentFiltered = [];
     internal event Action? TodoToggled;
 
@@ -42,14 +56,21 @@ public sealed class TodoCenterWindow : Window
         this.onJumpSession = onJumpSession;
 
         Title = L.T("待办中心");
-        Width = 760;
+        Width = 820;
         Height = 680;
-        MinWidth = 560;
+        MinWidth = 640;
         MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = BgGround;
         Foreground = Theme.Ink;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+
+        searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        searchDebounce.Tick += (_, _) =>
+        {
+            searchDebounce.Stop();
+            if (!closed) RenderList();
+        };
 
         var root = new DockPanel();
 
@@ -73,7 +94,15 @@ public sealed class TodoCenterWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
         };
-        exportAllBtn.Click += (_, _) => ExportEntries(currentFiltered, "EchoNote-Todos.ics");
+        exportAllBtn.Click += (_, _) =>
+        {
+            if (searchDebounce.IsEnabled)
+            {
+                searchDebounce.Stop();
+                RenderList();
+            }
+            ExportEntries(currentFiltered, "EchoNote-Todos.ics");
+        };
         DockPanel.SetDock(exportAllBtn, Dock.Right);
         topDock.Children.Add(exportAllBtn);
 
@@ -118,7 +147,7 @@ public sealed class TodoCenterWindow : Window
         topDock.Children.Add(leftHead);
         headerStack.Children.Add(topDock);
 
-        // Filter row: status segmented pill + owner dropdown + group dropdown + search
+        // Filter row: status segmented pill + source dropdown + owner dropdown + group dropdown + debounced search
         var filterDock = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
 
         var segBorder = new Border
@@ -128,7 +157,7 @@ public sealed class TodoCenterWindow : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(2),
-            Margin = new Thickness(0, 0, 10, 0),
+            Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var segStack = new StackPanel { Orientation = Orientation.Horizontal };
@@ -152,12 +181,21 @@ public sealed class TodoCenterWindow : Window
         DockPanel.SetDock(segBorder, Dock.Left);
         filterDock.Children.Add(segBorder);
 
-        ownerBox = new ComboBox { Width = 126, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        sourceBox = new ComboBox { Width = 104, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        sourceBox.Items.Add(new ComboBoxItem { Content = L.T("全部来源"), Tag = "" });
+        sourceBox.Items.Add(new ComboBoxItem { Content = L.T("已确认承诺"), Tag = "confirmed" });
+        sourceBox.Items.Add(new ComboBoxItem { Content = L.T("纪要建议"), Tag = "note" });
+        sourceBox.SelectedIndex = 0;
+        sourceBox.SelectionChanged += (_, _) => { if (!suppressFilter) RenderList(); };
+        DockPanel.SetDock(sourceBox, Dock.Left);
+        filterDock.Children.Add(sourceBox);
+
+        ownerBox = new ComboBox { Width = 108, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         ownerBox.SelectionChanged += (_, _) => { if (!suppressFilter) RenderList(); };
         DockPanel.SetDock(ownerBox, Dock.Left);
         filterDock.Children.Add(ownerBox);
 
-        groupBox = new ComboBox { Width = 126, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        groupBox = new ComboBox { Width = 108, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         groupBox.SelectionChanged += (_, _) => { if (!suppressFilter) RenderList(); };
         DockPanel.SetDock(groupBox, Dock.Left);
         filterDock.Children.Add(groupBox);
@@ -181,7 +219,8 @@ public sealed class TodoCenterWindow : Window
         searchBox.TextChanged += (_, _) =>
         {
             searchHint.Visibility = string.IsNullOrEmpty(searchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-            RenderList();
+            searchDebounce.Stop();
+            searchDebounce.Start();
         };
         searchWrap.Children.Add(searchBox);
         searchWrap.Children.Add(searchHint);
@@ -204,23 +243,63 @@ public sealed class TodoCenterWindow : Window
         Content = root;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         model.Store.Changed += OnStoreChanged;
-        Closed += (_, _) => model.Store.Changed -= OnStoreChanged;
+        Closed += (_, _) =>
+        {
+            closed = true;
+            searchDebounce.Stop();
+            model.Store.Changed -= OnStoreChanged;
+        };
 
         RebuildFiltersAndRender();
     }
 
-    private void OnStoreChanged() => Dispatcher.BeginInvoke(RebuildFiltersAndRender);
+    private void OnStoreChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        if (!closed) RebuildFiltersAndRender();
+    });
 
     private void RebuildFiltersAndRender()
     {
-        var all = TodoCenter.Collect(model.Store);
+        var version = ++loadVersion;
+        if (!hasLoaded)
+        {
+            statsText.Text = L.T("正在加载待办…");
+            exportAllBtn.IsEnabled = false;
+        }
+        _ = LoadAndRenderAsync(version);
+    }
+
+    private async Task LoadAndRenderAsync(int version)
+    {
+        List<TodoEntry> all;
+        Dictionary<string, LinkedAction> actions;
+        try
+        {
+            (all, actions) = await Task.Run(() =>
+            {
+                var collected = TodoCenter.CollectUnified(model.Store, book, includeArchived: false, out var snapshot);
+                return (collected, snapshot);
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"todo-center: load failed ({ex.GetType().Name})");
+            return;
+        }
+
+        if (closed || version != loadVersion) return;
+
+        hasLoaded = true;
+        cachedAll = all;
+        renderedActions = actions;
+
         var prevOwner = (ownerBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
         var prevGroup = (groupBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
 
         suppressFilter = true;
         ownerBox.Items.Clear();
         ownerBox.Items.Add(new ComboBoxItem { Content = L.T("全部负责人"), Tag = "" });
-        foreach (var o in all.Select(x => x.Owner).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(x => x))
+        foreach (var o in cachedAll.Select(x => x.Owner).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(x => x))
             ownerBox.Items.Add(new ComboBoxItem { Content = o!, Tag = o! });
         SelectByTag(ownerBox, prevOwner);
 
@@ -231,7 +310,7 @@ public sealed class TodoCenterWindow : Window
         SelectByTag(groupBox, prevGroup);
         suppressFilter = false;
 
-        RenderList(all);
+        RenderList();
     }
 
     private static void SelectByTag(ComboBox box, string tag)
@@ -247,13 +326,18 @@ public sealed class TodoCenterWindow : Window
         box.SelectedIndex = 0;
     }
 
-    private void RenderList(List<TodoEntry>? preloaded = null)
+    private void RenderList()
     {
-        var all = preloaded ?? TodoCenter.Collect(model.Store);
+        if (!hasLoaded) return;
+        var all = cachedAll;
         var pendingTotal = all.Count(x => !x.Done);
         var doneTotal = all.Count(x => x.Done);
-        statsText.Text = L.F("共 {0} 项待办 · {1} 项待完成 · {2} 项已完成", all.Count, pendingTotal, doneTotal);
+        var confirmedTotal = all.Count(x => x.SourceKind == TodoSourceKind.ConfirmedCommitment);
+        statsText.Text = confirmedTotal > 0
+            ? L.F("共 {0} 项待办 · {1} 项待完成 · {2} 项已完成 · {3} 项已确认承诺", all.Count, pendingTotal, doneTotal, confirmedTotal)
+            : L.F("共 {0} 项待办 · {1} 项待完成 · {2} 项已完成", all.Count, pendingTotal, doneTotal);
 
+        var sourceFilter = (sourceBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
         var ownerFilter = (ownerBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
         var groupFilter = (groupBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
         var query = (searchBox.Text ?? "").Trim();
@@ -262,11 +346,14 @@ public sealed class TodoCenterWindow : Window
         {
             if (filterStatus == 0 && t.Done) return false;
             if (filterStatus == 2 && !t.Done) return false;
+            if (sourceFilter == "confirmed" && t.SourceKind != TodoSourceKind.ConfirmedCommitment) return false;
+            if (sourceFilter == "note" && t.SourceKind != TodoSourceKind.MeetingNote) return false;
             if (ownerFilter.Length > 0 && !string.Equals(t.Owner, ownerFilter, StringComparison.CurrentCultureIgnoreCase)) return false;
             if (groupFilter.Length > 0 && !string.Equals(t.GroupId, groupFilter, StringComparison.Ordinal)) return false;
             if (query.Length > 0
                 && !t.Text.Contains(query, StringComparison.CurrentCultureIgnoreCase)
                 && !t.SessionTitle.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                && !t.GroupName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
                 && !(t.Owner?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true))
                 return false;
             return true;
@@ -293,7 +380,7 @@ public sealed class TodoCenterWindow : Window
                     {
                         new TextBlock
                         {
-                            Text = all.Count == 0 ? L.T("暂无会议待办事项") : L.T("当前筛选条件下没有待办"),
+                            Text = all.Count == 0 ? L.T("暂无待办事项") : L.T("当前筛选条件下没有待办"),
                             FontSize = 15,
                             FontWeight = FontWeights.SemiBold,
                             Foreground = Theme.Ink,
@@ -302,7 +389,7 @@ public sealed class TodoCenterWindow : Window
                         new TextBlock
                         {
                             Text = all.Count == 0
-                                ? L.T("生成会议纪要后，AI 提炼的待办事项会自动汇总到这里。")
+                                ? L.T("生成会议纪要或确认跨源承诺后，待办事项会自动汇总到这里。")
                                 : L.T("试试切换上方筛选条件或清空搜索关键词。"),
                             FontSize = 12.5,
                             Foreground = Theme.Grey,
@@ -345,8 +432,15 @@ public sealed class TodoCenterWindow : Window
         };
         check.Click += (_, _) =>
         {
-            model.Store.ToggleTodoDone(item.SessionId, item.Text, item.Owner, item.Due);
-            TodoToggled?.Invoke();
+            if (item.SourceKind == TodoSourceKind.ConfirmedCommitment)
+            {
+                ToggleCommitmentDone(item, check);
+            }
+            else
+            {
+                model.Store.ToggleTodoDone(item.SessionId, item.Text, item.Owner, item.Due);
+                TodoToggled?.Invoke();
+            }
         };
         Grid.SetColumn(check, 0);
         grid.Children.Add(check);
@@ -365,6 +459,20 @@ public sealed class TodoCenterWindow : Window
         center.Children.Add(titleBlock);
 
         var metaRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        if (item.SourceKind == TodoSourceKind.ConfirmedCommitment)
+        {
+            var badgeText = item.SourceCount > 1
+                ? L.F("已确认承诺 · 跨源 ({0})", item.SourceCount)
+                : L.T("已确认承诺 · 跨源");
+            metaRow.Children.Add(MakePill(badgeText, ConfirmedBg, ConfirmedInk, ConfirmedBorder));
+            if (item.ActionState == ActionState.Changed)
+                metaRow.Children.Add(MakePill(L.T("已变更"), WarnBg, WarnInk, WarnBorder));
+        }
+        else
+        {
+            metaRow.Children.Add(MakePill(L.T("纪要建议 · AI 推断"), NoteBg, Theme.Grey, BorderSubtle));
+        }
+
         if (!string.IsNullOrWhiteSpace(item.Owner))
         {
             metaRow.Children.Add(MakePill(item.Owner, Theme.PrimarySoft, Theme.Primary, null));
@@ -383,27 +491,68 @@ public sealed class TodoCenterWindow : Window
             metaRow.Children.Add(MakePill(item.GroupName, BgGround, Theme.Grey, BorderSubtle));
         }
 
-        // Clickable source meeting chip
-        var sessionLink = new TextBlock
+        // Clickable source chip: jump to source meeting when present, otherwise open Research & Review.
+        if (!string.IsNullOrWhiteSpace(item.SessionId))
         {
-            Text = $"{item.SessionTitle} ↗",
-            FontSize = 11.5,
-            Foreground = Theme.Primary,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 2, 6, 2),
-            Cursor = Cursors.Hand,
-            ToolTip = L.T("跳转到原会议查看详情"),
-        };
-        sessionLink.MouseLeftButtonUp += (_, _) =>
+            var sessionLink = new TextBlock
+            {
+                Text = $"{item.SessionTitle} ↗",
+                FontSize = 11.5,
+                Foreground = Theme.Primary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 2, 6, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("跳转到原会议查看详情"),
+            };
+            sessionLink.MouseLeftButtonUp += (_, _) =>
+            {
+                onJumpSession(item.SessionId);
+                Owner?.Activate();
+            };
+            metaRow.Children.Add(sessionLink);
+        }
+        else
         {
-            onJumpSession(item.SessionId);
-            Owner?.Activate();
-        };
-        metaRow.Children.Add(sessionLink);
+            var researchLink = new TextBlock
+            {
+                Text = $"{item.SessionTitle} · {L.T("研究复盘")} ↗",
+                FontSize = 11.5,
+                Foreground = Theme.Primary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 2, 6, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("打开「研究与复盘」查看跨源承诺与原始来源"),
+            };
+            researchLink.MouseLeftButtonUp += (_, _) => OpenResearchForCommitment();
+            metaRow.Children.Add(researchLink);
+        }
 
         center.Children.Add(metaRow);
         Grid.SetColumn(center, 1);
         grid.Children.Add(center);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        if (item.SourceKind == TodoSourceKind.MeetingNote)
+        {
+            var promoteBtn = new Button
+            {
+                Content = L.T("转为确认承诺"),
+                Style = (Style)Application.Current.FindResource("GhostBtn"),
+                FontSize = 11.5,
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = L.T("将此 AI 纪要建议显式确认为本机承诺（仅存本机，不进入云同步）"),
+            };
+            promoteBtn.Click += (_, _) => PromoteNoteTodo(item);
+            actions.Children.Add(promoteBtn);
+        }
 
         var icsBtn = new Button
         {
@@ -412,16 +561,97 @@ public sealed class TodoCenterWindow : Window
             FontSize = 11.5,
             Padding = new Thickness(8, 3, 8, 3),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0),
             Cursor = Cursors.Hand,
             ToolTip = L.T("将此待办导出为日历提醒 (.ics)"),
         };
         icsBtn.Click += (_, _) => ExportEntries([item], $"EchoNote-Todo-{DateTime.Now:yyyyMMdd}.ics");
-        Grid.SetColumn(icsBtn, 2);
-        grid.Children.Add(icsBtn);
+        actions.Children.Add(icsBtn);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
 
         card.Child = grid;
         return card;
+    }
+
+    private void ToggleCommitmentDone(TodoEntry item, CheckBox check)
+    {
+        if (string.IsNullOrEmpty(item.LinkedActionId)
+            || !renderedActions.TryGetValue(item.LinkedActionId, out var rendered))
+        {
+            check.IsChecked = item.Done;
+            model.Say(L.T("该确认承诺已在其他窗口更新，已刷新最新状态"));
+            RebuildFiltersAndRender();
+            return;
+        }
+        try
+        {
+            var nextState = rendered.State == ActionState.Done ? ActionState.Open : ActionState.Done;
+            book.Confirm(
+                rendered.Id,
+                rendered.Title,
+                rendered.Owner,
+                rendered.Due,
+                nextState,
+                rendered.Sources,
+                DateTime.UtcNow,
+                rendered.QuoteLineId,
+                expected: rendered);
+            NotifyExternalChanged();
+            TodoToggled?.Invoke();
+            RebuildFiltersAndRender();
+        }
+        catch (StaleActionException)
+        {
+            model.Say(L.T("该确认承诺已在其他窗口更新，已刷新最新状态"));
+            RebuildFiltersAndRender();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"todo-center: commitment toggle failed ({ex.GetType().Name})");
+            check.IsChecked = item.Done;
+            Dialog.Confirm(this, L.T("保存失败"), L.T("无法更新本机承诺状态，请检查磁盘空间与权限后重试。"), L.T("确定"));
+        }
+    }
+
+    private void PromoteNoteTodo(TodoEntry item)
+    {
+        var ok = Dialog.Confirm(
+            this,
+            L.T("转为确认承诺？"),
+            L.F("「{0}」将写入本机跨源承诺台账并关联原会议来源；该记录仅保存在本机，不进入云同步。", item.Text),
+            L.T("确认转换"));
+        if (!ok) return;
+
+        var saved = TodoCenter.PromoteToCommitment(model.Store, book, item, out var error);
+        if (saved == null)
+        {
+            Dialog.Confirm(this, L.T("无法转为确认承诺"), error ?? L.T("未能找到可追溯的原始来源。"), L.T("确定"));
+            return;
+        }
+
+        model.Say(L.T("已转为确认承诺"));
+        NotifyExternalChanged();
+        TodoToggled?.Invoke();
+        RebuildFiltersAndRender();
+    }
+
+    private void OpenResearchForCommitment()
+    {
+        var main = Owner as MainWindow
+            ?? Application.Current?.Windows.OfType<MainWindow>().FirstOrDefault();
+        if (main != null)
+            ResearchWindow.OpenLibrary(main);
+        else
+            model.Say(L.T("请在主窗口「研究与复盘」中查看该跨源承诺的原始来源"));
+    }
+
+    private static void NotifyExternalChanged()
+    {
+        if (Application.Current == null) return;
+        foreach (var window in Application.Current.Windows.OfType<MainWindow>())
+            window.Followup.SourceChanged();
+        foreach (var window in Application.Current.Windows.OfType<ResearchWindow>())
+            window.NotifyExternalActionChange();
     }
 
     private static Border MakePill(string text, Brush bg, Brush fg, Brush? border) => new()

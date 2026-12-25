@@ -31,13 +31,20 @@
                 </StackPanel>
             </ScrollViewer>
         </Border>
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <Button DockPanel.Dock="Right" Click="Close_Click" IsCancel="True" Content="{local:Loc Key='关闭'}" Margin="8,0,0,0"/>
-            <Button DockPanel.Dock="Right" x:Name="Save" Click="Save_Click" Style="{StaticResource PrimaryBtn}"
-                    Content="{local:Loc Key='另存为 Markdown'}" Padding="14,8"/>
-            <TextBlock x:Name="Status" FontSize="13" Foreground="{DynamicResource Primary}" Margin="0,0,10,0"
-                       VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-        </DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <TextBlock x:Name="Status" FontSize="13" Foreground="{DynamicResource Primary}" Margin="0,0,0,8"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button x:Name="CopyIdeContext" Click="CopyIdeContext_Click"
+                        Content="{local:Loc Key='复制给 IDE / Agent'}" Padding="12,8" Margin="0,3,8,0"/>
+                <Button x:Name="SaveToProject" Click="SaveToProject_Click"
+                        Content="{local:Loc Key='保存到项目目录'}" Padding="12,8" Margin="0,3,8,0"
+                        ToolTipService.ShowOnDisabled="True"/>
+                <Button x:Name="Save" Click="Save_Click" Style="{StaticResource PrimaryBtn}"
+                        Content="{local:Loc Key='另存为 Markdown'}" Padding="14,8" Margin="0,3,8,0"/>
+                <Button Click="Close_Click" IsCancel="True" Content="{local:Loc Key='关闭'}" Padding="12,8" Margin="0,3,0,0"/>
+            </WrapPanel>
+        </StackPanel>
         <TextBlock DockPanel.Dock="Top" Text="{local:Loc Key='可编辑 Markdown，保存后供 Codex 或 Antigravity 查阅。'}"
                    TextWrapping="Wrap" Style="{StaticResource Helper}" Margin="0,0,0,6"/>
         <TextBox x:Name="Editor" Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}"

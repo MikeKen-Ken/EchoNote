@@ -268,7 +268,11 @@ public partial class MainWindow
     }
     private void SaveTags_Click(object sender, RoutedEventArgs e)
     {
-        if (tagOwner is { } id && id == ActiveId && SaveMark(id, Mark(id) with { Tags = TagEditor.Text })) EndTags();
+        if (tagOwner is { } id && id == ActiveId && SaveMark(id, Mark(id) with { Tags = TagEditor.Text }))
+        {
+            EndTags();
+            if (!IsChat(id)) _ = model.TryAutoExportAsync(id, quiet: true);
+        }
     }
 
 
@@ -279,7 +283,18 @@ public partial class MainWindow
         {
             if (SaveMark(id, Mark(id) with { Group = group })) ConversationSourceChanged?.Invoke();
         }
-        else LibraryAction(() => { model.Store.MoveToGroup(id, group); treeDirty = true; RefreshList(id); });
+        else
+        {
+            var before = model.Store.GroupOf(id);
+            LibraryAction(() => { model.Store.MoveToGroup(id, group); treeDirty = true; RefreshList(id); });
+            if (group != null && group != before &&
+                model.Store.GroupOf(id) == group &&
+                model.Store.GroupExportFolder(group) != null &&
+                model.Store.Get(id) is { EndedAt: not null })
+            {
+                _ = model.TryAutoExportAsync(id, quiet: true);
+            }
+        }
         // Expand only the destination actually saved, including a previously collapsed source.
         if (GroupFor(id) == group)
             foreach (var node in treeGroups.Where(g => g.Children.Any(r => r.Id == id))) node.IsExpanded = true;

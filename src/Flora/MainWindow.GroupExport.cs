@@ -19,8 +19,31 @@ public partial class MainWindow
                 LibraryAction(() => model.Store.SetGroupExportFolder(group.Id, picker.FolderName));
         };
         menu.Items.Add(bind);
+        var exportAll = UiText.Bind(new MenuItem { IsEnabled = folder != null }, ("Header", () => L.T("立即导出本组已完成会议")));
+        exportAll.Click += (_, _) =>
+        {
+            menu.IsOpen = false;
+            _ = ExportGroupCompletedAsync(group.Id);
+        };
+        menu.Items.Add(exportAll);
         var unbind = UiText.Bind(new MenuItem { IsEnabled = folder != null }, ("Header", () => L.T("取消绑定")));
         unbind.Click += (_, _) => LibraryAction(() => model.Store.SetGroupExportFolder(group.Id, null));
         menu.Items.Add(unbind);
+    }
+
+    private async Task ExportGroupCompletedAsync(string groupId)
+    {
+        if (model.Store.GroupExportFolder(groupId) == null) return;
+        try
+        {
+            var (exported, failed) = await model.ExportGroupAsync(groupId);
+            model.Say(L.F("已导出 {0} 场，失败 {1} 场", exported, failed));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log.Debug($"group export batch: {ex.GetType().Name}");
+            model.Say(L.T("批量导出失败，请检查分组绑定的文件夹。"));
+        }
     }
 }

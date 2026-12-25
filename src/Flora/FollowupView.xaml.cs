@@ -37,6 +37,8 @@ public partial class FollowupView : UserControl
     private CancellationTokenSource? saving;
     private bool pendingSourceReload;
     private string? pendingSourceSelection;
+    private bool pendingPromiseMode;
+    private string? pendingPromiseQuote;
     private bool setup, filling, editing, busy;
     private SavedHighlight? undo;
     private long lastRemoval;
@@ -45,6 +47,24 @@ public partial class FollowupView : UserControl
     private string? Group => (ScopePick.SelectedItem as Scope)?.Id;
 
     public FollowupView() => InitializeComponent();
+
+    internal void PreparePromises(string? quote = null)
+    {
+        pendingPromiseMode = true;
+        pendingPromiseQuote = string.IsNullOrWhiteSpace(quote) ? null : quote.Trim();
+    }
+
+    internal void FocusPromises(string? quote = null)
+    {
+        if (host == null || Visibility != Visibility.Visible || editing || busy) return;
+        pendingPromiseMode = false;
+        pendingPromiseQuote = string.IsNullOrWhiteSpace(quote) ? null : quote.Trim();
+        setup = true;
+        Query.Clear();
+        ModePick.SelectedIndex = 1;
+        setup = false;
+        Reload();
+    }
 
     internal void Show(MainWindow window, AppModel app, WeChatPreference preference, string? id, string? group)
     {
@@ -55,6 +75,11 @@ public partial class FollowupView : UserControl
         setup = true;
         Query.Clear();
         BindScopes(group);
+        if (pendingPromiseMode)
+        {
+            pendingPromiseMode = false;
+            ModePick.SelectedIndex = 1;
+        }
         Visibility = Visibility.Visible;
         setup = false;
         Reload();
@@ -91,6 +116,8 @@ public partial class FollowupView : UserControl
         saving = null;
         pendingSourceReload = false;
         pendingSourceSelection = null;
+        pendingPromiseMode = false;
+        pendingPromiseQuote = null;
         setup = true;
         ScopePick.ItemsSource = null;
         Query.Clear();
@@ -291,6 +318,30 @@ public partial class FollowupView : UserControl
                 RestoreDraft(selection);
                 if (discarded && !staleDraft) Tell("来源已变化，已清除未保存的草稿。");
                 discarded = false;
+                if (!editing && !string.IsNullOrEmpty(pendingPromiseQuote))
+                {
+                    var targetQuote = pendingPromiseQuote;
+                    pendingPromiseQuote = null;
+                    var matched = Results.Items.OfType<Row>().FirstOrDefault(r =>
+                            !string.IsNullOrEmpty(r.Latest?.Text) && string.Equals(r.Latest.Text, targetQuote, StringComparison.Ordinal))
+                        ?? Results.Items.OfType<Row>().FirstOrDefault(r =>
+                            !string.IsNullOrEmpty(r.Latest?.Text) && (
+                                r.Latest.Text.Contains(targetQuote, StringComparison.OrdinalIgnoreCase) ||
+                                targetQuote.Contains(r.Latest.Text, StringComparison.OrdinalIgnoreCase)));
+                    if (matched != null)
+                    {
+                        Results.SelectedItem = matched;
+                        Results.ScrollIntoView(matched);
+                    }
+                    else if (Status.Visibility != Visibility.Visible)
+                    {
+                        Tell("已切换到「承诺跟进」，请核对原话并手动确认保存。");
+                    }
+                }
+            }
+            else
+            {
+                pendingPromiseQuote = null;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -365,6 +416,7 @@ public partial class FollowupView : UserControl
             box.IsUndoEnabled = true;
         }
         ContentArea.Visibility = Visibility.Collapsed;
+        SaveChangeMemory.Visibility = Visibility.Collapsed;
         filling = busy = false;
         LockDraft(false);
     }
@@ -382,6 +434,7 @@ public partial class FollowupView : UserControl
         Unsave.Visibility = row.Star == null ? Visibility.Collapsed : Visibility.Visible;
         Unsave.Content = row.Star?.Favorite == true ? L.T("取消收藏") : L.T("收藏重点");
         OpenSource.Content = row.Star != null ? L.T("查看完整重点") : L.T("查看原话");
+        SaveChangeMemory.Visibility = row.Change == null ? Visibility.Collapsed : Visibility.Visible;
         PriorBlock.Visibility = row.Change == null ? Visibility.Collapsed : Visibility.Visible;
         if (row.Change is { } change)
         {
@@ -414,7 +467,7 @@ public partial class FollowupView : UserControl
     {
         editing = dirty;
         Refresh.IsEnabled = ModePick.IsEnabled = ScopePick.IsEnabled = Results.IsEnabled = Query.IsEnabled =
-            Back.IsEnabled = OpenSource.IsEnabled = OpenPrior.IsEnabled = !editing && !busy;
+            Back.IsEnabled = OpenSource.IsEnabled = OpenPrior.IsEnabled = SaveChangeMemory.IsEnabled = !editing && !busy;
         Editor.IsEnabled = !busy;
         CancelEdit.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
         Subject.IsReadOnly = Person.IsReadOnly = Deadline.IsReadOnly = staleDraft;
@@ -478,6 +531,22 @@ public partial class FollowupView : UserControl
         }
         var line = sender == OpenPrior ? row.Change?.Before : row.Latest;
         if (line == null || !host.OpenLine(line, replay: false)) Tell("来源不可用");
+    }
+
+    private void SaveChangeMemory_Click(object sender, RoutedEventArgs e)
+    {
+        if (Results.SelectedItem is not Row { Change: { } change } || editing || busy) return;
+        string? GroupOfLine(ConversationLine line) =>
+            line.Entry.Meeting is { } meeting ? model.Store.GroupOf(meeting)
+            : line.Chat ? host.ProjectForMessage(line.Entry) : null;
+        var groupId = Group ?? GroupOfLine(change.After) ?? GroupOfLine(change.Before);
+        var latestText = change.After.Text.Trim();
+        var priorExcerpt = Evidence.Excerpt(change.Before.Text.Trim(), "", 120);
+        var sourceText = $"{L.T("需求变化")} · {Describe(change.After)}";
+        var banner = L.F("此前原话（{0}）：{1}", Describe(change.Before), priorExcerpt);
+        var dialog = ProjectMemoryWindow.ForDraft(model, groupId, MemoryKind.Requirement, latestText, sourceText, banner);
+        dialog.Owner = host;
+        dialog.ShowDialog();
     }
 
     private async void Confirm_Click(object sender, RoutedEventArgs e)

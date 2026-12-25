@@ -115,6 +115,7 @@
                         <TextBlock x:Name="SourceLabel" Style="{StaticResource Caption}"/>
                         <WrapPanel>
                             <Button x:Name="OpenSource" Style="{StaticResource Btn}" Click="Open_Click" Margin="0,3,6,3"/>
+                            <Button x:Name="SaveChangeMemory" Style="{StaticResource PrimaryBtn}" Content="{local:Loc Key='更新项目记忆'}" Click="SaveChangeMemory_Click" Visibility="Collapsed" Margin="0,3,6,3"/>
                             <Button x:Name="Unsave" Style="{StaticResource GhostBtn}" Content="{local:Loc Key='取消收藏'}" Click="Unsave_Click" Margin="0,3,0,3"/>
                         </WrapPanel>
                         <StackPanel x:Name="PriorBlock">

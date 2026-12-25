@@ -693,7 +693,7 @@ public partial class MainWindow : Window
     private void RefreshTodoBadge()
     {
         todoBadgeDirty = false;
-        var pending = TodoCenter.Collect(model.Store).Count(t => !t.Done);
+        var pending = TodoCenter.CountPendingUnified(model.Store, new ResearchBook(Paths.Roaming));
         TodoBadge.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (pending > 0) TodoBadgeText.Text = pending > 99 ? "99+" : pending.ToString();
     }
@@ -1796,9 +1796,13 @@ public partial class MainWindow : Window
 
     private void SaveTitle()
     {
-        if (selected == null || model.Store.Get(selected) is not { } s) return;
+        if (selected is not { } id || model.Store.Get(id) is not { } s) return;
         var t = TitleBox.Text.Trim();
-        if (t.Length > 0 && t != DisplayTitle(s)) model.Store.Rename(selected, t);
+        if (t.Length > 0 && t != DisplayTitle(s))
+        {
+            model.Store.Rename(id, t);
+            _ = model.TryAutoExportAsync(id, quiet: true);
+        }
     }
 
     internal static string DisplayTitle(Session session)

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,15 +18,32 @@ public partial class ResearchWindow : Window
         public string Label => Source == null ? label : (Legacy ? L.T("恢复旧关联") + " · " : "") + ResearchWindow.Label(Source);
         public string Detail => Source == null ? detail : Evidence.Excerpt(Source.Text, detail);
     }
-    internal sealed class Permission
+    internal sealed class Permission : INotifyPropertyChanged
     {
+        private bool granted;
         public required string Id { get; init; }
         public required string Name { get; init; }
-        public bool Granted { get; set; }
+        public string? GroupId { get; init; }
+        public bool Granted
+        {
+            get => granted;
+            set
+            {
+                if (granted == value) return;
+                granted = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Granted)));
+            }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
     }
+    private sealed record McpGroupOption(string? Id, string Name, bool IsAll, bool IsUngrouped);
     private readonly SessionStore store = App.Model.Store;
     private readonly ResearchBook book = new(Paths.Roaming);
     private readonly MeetingAccess access = new(Paths.Roaming);
+    private readonly ProjectMemoryAccess memoryAccess = new(Paths.Roaming);
+    private List<Permission> allMeetingPermissions = [];
+    private List<Permission> allMemoryPermissions = [];
+    private bool bindingMcpGroups, permissionsLoaded;
     private ResearchData data = new([], new());
     private IReadOnlyList<WeChatMessage> messages = [];
     private bool available, closed, binding;
@@ -243,6 +261,23 @@ public partial class ResearchWindow : Window
         Saved.SelectedItem = Saved.Items.Cast<Row>().FirstOrDefault(row => row.Key == editing);
         Report.ItemsSource = null;
         Period.Text = "";
+        RefreshMcpGroupPickerLabels();
+    }
+
+    internal void NotifyExternalActionChange()
+    {
+        void Refresh()
+        {
+            if (closed || !IsInitialized) return;
+            try
+            {
+                data = book.Read();
+                Render();
+            }
+            catch { Tell("无法读取本机记录，请刷新。"); }
+        }
+        if (Dispatcher.CheckAccess()) Refresh();
+        else Dispatcher.BeginInvoke(Refresh);
     }
 
     private void BindGroups(string? id)
@@ -270,7 +305,7 @@ public partial class ResearchWindow : Window
     {
         var dialog = new GroupNameWindow(store) { Owner = this };
         dialog.ShowDialog();
-        if (dialog.Created is { } group) { BindGroups(group.Id); Render(); }
+        if (dialog.Created is { } group) { BindGroups(group.Id); LoadPermissions(); Render(); }
     }
 
     private void Assign(object sender, RoutedEventArgs e) => SetGroup(Group, false);
@@ -287,11 +322,15 @@ public partial class ResearchWindow : Window
         { Tell("每次选择一场会议或多条微信消息。"); return; }
         if (meetings.Length == 1 && !Dialog.Confirm(this, L.T("更改整场会议的分组？"),
             store.Get(meetings[0])?.DisplayTitle + " → " + (remove ? L.T("移出项目") : ((SessionGroup)Project.SelectedItem).Name))) return;
-        Change(() =>
+        if (Change(() =>
         {
             if (meetings.Length == 1) store.MoveToGroup(meetings[0], group);
             else book.LinkMessages(selected, group);
-        });
+        }) && meetings.Length == 1)
+        {
+            _ = App.Model.TryAutoExportAsync(meetings[0], quiet: true);
+            LoadPermissions();
+        }
     }
 
     private void Tell(string key) => UiText.Set(Notice, "Text", () => L.T(key));
@@ -509,23 +548,186 @@ public partial class ResearchWindow : Window
     {
         try
         {
-            var grants = access.Allowed().ToHashSet();
-            Meetings.ItemsSource = store.All.Where(s => s.EndedAt.HasValue && MeetingAccess.Valid(s.Id))
-                .Select(s => new Permission { Id = s.Id, Name = $"{s.StartedAt.ToLocalTime():g}   {s.DisplayTitle}",
-                    Granted = grants.Contains(s.Id) }).ToList();
+            var grants = access.Allowed().ToHashSet(StringComparer.Ordinal);
+            var memoryGrants = memoryAccess.Allowed().ToHashSet(StringComparer.Ordinal);
+            var (orgGroups, orgSessions) = store.ExportOrganizationSnapshot();
+            var groupNames = orgGroups.ToDictionary(g => g.Id, g => g.Name, StringComparer.Ordinal);
+
+            allMeetingPermissions = store.All
+                .Where(s => s.EndedAt.HasValue && MeetingAccess.Valid(s.Id))
+                .Select(s =>
+                {
+                    var gid = orgSessions.GetValueOrDefault(s.Id).GroupId;
+                    var gName = gid != null && groupNames.TryGetValue(gid, out var gn) ? gn : null;
+                    var display = gName != null
+                        ? $"{s.StartedAt.ToLocalTime():g}   [{gName}] {s.DisplayTitle}"
+                        : $"{s.StartedAt.ToLocalTime():g}   {s.DisplayTitle}";
+                    return new Permission { Id = s.Id, Name = display, GroupId = gid, Granted = grants.Contains(s.Id) };
+                })
+                .ToList();
+
+            var prevOption = McpGroupPicker.SelectedItem as McpGroupOption;
+            var options = new List<McpGroupOption>
+            {
+                new(null, L.T("全部分组"), IsAll: true, IsUngrouped: false)
+            };
+            foreach (var g in orgGroups)
+                options.Add(new McpGroupOption(g.Id, g.Name, IsAll: false, IsUngrouped: false));
+            if (allMeetingPermissions.Any(p => p.GroupId == null))
+                options.Add(new McpGroupOption(null, L.T("未分组"), IsAll: false, IsUngrouped: true));
+
+            bindingMcpGroups = true;
+            McpGroupPicker.ItemsSource = options;
+            McpGroupPicker.SelectedItem = options.FirstOrDefault(o =>
+                prevOption != null && o.IsAll == prevOption.IsAll && o.IsUngrouped == prevOption.IsUngrouped &&
+                string.Equals(o.Id, prevOption.Id, StringComparison.Ordinal))
+                ?? options[0];
+            bindingMcpGroups = false;
+            ApplyMcpGroupFilter();
+
+            var memItems = new List<Permission>();
+            var seenGroupIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var g in orgGroups)
+            {
+                if (!ProjectMemoryAccess.Valid(g.Id) || !seenGroupIds.Add(g.Id)) continue;
+                memItems.Add(new Permission { Id = g.Id, Name = g.Name, GroupId = g.Id, Granted = memoryGrants.Contains(g.Id) });
+            }
+            foreach (var extraId in memoryGrants)
+            {
+                if (!seenGroupIds.Add(extraId)) continue;
+                var removedLabel = L.F("已移除的分组 · {0}", extraId[..Math.Min(8, extraId.Length)]);
+                memItems.Add(new Permission { Id = extraId, Name = removedLabel, GroupId = extraId, Granted = true });
+            }
+            allMemoryPermissions = memItems;
+            MemoryGroups.ItemsSource = allMemoryPermissions;
+            MemoryGroupsEmpty.Visibility = allMemoryPermissions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            permissionsLoaded = true;
+            SaveGrantBtn.IsEnabled = true;
         }
-        catch { Meetings.ItemsSource = null; Tell("无法读取本机记录，请刷新。"); }
+        catch
+        {
+            permissionsLoaded = false;
+            SaveGrantBtn.IsEnabled = false;
+            allMeetingPermissions = [];
+            allMemoryPermissions = [];
+            Meetings.ItemsSource = null;
+            MemoryGroups.ItemsSource = null;
+            MemoryGroupsEmpty.Visibility = Visibility.Collapsed;
+            CheckGroupBtn.IsEnabled = false;
+            UncheckGroupBtn.IsEnabled = false;
+            Tell("无法读取本机记录，请刷新。");
+        }
     }
+
+    private void RefreshMcpGroupPickerLabels()
+    {
+        if (McpGroupPicker.ItemsSource is not IEnumerable<McpGroupOption> existing) return;
+        var prev = McpGroupPicker.SelectedItem as McpGroupOption;
+        var refreshed = existing.Select(o => o.IsAll ? o with { Name = L.T("全部分组") }
+            : o.IsUngrouped ? o with { Name = L.T("未分组") }
+            : o).ToList();
+        if (refreshed.Count == 0) return;
+        bindingMcpGroups = true;
+        McpGroupPicker.ItemsSource = refreshed;
+        McpGroupPicker.SelectedItem = refreshed.FirstOrDefault(o =>
+            prev != null && o.IsAll == prev.IsAll && o.IsUngrouped == prev.IsUngrouped &&
+            string.Equals(o.Id, prev.Id, StringComparison.Ordinal))
+            ?? refreshed[0];
+        bindingMcpGroups = false;
+    }
+
+    private void McpGroupChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!bindingMcpGroups && IsInitialized) ApplyMcpGroupFilter();
+    }
+
+    private void ApplyMcpGroupFilter()
+    {
+        var selected = McpGroupPicker.SelectedItem as McpGroupOption;
+        var isAll = selected == null || selected.IsAll;
+        List<Permission> visible;
+        if (isAll)
+            visible = allMeetingPermissions;
+        else if (selected!.IsUngrouped)
+            visible = allMeetingPermissions.Where(p => p.GroupId == null).ToList();
+        else
+            visible = allMeetingPermissions.Where(p => string.Equals(p.GroupId, selected.Id, StringComparison.Ordinal)).ToList();
+        Meetings.ItemsSource = visible;
+        var hasItems = visible.Count > 0;
+        CheckGroupBtn.IsEnabled = hasItems;
+        UncheckGroupBtn.IsEnabled = hasItems;
+        UpdateMcpBatchButtonLabels(isAll);
+    }
+
+    private void UpdateMcpBatchButtonLabels(bool isAll)
+    {
+        UiText.Set(CheckGroupBtn, "Content", () => L.T(isAll ? "全部勾选" : "勾选本组"));
+        UiText.Set(UncheckGroupBtn, "Content", () => L.T(isAll ? "全部取消" : "取消本组"));
+    }
+
+    private void SetCurrentMcpGroupGranted(bool granted)
+    {
+        if (Meetings.ItemsSource is not IEnumerable<Permission> visible) return;
+        int changed = 0;
+        foreach (var item in visible)
+        {
+            if (item.Granted != granted)
+            {
+                item.Granted = granted;
+                changed++;
+            }
+        }
+        if (changed > 0)
+        {
+            var isAll = McpGroupPicker.SelectedItem is not McpGroupOption opt || opt.IsAll;
+            Tell(isAll
+                ? (granted ? "已勾选全部会议，请点「保存授权」生效。" : "已取消全部会议，请点「保存授权」生效。")
+                : (granted ? "已勾选本组会议，请点「保存授权」生效。" : "已取消本组会议，请点「保存授权」生效。"));
+        }
+    }
+
+    private void CheckMcpGroup(object sender, RoutedEventArgs e) => SetCurrentMcpGroupGranted(true);
+    private void UncheckMcpGroup(object sender, RoutedEventArgs e) => SetCurrentMcpGroupGranted(false);
+
+    private void CopyMcpConfig(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe)) { Tell("无法获取当前程序路径。"); return; }
+            var json = MeetingMcp.BuildClientConfigJson(exe, Paths.Roaming);
+            Clipboard.SetDataObject(json, true);
+            Tell("已复制 mcp.json 配置，可直接粘贴到客户端 MCP 设置。");
+        }
+        catch { Tell("复制失败，请手动复制上方命令。"); }
+    }
+
     private void Grant(object sender, RoutedEventArgs e)
     {
-        var ids = Meetings.Items.Cast<Permission>().Where(m => m.Granted).Select(m => m.Id).ToArray();
-        if (ids.Length > 0 && !Dialog.Confirm(this, L.T("保存授权"), L.F("允许 MCP 查询所选的 {0} 场会议？", ids.Length))) return;
-        SavePermissions(ids);
+        if (!permissionsLoaded) return;
+        var ids = allMeetingPermissions.Where(m => m.Granted).Select(m => m.Id).ToArray();
+        var memoryIds = allMemoryPermissions.Where(g => g.Granted).Select(g => g.Id).ToArray();
+        if ((ids.Length > 0 || memoryIds.Length > 0) && !Dialog.Confirm(this, L.T("保存授权"),
+            L.F("允许 MCP 只读查询所选的 {0} 场会议和 {1} 个项目记忆分组（不含客户名、微信和个人备注）？", ids.Length, memoryIds.Length)))
+            return;
+        SavePermissions(ids, memoryIds);
     }
-    private void Revoke(object sender, RoutedEventArgs e) => SavePermissions([]);
-    internal void SavePermissions(string[] ids)
+    private void Revoke(object sender, RoutedEventArgs e) => SavePermissions([], []);
+    internal void SavePermissions(string[] ids) => SavePermissions(ids, null);
+    internal void SavePermissions(string[] ids, string[]? memoryGroupIds)
     {
-        try { access.Save(ids); Tell("已保存"); LoadPermissions(); }
+        var saved = false;
+        try
+        {
+            access.Save(ids);
+            if (memoryGroupIds != null) memoryAccess.Save(memoryGroupIds);
+            saved = true;
+        }
         catch { Tell("无法保存设置，请检查磁盘空间和权限。"); }
+        finally
+        {
+            LoadPermissions();
+            if (saved && permissionsLoaded) Tell("已保存");
+        }
     }
 }

@@ -111,6 +111,7 @@ public sealed partial class AppModel
 
     private readonly Dispatcher ui = Application.Current.Dispatcher;
     private readonly SemaphoreSlim engineGate = new(1, 1);
+    private readonly SemaphoreSlim groupExportGate = new(1, 1);
     private readonly CancellationTokenSource shutdownCts = new();
     private readonly object settingsIoGate = new();
     private readonly object settingsSaveGate = new();
@@ -159,7 +160,7 @@ public sealed partial class AppModel
             Language = () => Languages.EnglishName(
                 Settings.NotesLanguage != "auto" ? Settings.NotesLanguage
                 : Settings.Target != "auto" ? Settings.Target : Languages.MyLanguage(SystemLanguages())),
-            OnFinalNotes = ExportFinalNotesAsync,
+            OnFinalNotes = id => TryAutoExportAsync(id),
         };
         coach = new LiveCoach(Ai, () => Notes.Language())
         {
@@ -591,15 +592,96 @@ public sealed partial class AppModel
         return RemoteAsrRecognizer.TranscribeOnceAsync(Settings.RemoteAsr, samples, fix, ct: ct);
     }
 
-    private Task ExportFinalNotesAsync(string id)
+    private static IReadOnlyDictionary<string, ConversationMark>? TryReadConversationMarks()
     {
-        var group = Store.GroupOf(id);
-        if (group == null || Store.GroupExportFolder(group) is not { } folder || Store.Snapshot(id) is not { EndedAt: not null } session)
-            return Task.CompletedTask;
-        return Task.Run(() =>
+        try { return new ConversationShelf(Paths.Roaming).Read(); }
+        catch (Exception ex)
         {
-            if (!SessionGroupExport.TryWrite(session, Store.SessionFolder(id), folder, SpeakerDisplayFor(session)))
-                Ui(() => Toast?.Invoke(L.T("会议已保存，但自动导出失败。请检查分组绑定的文件夹。")));
+            Log.Debug($"group export: tags unavailable ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
+    private static IReadOnlyList<string>? ReadMeetingTags(IReadOnlyDictionary<string, ConversationMark>? marks, string sessionId)
+    {
+        if (marks == null || !marks.TryGetValue(ConversationShelf.Meeting(sessionId), out var mark) || string.IsNullOrWhiteSpace(mark.Tags))
+            return null;
+        var list = mark.Tags.Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return list.Length > 0 ? list : null;
+    }
+
+    internal Task TryAutoExportAsync(string id, bool quiet = false)
+    {
+        if (string.IsNullOrEmpty(id)) return Task.CompletedTask;
+        var group = Store.GroupOf(id);
+        if (group == null || Store.GroupExportFolder(group) == null || Store.Get(id) is not { EndedAt: not null })
+            return Task.CompletedTask;
+        return Task.Run(async () =>
+        {
+            var acquired = false;
+            try
+            {
+                await groupExportGate.WaitAsync(shutdownCts.Token).ConfigureAwait(false);
+                acquired = true;
+                var currentGroup = Store.GroupOf(id);
+                if (currentGroup == null || Store.GroupExportFolder(currentGroup) is not { } folder) return;
+                if (Store.Snapshot(id) is not { EndedAt: not null } session) return;
+                var groupName = Store.Groups.FirstOrDefault(g => g.Id == currentGroup)?.Name;
+                var tags = ReadMeetingTags(TryReadConversationMarks(), id);
+                var options = new GroupExportOptions(IncludeFrontmatter: true, GroupName: groupName, Tags: tags);
+                if (!SessionGroupExport.TryWrite(session, Store.SessionFolder(id), folder, SpeakerDisplayFor(session), options) && !quiet)
+                    Ui(() => Toast?.Invoke(L.T("会议已保存，但自动导出失败。请检查分组绑定的文件夹。")));
+            }
+            catch (OperationCanceledException) when (shutdownCts.IsCancellationRequested) { }
+            finally
+            {
+                if (acquired) groupExportGate.Release();
+            }
+        });
+    }
+
+    internal Task<(int Exported, int Failed)> ExportGroupAsync(string groupId)
+    {
+        if (string.IsNullOrEmpty(groupId) || Store.GroupExportFolder(groupId) == null)
+            return Task.FromResult((0, 0));
+        return Task.Run(async () =>
+        {
+            var acquired = false;
+            try
+            {
+                await groupExportGate.WaitAsync(shutdownCts.Token).ConfigureAwait(false);
+                acquired = true;
+                var folder = Store.GroupExportFolder(groupId);
+                if (folder == null) return (0, 0);
+                var groupName = Store.Groups.FirstOrDefault(g => g.Id == groupId)?.Name;
+                var marks = TryReadConversationMarks();
+                var ids = Store.All
+                    .Where(s => s.EndedAt != null && Store.GroupOf(s.Id) == groupId)
+                    .Select(s => s.Id)
+                    .ToList();
+                var exported = 0;
+                var failed = 0;
+                foreach (var sid in ids)
+                {
+                    shutdownCts.Token.ThrowIfCancellationRequested();
+                    if (Store.GroupExportFolder(groupId) != folder) break;
+                    if (Store.GroupOf(sid) != groupId) continue;
+                    if (Store.Snapshot(sid) is not { EndedAt: not null } session) continue;
+                    var options = new GroupExportOptions(
+                        IncludeFrontmatter: true,
+                        GroupName: groupName,
+                        Tags: ReadMeetingTags(marks, sid));
+                    if (SessionGroupExport.TryWrite(session, Store.SessionFolder(sid), folder, SpeakerDisplayFor(session), options))
+                        exported++;
+                    else
+                        failed++;
+                }
+                return (exported, failed);
+            }
+            finally
+            {
+                if (acquired) groupExportGate.Release();
+            }
         });
     }
 
@@ -758,6 +840,12 @@ public sealed partial class AppModel
             }
             NotesChanged?.Invoke();
         });
+        if (Store.Get(sessionId) is { EndedAt: not null } &&
+            Store.GroupOf(sessionId) is { } groupId &&
+            Store.GroupExportFolder(groupId) != null)
+        {
+            _ = TryAutoExportAsync(sessionId, quiet: true);
+        }
     }
 
     /// Reassigns a single transcript line to another speaker ("me", an existing voice, or a new named speaker).
@@ -768,6 +856,12 @@ public sealed partial class AppModel
         {
             LineChanged?.Invoke(lineId);
             NotesChanged?.Invoke();
+            if (Store.Get(sessionId) is { EndedAt: not null } &&
+                Store.GroupOf(sessionId) is { } groupId &&
+                Store.GroupExportFolder(groupId) != null)
+            {
+                _ = TryAutoExportAsync(sessionId, quiet: true);
+            }
         }
         return changed;
     }

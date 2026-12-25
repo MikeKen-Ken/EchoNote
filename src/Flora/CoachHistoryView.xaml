@@ -24,6 +24,10 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
                     <local:CoachEntryActions x:Name="Actions" Margin="0,4,0,0"/>
+                    <Button x:Name="SaveMemoryBtn" Content="{local:Loc Key='存为项目记忆'}" Style="{StaticResource Btn}"
+                            HorizontalAlignment="Left" Padding="8,4" FontSize="12" Margin="0,4,0,0"
+                            Visibility="Collapsed" Click="SaveMemory_Click"
+                            ToolTip="{local:Loc Key='将当前重点预填到项目记忆草稿，核对后保存'}"/>
                     <StackPanel x:Name="Fields" Margin="0,4,0,0"/>
                 </StackPanel>
             </Expander>

@@ -74,6 +74,7 @@ public partial class CoachHistoryView : UserControl
         BindLive();
         Details.IsExpanded = false;
         Entries.ItemsSource = null;
+        SaveMemoryBtn.Visibility = Visibility.Collapsed;
         history = CoachHistory.Empty;
         Visibility = Visibility.Collapsed;
         Reload();
@@ -133,6 +134,7 @@ public partial class CoachHistoryView : UserControl
     {
         Latest.Visibility = Visibility.Visible;
         Entries.ItemsSource = null;
+        SaveMemoryBtn.Visibility = Visibility.Collapsed;
     }
 
     private void Retry_Click(object sender, RoutedEventArgs e)
@@ -146,8 +148,10 @@ public partial class CoachHistoryView : UserControl
     private void Chosen(object sender, SelectionChangedEventArgs e)
     {
         Fields.Children.Clear();
-        Actions.Bind(this, (Entries.SelectedItem as Choice)?.Entry);
-        if (Entries.SelectedItem is not Choice selected) return;
+        var selected = Entries.SelectedItem as Choice;
+        Actions.Bind(this, selected?.Entry);
+        SaveMemoryBtn.Visibility = selected == null ? Visibility.Collapsed : Visibility.Visible;
+        if (selected == null) return;
         var b = selected.Entry;
         Add(() => L.T("当前重点"), b.Focus);
         Add(() => b.FromMe ? L.T("下一步建议") : L.T("建议这样说"), b.Reply);
@@ -169,5 +173,35 @@ public partial class CoachHistoryView : UserControl
             Fields.Children.Add(new SelectableText { Text = text, Foreground = Theme.Ink, FontSize = 14, IsReadOnly = true,
                 BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent, Padding = new Thickness(0) });
         }
+    }
+
+    private void SaveMemory_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.Model is not { } appModel || id is not { } meetingId || Entries.SelectedItem is not Choice selected) return;
+        var entry = selected.Entry;
+        var activeStore = store ?? appModel.Store;
+        var groupId = activeStore.GroupOf(meetingId);
+        var session = activeStore.Get(meetingId);
+        var title = session != null ? MainWindow.DisplayTitle(session) : "";
+        var clock = TranscriptExport.Clock(entry.At);
+        var summary = !string.IsNullOrWhiteSpace(entry.Difference) ? entry.Difference.Trim() : entry.Focus.Trim();
+        var quote = entry.Quote.Trim();
+        var draftText = string.IsNullOrWhiteSpace(quote) || string.Equals(summary, quote, StringComparison.Ordinal)
+            ? summary
+            : $"{summary}\n{L.T("原话")}：{quote}";
+        var source = string.Join(" · ", new[]
+        {
+            L.T("重点记录"),
+            session?.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            title,
+            clock
+        }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var kind = !string.IsNullOrWhiteSpace(entry.Difference) ? MemoryKind.Decision : MemoryKind.Requirement;
+        var banner = !string.IsNullOrWhiteSpace(entry.Difference)
+            ? L.F("来自重点记录的变更提示（{0}），请核对后点击「确认保存」。", clock)
+            : L.F("来自会议重点记录（{0}），请核对后点击「确认保存」。", clock);
+        var dialog = ProjectMemoryWindow.ForDraft(appModel, groupId, kind, draftText, source, banner);
+        dialog.Owner = Window.GetWindow(this);
+        dialog.ShowDialog();
     }
 }

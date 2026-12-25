@@ -90,7 +90,28 @@ public partial class DeveloperBriefWindow : Window
         Cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         Restore.IsEnabled = !busy;
         Editor.IsReadOnly = busy || !exists;
-        Save.IsEnabled = !busy && !string.IsNullOrWhiteSpace(Editor.Text);
+        var folder = BoundExportFolder();
+        UiText.Set(SaveToProject, "ToolTip", () => folder != null
+            ? L.F("保存到项目目录：{0}", folder)
+            : L.T("请先在侧边栏为所属项目分组绑定导出文件夹。"));
+        UpdateExportActions(folder != null);
+    }
+
+    private string? BoundExportFolder()
+    {
+        var groupId = model.Store.GroupOf(sessionId);
+        return groupId == null ? null : model.Store.GroupExportFolder(groupId);
+    }
+
+    private void UpdateExportActions() => UpdateExportActions(BoundExportFolder() != null);
+
+    private void UpdateExportActions(bool hasBoundFolder)
+    {
+        if (Save == null || SaveToProject == null || CopyIdeContext == null) return;
+        var canExport = pending == null && !string.IsNullOrWhiteSpace(Editor.Text);
+        Save.IsEnabled = canExport;
+        CopyIdeContext.IsEnabled = canExport && brief != null;
+        SaveToProject.IsEnabled = canExport && brief != null && hasBoundFolder;
     }
 
     private void Tell(string key) => UiText.Set(Status, "Text", () => L.T(key));
@@ -200,7 +221,7 @@ public partial class DeveloperBriefWindow : Window
     {
         if (replacing || Save == null) return;
         changed = true;
-        Save.IsEnabled = pending == null && !string.IsNullOrWhiteSpace(Editor.Text);
+        UpdateExportActions();
     }
 
     internal void WriteDocument(string path)
@@ -208,6 +229,57 @@ public partial class DeveloperBriefWindow : Window
         DeveloperBrief.Save(path, Editor.Text);
         changed = false;
         Tell("已保存 Markdown 文件。");
+    }
+
+    private void SaveToProject_Click(object sender, RoutedEventArgs e)
+    {
+        if (pending != null || string.IsNullOrWhiteSpace(Editor.Text)) return;
+        var folder = BoundExportFolder();
+        if (folder == null)
+        {
+            Refresh();
+            Tell("当前会议所属分组未绑定导出文件夹。");
+            return;
+        }
+        var session = model.Store.Snapshot(sessionId);
+        if (session == null)
+        {
+            Tell("会议已不存在，请使用「另存为 Markdown」保存。");
+            return;
+        }
+        if (SessionGroupExport.TryWriteDeveloperBrief(session, folder, Editor.Text, out var writtenPath) && writtenPath != null)
+        {
+            changed = false;
+            var fileName = Path.GetFileName(writtenPath);
+            UiText.Set(Status, "Text", () => L.F("已保存到项目目录：{0}", fileName));
+        }
+        else
+        {
+            Tell("保存到项目目录失败，请检查分组绑定的文件夹权限。");
+        }
+    }
+
+    private void CopyIdeContext_Click(object sender, RoutedEventArgs e)
+    {
+        if (pending != null || string.IsNullOrWhiteSpace(Editor.Text)) return;
+        var session = model.Store.Snapshot(sessionId);
+        if (session == null)
+        {
+            Tell("会议已不存在，请先复制编辑区内容。");
+            return;
+        }
+        var groupId = model.Store.GroupOf(sessionId);
+        var groupName = groupId == null ? null : model.Store.Groups.FirstOrDefault(g => g.Id == groupId)?.Name;
+        var payload = SessionGroupExport.FormatIdeContext(session, Editor.Text, groupName);
+        try
+        {
+            Clipboard.SetDataObject(payload, true);
+            Tell("已复制 IDE 开发上下文");
+        }
+        catch
+        {
+            Tell("复制失败，请检查剪贴板是否被其他程序占用。");
+        }
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)

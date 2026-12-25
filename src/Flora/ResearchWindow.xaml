@@ -109,12 +109,42 @@
             </TabItem>
             <TabItem Style="{StaticResource PageTab}" Header="{local:Loc Key='会议 MCP 授权'}">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Text="{local:Loc Key='仅允许客户端检索勾选会议的标题、逐字稿和决定、待办摘录。客户端可能将结果发送给模型。微信和个人备注不在范围内。'}"/>
-                    <TextBox DockPanel.Dock="Top" x:Name="Command" Style="{StaticResource Field}" Margin="0,12" IsReadOnly="True" TextWrapping="Wrap"/>
-                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                        <Button Content="{local:Loc Key='保存授权'}" Click="Grant"/>
+                    <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Text="{local:Loc Key='仅允许客户端只读访问勾选会议的标题、纪要和逐字稿窗口，以及单独勾选的项目记忆分组（不含客户名）。客户端可能将结果发送给模型。微信和个人备注不在范围内。'}"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,10,0,8">
+                        <Button DockPanel.Dock="Right" x:Name="CopyMcpConfigBtn" Content="{local:Loc Key='复制 mcp.json'}" Click="CopyMcpConfig" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        <TextBox x:Name="Command" Style="{StaticResource Field}" IsReadOnly="True" TextWrapping="Wrap"/>
+                    </DockPanel>
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBlock VerticalAlignment="Center" Margin="0,0,8,0" Text="{local:Loc Key='按分组选择'}"/>
+                        <ComboBox x:Name="McpGroupPicker" Width="180" DisplayMemberPath="Name" SelectionChanged="McpGroupChanged" Margin="0,4,8,4"/>
+                        <Button x:Name="CheckGroupBtn" Content="{local:Loc Key='勾选本组'}" Click="CheckMcpGroup"/>
+                        <Button x:Name="UncheckGroupBtn" Content="{local:Loc Key='取消本组'}" Click="UncheckMcpGroup"/>
+                    </WrapPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Button x:Name="SaveGrantBtn" Style="{StaticResource PrimaryBtn}" Content="{local:Loc Key='保存授权'}" Click="Grant" Margin="0,4,8,4"/>
                         <Button Content="{local:Loc Key='全部撤销'}" Click="Revoke"/>
                     </WrapPanel>
+                    <Border DockPanel.Dock="Bottom" Style="{StaticResource Panel}" Padding="12,10" Margin="0,10,0,0">
+                        <StackPanel>
+                            <TextBlock FontWeight="SemiBold" Text="{local:Loc Key='项目记忆只读授权（可选，不含客户名）'}"/>
+                            <TextBlock Style="{StaticResource Helper}" Margin="0,2,0,6" Text="{local:Loc Key='与会议授权独立，默认全部不勾选。仅开放已勾选分组的项目记忆条目，自动剥离客户名字段。'}"/>
+                            <TextBlock x:Name="MemoryGroupsEmpty" Style="{StaticResource Helper}" Visibility="Collapsed" Margin="0" Text="{local:Loc Key='暂无项目分组，可先在「来源与待办」中新建分组。'}"/>
+                            <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="MemoryGroups">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel IsItemsHost="True"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Margin="0,2,16,2" IsChecked="{Binding Granted, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Content="{Binding Name}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
                     <ListBox x:Name="Meetings">
                         <ListBox.ItemTemplate><DataTemplate>
                             <CheckBox Margin="8" IsChecked="{Binding Granted, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Content="{Binding Name}"/>

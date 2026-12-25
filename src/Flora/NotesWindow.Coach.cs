@@ -22,6 +22,35 @@ public partial class LiveMeetingPanel
     private ProjectNote[] chosen = [];
     private string? chosenMeeting;
     private string? chosenTarget;
+    private CoachBrief? renderedBrief;
+    private CommitmentCue? renderedCommitment;
+    private int copyReplyEpoch;
+    private bool copyReplyFeedbackActive;
+    private bool copyReplyDirty;
+    private bool copyReplyLifecycleWired;
+
+    private void EnsureCopyReplyLifecycle()
+    {
+        if (copyReplyLifecycleWired) return;
+        copyReplyLifecycleWired = true;
+        Loaded += (_, _) =>
+        {
+            if (copyReplyDirty && !copyReplyFeedbackActive) ResetCopyReplyButton();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (copyReplyDirty || copyReplyFeedbackActive) ResetCopyReplyButton();
+        };
+    }
+
+    private void ResetCopyReplyButton()
+    {
+        copyReplyEpoch++;
+        copyReplyFeedbackActive = false;
+        copyReplyDirty = false;
+        CopyReplyBtn.ClearValue(System.Windows.Controls.Control.ForegroundProperty);
+        UiText.Set(CopyReplyBtn, "Content", () => L.T("复制话术"));
+    }
 
     private void RefreshCoach() => RenderCoach(model.CoachView);
 
@@ -52,6 +81,8 @@ public partial class LiveMeetingPanel
 
     private void ReviewDetails(CoachView view, CoachBrief? brief)
     {
+        renderedBrief = brief;
+        renderedCommitment = view.Commitment;
         var cue = view.Commitment;
         var text = cue?.Quote ?? "";
         if (text != "" && text != PromiseQuote.Text) CoachScroll.ScrollToTop();
@@ -154,7 +185,12 @@ public partial class LiveMeetingPanel
         FocusHistory.ShowLive(CurrentActions, brief);
         CoachFocus.Text = brief?.Focus ?? "";
         UiText.Set(CoachReplyTitle, "Text", () => brief?.FromMe == true ? L.T("下一步建议") : L.T("建议这样说"));
-        CoachReply.Text = brief?.Reply ?? "";
+        EnsureCopyReplyLifecycle();
+        var nextReply = brief?.Reply ?? "";
+        if (copyReplyDirty && (nextReply != CoachReply.Text || !copyReplyFeedbackActive))
+            ResetCopyReplyButton();
+        CoachReply.Text = nextReply;
+        CopyReplyBtn.Visibility = nextReply.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         CoachQuestion.Text = brief?.Question ?? "";
         CoachNeed.Text = brief?.Need ?? "";
         CoachRisk.Text = brief?.Risk ?? "";
@@ -198,5 +234,75 @@ public partial class LiveMeetingPanel
         if (!model.CoachView.CanAsk) return;
         CoachScroll.ScrollToTop();
         model.AskCoach();
+    }
+
+    private void UpdateMemory_Click(object sender, RoutedEventArgs e)
+    {
+        var brief = renderedBrief ?? (model.CoachView.Enabled ? model.CoachView.Brief : null);
+        if (brief?.Review?.Comparison is not { } comparison) return;
+        var prior = comparison.Prior;
+        var proposedText = !string.IsNullOrWhiteSpace(brief.Quote) ? brief.Quote.Trim()
+            : !string.IsNullOrWhiteSpace(comparison.Difference) ? comparison.Difference.Trim()
+            : brief.Focus.Trim();
+        var meetingId = sessionId ?? model.LiveSessionId;
+        var meeting = meetingId != null ? model.Store.Get(meetingId) : null;
+        var title = meeting != null ? MainWindow.DisplayTitle(meeting) : L.T("实时会议");
+        var clock = TranscriptExport.Clock(brief.At);
+        var stamp = meeting != null ? $"{meeting.StartedAt.ToLocalTime():yyyy-MM-dd HH:mm} · {clock}" : clock;
+        var proposedSource = $"{L.T("会议原话")} · {stamp} · {title}";
+
+        var dialog = ProjectMemoryWindow.ForUpdate(model, prior, proposedText, proposedSource, comparison.Difference);
+        dialog.Owner = host;
+        dialog.ShowDialog();
+    }
+
+    private void TrackPromise_Click(object sender, RoutedEventArgs e)
+    {
+        var cue = renderedCommitment ?? model.CoachView.Commitment;
+        if (cue == null) return;
+        if (host.Followup.Visibility == Visibility.Visible)
+        {
+            host.Followup.FocusPromises(cue.Quote);
+            return;
+        }
+        host.Followup.PreparePromises(cue.Quote);
+        host.FollowupBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+    }
+
+    private async void CopyReply_Click(object sender, RoutedEventArgs e)
+    {
+        EnsureCopyReplyLifecycle();
+        var text = CoachReply.Text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var epoch = ++copyReplyEpoch;
+        if (!TryCopyReply(text))
+        {
+            model.Say(L.T("剪贴板暂时被占用，请再点一次复制"));
+            return;
+        }
+        copyReplyFeedbackActive = true;
+        copyReplyDirty = true;
+        UiText.Set(CopyReplyBtn, "Content", () => L.T("✓ 已复制"));
+        await Task.Delay(1800);
+        if (epoch != copyReplyEpoch) return;
+        copyReplyFeedbackActive = false;
+        if (IsLoaded) ResetCopyReplyButton();
+    }
+
+    private static bool TryCopyReply(string text)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            try
+            {
+                Clipboard.SetDataObject(text, true);
+                return true;
+            }
+            catch
+            {
+                Thread.Sleep(25);
+            }
+        }
+        return false;
     }
 }

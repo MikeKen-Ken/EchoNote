@@ -265,13 +265,22 @@
                                     <TextBlock x:Name="PromiseLabel" Style="{StaticResource CoachLabel}" Foreground="{DynamicResource WarnText}"/>
                                     <TextBlock x:Name="PromiseQuote" Style="{StaticResource CoachBody}"/>
                                     <TextBlock Text="{local:Loc Key='请核对范围和期限。未自动创建待办。'}" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource NightMuted}"/>
+                                    <Button x:Name="TrackPromiseBtn" Content="{local:Loc Key='记入承诺跟进'}" Style="{StaticResource NightBtn}"
+                                            HorizontalAlignment="Left" Padding="9,4" FontSize="12" Margin="0,8,0,0"
+                                            Click="TrackPromise_Click"/>
                                 </StackPanel>
                             </Border>
                             <TextBlock x:Name="CoachDisclaimer" Text="{local:Loc Key='AI 建议仅供参考，请核对原话。'}"
                                        Foreground="{DynamicResource NightMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
                             <StackPanel x:Name="CoachResult" LayoutTransform="{StaticResource ReadingTransform}">
                                 <StackPanel Margin="0,0,0,12">
-                                    <TextBlock x:Name="CoachReplyTitle" Style="{StaticResource CoachLabel}" Foreground="{DynamicResource Primary}"/>
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button x:Name="CopyReplyBtn" DockPanel.Dock="Right" Style="{StaticResource NightBtn}"
+                                                Content="{local:Loc Key='复制话术'}" Click="CopyReply_Click"
+                                                Padding="7,2" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                ToolTip="{local:Loc Key='复制建议话术到剪贴板'}"/>
+                                        <TextBlock x:Name="CoachReplyTitle" Style="{StaticResource CoachLabel}" Foreground="{DynamicResource Primary}" Margin="0" VerticalAlignment="Center"/>
+                                    </DockPanel>
                                     <TextBlock x:Name="CoachReply" Style="{StaticResource CoachBody}" FontSize="16" LineHeight="25" FontWeight="SemiBold"/>
                                 </StackPanel>
                                 <Border x:Name="ChangePanel" Background="{DynamicResource NightRaised}" CornerRadius="6" Padding="12,10" Margin="0,0,0,10" Visibility="Collapsed">
@@ -281,6 +290,9 @@
                                         <TextBlock Text="{local:Loc Key='此前的项目记录'}" Style="{StaticResource CoachLabel}" Margin="0,8,0,4"/>
                                         <TextBlock x:Name="PreviousText" Style="{StaticResource CoachBody}"/>
                                         <TextBlock x:Name="PreviousSource" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource NightMuted}"/>
+                                        <Button x:Name="UpdateMemoryBtn" Content="{local:Loc Key='核对并更新项目记忆'}" Style="{StaticResource NightBtn}"
+                                                HorizontalAlignment="Left" Padding="9,4" FontSize="12" Margin="0,10,0,0"
+                                                Click="UpdateMemory_Click"/>
                                     </StackPanel>
                                 </Border>
                                 <StackPanel x:Name="Requirements" Margin="0,0,0,10" Visibility="Collapsed">
