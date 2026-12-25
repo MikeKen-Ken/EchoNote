@@ -15,8 +15,14 @@ public partial class LiveMeetingPanel : UserControl
     private readonly MainWindow host;
     private readonly AppModel model;
     private readonly ObservableCollection<LineVM> lines = [];
+    private readonly System.ComponentModel.ICollectionView linesView;
+    private bool fillingReadyGroups;
+    private string? pendingReadyGroupId;
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer storeRefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private readonly DispatcherTimer activityDecayTimer = new() { Interval = TimeSpan.FromMilliseconds(1600) };
+    private bool speechActive;
+    private int activityPhase;
     private ScrollViewer? linesScroll;
     private ScrollViewer? TryGetLinesScroll()
     {
@@ -42,8 +48,17 @@ public partial class LiveMeetingPanel : UserControl
         this.host = host;
         this.model = model;
         InitializeComponent();
+        LivePanes.SetSplitRatio(model.Settings.LiveSplitRatio);
+        Action<double> onLiveSplitChanged = ratio =>
+        {
+            model.Settings.LiveSplitRatio = AppSettings.ClampSplitRatio(ratio);
+            model.SaveSettings();
+        };
+        LivePanes.SplitRatioChanged += onLiveSplitChanged;
         ApplyOpacity();
-        LinesList.ItemsSource = lines;
+        linesView = System.Windows.Data.CollectionViewSource.GetDefaultView(lines);
+        linesView.Filter = FilterLiveLine;
+        LinesList.ItemsSource = linesView;
         FocusHistory.Open = OpenHighlight;
         SpeechTimeline.Locate = LocateTurn;
         MeetingBody.SizeChanged += (_, _) => ArrangeOverview();
@@ -53,6 +68,8 @@ public partial class LiveMeetingPanel : UserControl
         {
             clock.Stop();
             storeRefreshTimer.Stop();
+            activityDecayTimer.Stop();
+            LivePanes.SplitRatioChanged -= onLiveSplitChanged;
             Theme.Changed -= OnThemeChanged;
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
             model.LineChanged -= OnLine;
@@ -71,7 +88,11 @@ public partial class LiveMeetingPanel : UserControl
         Loaded += (_, _) => ApplyCapturable();
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible) return;
+            if (!IsVisible)
+            {
+                SetLiveActivityIdle();
+                return;
+            }
             if (linesDirty)
             {
                 linesDirty = false;
@@ -101,6 +122,7 @@ public partial class LiveMeetingPanel : UserControl
         model.StateChanged += RenderNotes;
         model.DisplaySettingsChanged += OnDisplaySettingsChanged;
         clock.Tick += (_, _) => Tick();
+        activityDecayTimer.Tick += (_, _) => SetLiveActivityIdle();
         storeRefreshTimer.Tick += (_, _) =>
         {
             storeRefreshTimer.Stop();
@@ -134,6 +156,73 @@ public partial class LiveMeetingPanel : UserControl
         ApplyOpacity();
         SyncQuickTextSizeSlider();
     });
+
+    internal void OpenLiveSearch()
+    {
+        if (ReadyPanel.Visibility == Visibility.Visible) return;
+        LiveSearchBar.Visibility = Visibility.Visible;
+        LiveSearchBox.Focus();
+        LiveSearchBox.SelectAll();
+    }
+
+    private void LiveSearchToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (LiveSearchBar.Visibility == Visibility.Visible)
+        {
+            LiveSearchBar.Visibility = Visibility.Collapsed;
+            LiveSearchBox.Clear();
+            linesView.Refresh();
+        }
+        else
+        {
+            OpenLiveSearch();
+        }
+    }
+
+    private void LiveSearchClose_Click(object sender, RoutedEventArgs e)
+    {
+        LiveSearchBar.Visibility = Visibility.Collapsed;
+        LiveSearchBox.Clear();
+        linesView.Refresh();
+    }
+
+    private void LiveFilter_Changed(object sender, RoutedEventArgs e)
+    {
+        linesView?.Refresh();
+    }
+
+    private bool FilterLiveLine(object obj)
+    {
+        if (obj is not LineVM vm) return false;
+        if (LiveStarFilterToggle?.IsChecked == true && !vm.Starred) return false;
+        var q = LiveSearchBox?.Text.Trim() ?? "";
+        if (q.Length == 0) return true;
+        return (vm.Src?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (vm.Dst?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (vm.Who?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    internal bool HandleEscape()
+    {
+        if (OpacityPopup.IsOpen)
+        {
+            OpacityPopup.IsOpen = false;
+            return true;
+        }
+        if (Editor.Visibility == Visibility.Visible)
+        {
+            Editor.Content = null;
+            Editor.Visibility = Visibility.Collapsed;
+            return true;
+        }
+        if (LiveSearchBar.Visibility == Visibility.Visible)
+        {
+            LiveSearchBar.Visibility = Visibility.Collapsed;
+            LiveSearchBox.Clear();
+            return true;
+        }
+        return false;
+    }
 
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
     {
@@ -180,6 +269,7 @@ public partial class LiveMeetingPanel : UserControl
         UiText.Set(MicBtn, "ToolTip", () => on
             ? L.T("麦克风开着：点一下闭麦，只听电脑里的声音")
             : L.T("麦克风已关闭：点一下开启，同时收听你和会议室里的声音"));
+        if (!on) SetLiveActivityIdle();
         if (ReadyPanel.Visibility == Visibility.Visible) RenderFrom();
     }
 
@@ -193,6 +283,8 @@ public partial class LiveMeetingPanel : UserControl
         var paused = model.IsPaused;
         LiveDot.Visibility = Visibility.Visible;
         LiveDot.Fill = paused ? Theme.Warn : Theme.Danger;
+        if (paused) ResetLiveActivity(showBars: false);
+        else RenderLiveActivity();
         UiText.Set(StateText, "Text", () => paused ? L.T("已暂停") : L.T("收听中"));
         StateText.Foreground = paused ? Theme.WarnText : Theme.NightText;
         OnAirPill.Background = paused ? Theme.WarnBg : Theme.NightPill;
@@ -205,6 +297,70 @@ public partial class LiveMeetingPanel : UserControl
         FitHeader();
     }
 
+    private void PulseLiveActivity()
+    {
+        if (!model.IsListening || model.IsPaused || !IsVisible) return;
+        speechActive = true;
+        activityPhase = (activityPhase + 1) % 3;
+        RenderLiveActivity();
+        activityDecayTimer.Stop();
+        activityDecayTimer.Start();
+    }
+
+    private void SetLiveActivityIdle()
+    {
+        activityDecayTimer.Stop();
+        if (!speechActive) return;
+        speechActive = false;
+        if (model.IsListening && !model.IsPaused) RenderLiveActivity();
+    }
+
+    private void ResetLiveActivity(bool showBars)
+    {
+        activityDecayTimer.Stop();
+        speechActive = false;
+        activityPhase = 0;
+        LiveActivityBars.Visibility = showBars ? Visibility.Visible : Visibility.Collapsed;
+        LiveBar1.Height = 3;
+        LiveBar2.Height = 4;
+        LiveBar3.Height = 3;
+        LiveBar1.Background = LiveBar2.Background = LiveBar3.Background = Theme.NightMuted;
+        LiveBar1.Opacity = LiveBar2.Opacity = LiveBar3.Opacity = 0.45;
+        LiveDot.Opacity = showBars ? 0.72 : 1.0;
+    }
+
+    private void RenderLiveActivity()
+    {
+        if (!model.IsListening || model.IsPaused)
+        {
+            ResetLiveActivity(showBars: false);
+            return;
+        }
+        LiveActivityBars.Visibility = Visibility.Visible;
+        if (!speechActive)
+        {
+            LiveBar1.Height = 3;
+            LiveBar2.Height = 4;
+            LiveBar3.Height = 3;
+            LiveBar1.Background = LiveBar2.Background = LiveBar3.Background = Theme.NightMuted;
+            LiveBar1.Opacity = LiveBar2.Opacity = LiveBar3.Opacity = 0.45;
+            LiveDot.Opacity = 0.72;
+            return;
+        }
+        var (h1, h2, h3) = activityPhase switch
+        {
+            0 => (6.0, 10.0, 5.0),
+            1 => (9.0, 6.0, 10.0),
+            _ => (5.0, 11.0, 7.0),
+        };
+        LiveBar1.Height = h1;
+        LiveBar2.Height = h2;
+        LiveBar3.Height = h3;
+        LiveBar1.Background = LiveBar2.Background = LiveBar3.Background = Theme.OnAir;
+        LiveBar1.Opacity = LiveBar2.Opacity = LiveBar3.Opacity = 1.0;
+        LiveDot.Opacity = 1.0;
+    }
+
     private void Mode_Click(object sender, RoutedEventArgs e) => ((App)Application.Current).SetDisplay(DisplayMode.Subtitles);
 
     public void ApplyCapturable()
@@ -212,9 +368,30 @@ public partial class LiveMeetingPanel : UserControl
         bool hide = model.Settings.HideFromCaptures;
         if (!host.IsLoaded || host.LiveHost.Visibility != Visibility.Visible) return;
         bool applied = model.ApplyCaptureSetting(host);
-        CoachSharing.Visibility = hide && !applied ? Visibility.Visible : Visibility.Collapsed;
-        Shared.Visibility = applied ? Visibility.Visible : Visibility.Collapsed;
+        bool hideFailed = hide && !applied;
+        CoachSharing.Visibility = hideFailed ? Visibility.Visible : Visibility.Collapsed;
+        Shared.Visibility = applied || hideFailed ? Visibility.Visible : Visibility.Collapsed;
+        if (hideFailed)
+        {
+            Shared.Background = Theme.WarnBg;
+            Shared.BorderBrush = Theme.WarnBorder;
+            Shared.BorderThickness = new Thickness(1);
+            SharedIcon.Visibility = Visibility.Visible;
+            SharedIcon.Text = "\uE7BA";
+            SharedIcon.Foreground = Theme.WarnText;
+            SharedText.Foreground = Theme.WarnText;
+            UiText.Set(SharedText, "Text", () => L.T("隐藏失败 · 共享中可见"));
+            UiText.Set(Shared, "ToolTip", () => L.T("当前系统无法隐藏此窗口，截图、录屏和屏幕共享里仍能看到它，请勿共享此屏幕"));
+            FitHeader();
+            return;
+        }
+        Shared.Background = Theme.NightPill;
+        Shared.BorderBrush = System.Windows.Media.Brushes.Transparent;
+        Shared.BorderThickness = new Thickness(0);
         SharedIcon.Visibility = hide ? Visibility.Visible : Visibility.Collapsed;
+        SharedIcon.Text = "\uED1A";
+        SharedIcon.Foreground = Theme.NightMuted;
+        SharedText.Foreground = Theme.NightText;
         UiText.Set(SharedText, "Text", () => hide ? L.T("对方看不到") : L.T("共享中可见"));
         UiText.Set(Shared, "ToolTip", () => hide ? L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）") : L.T("共享中可见"));
         FitHeader();
@@ -266,6 +443,7 @@ public partial class LiveMeetingPanel : UserControl
         Editor.Content = null;
         Editor.Visibility = Visibility.Collapsed;
         RenderFrom();
+        FillReadyGroups();
         ReadyPanel.Visibility = Visibility.Visible;
         FocusHistory.ShowFor(model.Store, null);
         SpeechTimeline.Show(null, lines);
@@ -274,6 +452,7 @@ public partial class LiveMeetingPanel : UserControl
         // Nothing behind the button: not the last meeting's transcript, not its notes.
         LivePanes.Visibility = Visibility.Collapsed;
         LiveDot.Visibility = Visibility.Collapsed;
+        ResetLiveActivity(showBars: false);
         UiText.Set(StateText, "Text", () => L.T("未开始"));
         StateText.Foreground = Theme.NightMuted;
         OnAirPill.Background = Theme.NightRaised;
@@ -309,10 +488,110 @@ public partial class LiveMeetingPanel : UserControl
         }
     }
 
+    private void FillReadyGroups()
+    {
+        if (ReadyGroupBox == null) return;
+        fillingReadyGroups = true;
+        try
+        {
+            var prev = pendingReadyGroupId;
+            var found = false;
+            ReadyGroupBox.Items.Clear();
+            ReadyGroupBox.Items.Add(new ComboBoxItem { Content = L.T("不关联分组"), Tag = "" });
+            ComboBoxItem? match = ReadyGroupBox.Items[0] as ComboBoxItem;
+            foreach (var g in model.Store.Groups)
+            {
+                var item = new ComboBoxItem { Content = g.Name, Tag = g.Id };
+                ReadyGroupBox.Items.Add(item);
+                if (g.Id == prev)
+                {
+                    match = item;
+                    found = true;
+                }
+            }
+            if (!found) pendingReadyGroupId = null;
+            ReadyGroupBox.SelectedItem = match;
+        }
+        finally
+        {
+            fillingReadyGroups = false;
+        }
+        RenderReadyBrief();
+    }
+
+    private void ReadyGroup_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (fillingReadyGroups) return;
+        pendingReadyGroupId = (ReadyGroupBox?.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.IsNullOrEmpty(pendingReadyGroupId)) pendingReadyGroupId = null;
+        RenderReadyBrief();
+    }
+
+    private void RenderReadyBrief()
+    {
+        if (ReadyBriefCard == null || ReadyBriefText == null) return;
+        if (string.IsNullOrEmpty(pendingReadyGroupId))
+        {
+            ReadyBriefCard.Visibility = Visibility.Collapsed;
+            ReadyBriefText.Text = "";
+            return;
+        }
+        var parts = new List<string>();
+        var last = model.Store.GetSummaries()
+            .FirstOrDefault(s => model.Store.GroupOf(s.Id) == pendingReadyGroupId && s.EndedAt != null);
+        if (last != null)
+        {
+            parts.Add(L.F("上场：{0}", last.DisplayTitle));
+            if (!string.IsNullOrWhiteSpace(last.Preview))
+                parts.Add(last.Preview!.Length > 100 ? last.Preview[..100] + "…" : last.Preview);
+        }
+        ProjectNote[] notes = [];
+        try { notes = new ProjectMemory(Paths.Roaming).Read(pendingReadyGroupId); }
+        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException) { }
+        var injected = Math.Min(notes.Length, ProjectContext.Limit);
+        if (injected > 0)
+            parts.Add(L.F("已加载 {0} 条项目记忆背景", injected));
+        if (parts.Count == 0)
+        {
+            ReadyBriefCard.Visibility = Visibility.Collapsed;
+            ReadyBriefText.Text = "";
+            return;
+        }
+        ReadyBriefText.Text = string.Join("\n", parts);
+        ReadyBriefCard.Visibility = Visibility.Visible;
+    }
+
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
         if (model.IsListening) return;
+        var chosenGroup = pendingReadyGroupId;
+        var groupStillExists = !string.IsNullOrEmpty(chosenGroup)
+            && model.Store.Groups.Any(g => g.Id == chosenGroup);
+        if (groupStillExists)
+        {
+            try
+            {
+                var bgNotes = new ProjectMemory(Paths.Roaming).Read(chosenGroup!).Take(ProjectContext.Limit).ToArray();
+                model.SetPendingCoachBackground(bgNotes);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                model.SetPendingCoachBackground(null);
+            }
+        }
+        else
+        {
+            model.SetPendingCoachBackground(null);
+        }
         await ((App)Application.Current).ToggleListening();
+        if (model.IsListening && model.LiveSessionId is { } liveId && groupStillExists && model.Store.Groups.Any(g => g.Id == chosenGroup))
+        {
+            model.Store.MoveToGroup(liveId, chosenGroup);
+        }
+        else if (!model.IsListening)
+        {
+            model.SetPendingCoachBackground(null);
+        }
     }
 
     public void ShowMeeting()
@@ -336,8 +615,12 @@ public partial class LiveMeetingPanel : UserControl
             lines.Clear();
             LivePanel.Visibility = Visibility.Collapsed;
             EndBanner.Visibility = Visibility.Collapsed;
+            LiveSearchBar.Visibility = Visibility.Collapsed;
+            LiveSearchBox.Clear();
+            if (LiveStarFilterToggle != null) LiveStarFilterToggle.IsChecked = false;
             RememberCoach.IsChecked = false;
             CoachScroll.ScrollToTop();
+            ResetLiveActivity(showBars: !model.IsPaused);
         }
         FocusHistory.ShowFor(model.Store, sessionId);
         FocusHistory.AllowReplay(false);
@@ -386,6 +669,7 @@ public partial class LiveMeetingPanel : UserControl
     {
         clock.Stop();
         LiveDot.Visibility = Visibility.Collapsed;
+        ResetLiveActivity(showBars: false);
         UiText.Set(StateText, "Text", () => model.Ai.HasKey ? L.T("已结束 · 正在整理纪要") : L.T("已结束"));
         StateText.Foreground = Theme.NightMuted;
         OnAirPill.Background = Theme.NightRaised;
@@ -503,15 +787,26 @@ public partial class LiveMeetingPanel : UserControl
 
     private bool LocateTurn(string id, string lineId, double seconds)
     {
-        if (id != sessionId || !lines.Any(l => l.Id == lineId && l.T == seconds)) return false;
-        var at = LineVM.Locate(lines, lineId);
+        var targetVm = lines.FirstOrDefault(l => l.Id == lineId && l.T == seconds);
+        if (id != sessionId || targetVm == null) return false;
+        LineVM.Locate(lines, lineId);
+        var viewIndex = LinesList.Items.IndexOf(targetVm);
+        if (viewIndex < 0 && (LiveStarFilterToggle?.IsChecked == true || !string.IsNullOrWhiteSpace(LiveSearchBox?.Text)))
+        {
+            if (LiveStarFilterToggle != null) LiveStarFilterToggle.IsChecked = false;
+            LiveSearchBar.Visibility = Visibility.Collapsed;
+            LiveSearchBox.Clear();
+            linesView.Refresh();
+            viewIndex = LinesList.Items.IndexOf(targetVm);
+        }
+        if (viewIndex < 0) return false;
         FollowLatest.Visibility = model.IsListening ? Visibility.Visible : Visibility.Collapsed;
         var scroll = TryGetLinesScroll();
         if (scroll == null) return true;
-        if (at >= 0 && FindChild<VirtualizingStackPanel>(LinesList) is { } panel)
-            panel.BringIndexIntoViewPublic(at);
+        if (FindChild<VirtualizingStackPanel>(LinesList) is { } panel)
+            panel.BringIndexIntoViewPublic(viewIndex);
         scroll.UpdateLayout();
-        if (LinesList.ItemContainerGenerator.ContainerFromIndex(at) is FrameworkElement row)
+        if (LinesList.ItemContainerGenerator.ContainerFromIndex(viewIndex) is FrameworkElement row)
             row.BringIntoView(new Rect(0, 0, row.ActualWidth, Math.Min(row.ActualHeight, scroll.ViewportHeight)));
         return true;
     }
@@ -552,7 +847,10 @@ public partial class LiveMeetingPanel : UserControl
             LineVM.Sync(lines, s, model.Settings.TranslationOn, model.Meeting is { } m ? m.Shown : null, model.SpeakerDisplayFor(s));
             SpeechTimeline.Show(s, lines);
         }
-        EmptyHint.Visibility = lines.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var hasFilter = LiveStarFilterToggle?.IsChecked == true || !string.IsNullOrWhiteSpace(LiveSearchBox?.Text);
+        if (hasFilter) linesView.Refresh();
+        EmptyHint.Visibility = linesView.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+        if (model.IsListening && !model.IsPaused && !string.IsNullOrEmpty(id)) PulseLiveActivity();
         if (atBottom) scroll?.ScrollToEnd();
     }
 
@@ -562,6 +860,9 @@ public partial class LiveMeetingPanel : UserControl
         // Only the line being said shows here; finished lines are in the list.
         if (s.Live)
         {
+            if (model.IsListening && !model.IsPaused &&
+                (!string.IsNullOrWhiteSpace(s.Partial) || !string.IsNullOrWhiteSpace(s.Source)))
+                PulseLiveActivity();
             var scroll = TryGetLinesScroll();
             var atBottom = FollowLatest.Visibility != Visibility.Visible && (scroll == null || scroll.VerticalOffset >= scroll.ScrollableHeight - 30);
             LivePanel.Visibility = Visibility.Visible;
@@ -574,6 +875,8 @@ public partial class LiveMeetingPanel : UserControl
         }
         else
         {
+            if (model.IsListening && !model.IsPaused && !string.IsNullOrWhiteSpace(s.Source))
+                PulseLiveActivity();
             LivePanel.Visibility = Visibility.Collapsed;
         }
     }

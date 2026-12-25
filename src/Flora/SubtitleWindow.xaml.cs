@@ -11,6 +11,7 @@ public partial class SubtitleWindow : Window
 {
     private readonly AppModel model;
     private readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly DispatcherTimer boundsSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Action<string> onLineChanged;
     private readonly Action onStoreChanged;
     private readonly Action onDisplaySettingsChanged;
@@ -44,6 +45,22 @@ public partial class SubtitleWindow : Window
             lastSubtitle = null;
             if (!model.IsPaused) Idle();
         };
+        boundsSaveTimer.Tick += (_, _) =>
+        {
+            boundsSaveTimer.Stop();
+            if (closed || !placed || !IsVisible) return;
+            if (!double.IsFinite(Left) || !double.IsFinite(Top) || !double.IsFinite(Width) || Width < 200) return;
+            model.Settings.SubtitleBounds = new AppSettings.WindowBounds
+            {
+                Left = Left,
+                Top = Top,
+                Width = Width,
+                Height = ActualHeight > 0 ? ActualHeight : Height,
+            };
+            model.SaveSettings();
+        };
+        LocationChanged += (_, _) => ScheduleBoundsSave();
+        SizeChanged += (_, _) => ScheduleBoundsSave();
         SourceText.SizeChanged += (_, _) => AlignSourceText();
         SourceBox.SizeChanged += (_, _) => AlignSourceText();
         onLineChanged = _ =>
@@ -76,8 +93,20 @@ public partial class SubtitleWindow : Window
         Theme.Changed += OnThemeChanged;
         Closed += (_, _) =>
         {
+            if (boundsSaveTimer.IsEnabled && placed && double.IsFinite(Left) && double.IsFinite(Top) && double.IsFinite(Width) && Width >= 200)
+            {
+                model.Settings.SubtitleBounds = new AppSettings.WindowBounds
+                {
+                    Left = Left,
+                    Top = Top,
+                    Width = Width,
+                    Height = ActualHeight > 0 ? ActualHeight : Height,
+                };
+                model.SaveSettings();
+            }
             closed = true;
             quiet.Stop();
+            boundsSaveTimer.Stop();
             model.StateChanged -= RenderMic;
             model.StateChanged -= RenderPause;
             model.DisplaySettingsChanged -= onDisplaySettingsChanged;
@@ -223,9 +252,28 @@ public partial class SubtitleWindow : Window
 
     public void ApplyCapturable()
     {
+        bool hide = model.Settings.HideFromCaptures;
         bool applied = model.ApplyCaptureSetting(this);
-        Shared.Visibility = applied ? Visibility.Visible : Visibility.Collapsed;
-        UiText.Set(SharedText, "Text", () => model.Settings.HideFromCaptures ? L.T("对方看不到") : L.T("共享中可见"));
+        bool hideFailed = hide && !applied;
+        Shared.Visibility = applied || hideFailed ? Visibility.Visible : Visibility.Collapsed;
+        if (hideFailed)
+        {
+            Shared.Background = Theme.WarnBg;
+            Shared.BorderBrush = Theme.WarnBorder;
+            Shared.BorderThickness = new Thickness(1);
+            SharedText.Foreground = Theme.WarnText;
+            UiText.Set(SharedText, "Text", () => L.T("隐藏失败 · 共享中可见"));
+            UiText.Set(Shared, "ToolTip", () => L.T("当前系统无法隐藏此窗口，截图、录屏和屏幕共享里仍能看到它，请勿共享此屏幕"));
+            return;
+        }
+        Shared.Background = Theme.NightPill;
+        Shared.BorderBrush = System.Windows.Media.Brushes.Transparent;
+        Shared.BorderThickness = new Thickness(0);
+        SharedText.Foreground = Theme.NightText;
+        UiText.Set(SharedText, "Text", () => hide ? L.T("对方看不到") : L.T("共享中可见"));
+        UiText.Set(Shared, "ToolTip", () => hide
+            ? L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）")
+            : L.T("共享中可见"));
     }
 
     public void ApplyOpacity()
@@ -252,14 +300,28 @@ public partial class SubtitleWindow : Window
         model.SetOverlayOpacity(QuickOpacitySlider.Value / 100.0);
     }
 
+    private void ScheduleBoundsSave()
+    {
+        if (closed || !placed || !IsVisible) return;
+        boundsSaveTimer.Stop();
+        boundsSaveTimer.Start();
+    }
+
     public void ShowNoFocus()
     {
         if (!placed)
         {
             var area = SystemParameters.WorkArea;
-            Width = Math.Min(1000, area.Width * 0.66);
-            Left = area.Left + (area.Width - Width) / 2;
-            Top = area.Bottom - 200;
+            var clamped = AppSettings.ClampWindowBounds(
+                model.Settings.SubtitleBounds,
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth,
+                SystemParameters.VirtualScreenHeight,
+                area.Left, area.Top, area.Width, area.Height);
+            Width = clamped.Width;
+            Left = clamped.Left;
+            Top = clamped.Top;
             placed = true;
         }
         ApplyOpacity();

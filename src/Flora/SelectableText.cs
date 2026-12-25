@@ -37,7 +37,31 @@ public sealed class SelectableText : RichTextBox
     private bool renderPending;
     private bool renderQueued;
     private string activeHighlight = "";
+    private bool autoSizeSingleLine;
+    private string? singleLineText;
     internal bool HasHighlight => activeHighlight.Length > 0 || painted.Count > 0;
+
+    internal static double ResolvePixelsPerDip(double pixelsPerDip) =>
+        double.IsFinite(pixelsPerDip) && pixelsPerDip > 0 ? pixelsPerDip : 1.0;
+
+    private double CurrentPixelsPerDip() =>
+        ResolvePixelsPerDip(VisualTreeHelper.GetDpi(this).PixelsPerDip);
+
+    private void UpdateSingleLineWidth(double pixelsPerDip)
+    {
+        if (!autoSizeSingleLine || singleLineText == null) return;
+        var formatted = new FormattedText(singleLineText, System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection, new Typeface(FontFamily, FontStyle, FontWeight, FontStretch),
+            FontSize, Foreground ?? Brushes.Black, ResolvePixelsPerDip(pixelsPerDip));
+        // WPF reserves a five-pixel document gutter on either side of RichTextBox.
+        Width = Math.Ceiling(formatted.WidthIncludingTrailingWhitespace) + 16;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (autoSizeSingleLine) UpdateSingleLineWidth(newDpi.PixelsPerDip);
+    }
 
     private static string ComputeMarksKey(IReadOnlyList<Flora.LineFix>? marks)
     {
@@ -144,6 +168,10 @@ public sealed class SelectableText : RichTextBox
         {
             if (!Selection.IsEmpty) Selection.Select(Document.ContentStart, Document.ContentStart);
         };
+        Loaded += (_, _) =>
+        {
+            if (autoSizeSingleLine) UpdateSingleLineWidth(CurrentPixelsPerDip());
+        };
     }
 
     public static UIElement MakeSelectable(UIElement element)
@@ -176,11 +204,13 @@ public sealed class SelectableText : RichTextBox
         // RichTextBox otherwise asks for the whole row and squeezes adjacent text.
         if (text.TextWrapping == TextWrapping.NoWrap)
         {
-            var formatted = new FormattedText(text.Text, System.Globalization.CultureInfo.CurrentUICulture,
-                text.FlowDirection, new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch),
-                text.FontSize, text.Foreground, VisualTreeHelper.GetDpi(text).PixelsPerDip);
-            // WPF reserves a five-pixel document gutter on either side of RichTextBox.
-            box.Width = Math.Ceiling(formatted.WidthIncludingTrailingWhitespace) + 16;
+            var pixelsPerDip = ResolvePixelsPerDip(VisualTreeHelper.GetDpi(text).PixelsPerDip);
+            box.autoSizeSingleLine = true;
+            box.singleLineText = text.Text;
+            box.FlowDirection = text.FlowDirection;
+            box.FontStyle = text.FontStyle;
+            box.FontStretch = text.FontStretch;
+            box.UpdateSingleLineWidth(pixelsPerDip);
             box.HorizontalAlignment = HorizontalAlignment.Left;
         }
         Grid.SetColumn(box, Grid.GetColumn(text));

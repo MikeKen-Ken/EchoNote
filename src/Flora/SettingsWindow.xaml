@@ -4,7 +4,25 @@
         xmlns:local="clr-namespace:Flora.App"
         Foreground="{DynamicResource Ink}" FontFamily="Microsoft YaHei UI, Segoe UI"
         Title="{local:Loc Key='设置'}" Width="640" Height="620" MinWidth="560" MinHeight="460" Background="{DynamicResource Ground}" WindowStartupLocation="CenterScreen">
-    <TabControl x:Name="Pages" Background="Transparent" BorderThickness="0" Padding="0" Margin="24,12,24,16">
+    <DockPanel Margin="24,12,24,16">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock x:Name="SettingsSearchCount" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5"
+                       Foreground="{DynamicResource Muted}" Margin="10,0,0,0" Visibility="Collapsed"/>
+            <Grid>
+                <TextBox x:Name="SettingsSearchBox" Style="{StaticResource Field}" Padding="28,6,28,6" FontSize="12.5"
+                         TextChanged="SettingsSearch_Changed" AutomationProperties.Name="{local:Loc Key='搜索设置项'}"/>
+                <TextBlock Text="⌕" Foreground="{DynamicResource Faint}" FontSize="13.5" Margin="10,0,0,0"
+                           VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <TextBlock x:Name="SettingsSearchHint" Text="{local:Loc Key='搜索设置项（如：远程 ASR、隐藏共享、词库、同步）'}"
+                           Foreground="{DynamicResource Faint}" FontSize="12" Margin="30,0,28,0"
+                           VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                <Button x:Name="SettingsSearchClearBtn" Content="×" Style="{StaticResource GhostBtn}" FontSize="13"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" Padding="7,2" Margin="0,0,2,0"
+                        Visibility="Collapsed" Click="SettingsSearchClear_Click"
+                        ToolTip="{local:Loc Key='清除搜索'}" AutomationProperties.Name="{local:Loc Key='清除搜索'}"/>
+            </Grid>
+        </DockPanel>
+        <TabControl x:Name="Pages" Background="Transparent" BorderThickness="0" Padding="0">
         <TabControl.Resources>
             <Style TargetType="TabItem" BasedOn="{StaticResource PageTab}"/>
         </TabControl.Resources>
@@ -115,6 +133,7 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button x:Name="RemoteAsrTestBtn" Content="{local:Loc Key='测试连接'}" Style="{StaticResource Btn}" Click="RemoteAsrTest_Click"/>
                                     <Button x:Name="RemoteAsrSaveBtn" Content="{local:Loc Key='保存并应用'}" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0" Click="RemoteAsrSave_Click"/>
+                                    <TextBlock x:Name="RemoteAsrDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
                                     <TextBlock x:Name="RemoteAsrStatus" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>
@@ -268,7 +287,10 @@
                                 <TextBlock x:Name="ModelHint" Style="{StaticResource Helper}" VerticalAlignment="Center" Margin="0"/>
                             </DockPanel>
                             <DockPanel Margin="0,14,0,0">
-                                <Button DockPanel.Dock="Right" x:Name="SaveBtn" Content="{local:Loc Key='保存并验证'}" Style="{StaticResource PrimaryBtn}" Click="SaveProvider_Click"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AiDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
+                                    <Button x:Name="SaveBtn" Content="{local:Loc Key='保存并验证'}" Style="{StaticResource PrimaryBtn}" Click="SaveProvider_Click"/>
+                                </StackPanel>
                                 <Button x:Name="DeleteBtn" Content="{local:Loc Key='删除这个服务'}" Style="{StaticResource DeleteBtn}"
                                         HorizontalAlignment="Left" Click="DeleteProvider_Click"/>
                             </DockPanel>
@@ -361,6 +383,7 @@
                                 <DockPanel Margin="0,0,0,4">
                                     <TextBlock DockPanel.Dock="Left" Text="API Key" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                        <TextBlock x:Name="CloneKeyDirtyHint" Text="{local:Loc Key='未保存'}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
                                         <Button x:Name="CloneKeySaveBtn" Content="{local:Loc Key='保存'}" Style="{StaticResource Btn}" Click="CloneKeySave_Click"/>
                                         <Button x:Name="CloneKeyClearBtn" Content="{local:Loc Key='清除'}" Style="{StaticResource GhostBtn}" Margin="4,0,0,0" Visibility="Collapsed" Click="CloneKeyClear_Click"/>
                                     </StackPanel>
@@ -550,7 +573,10 @@
                             </StackPanel>
 
                             <DockPanel Margin="0,16,0,2">
-                                <Button x:Name="SyncSaveBtn" DockPanel.Dock="Right" Content="{local:Loc Key='保存并测试连接'}" Style="{StaticResource PrimaryBtn}" Click="SyncSave_Click"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SyncDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
+                                    <Button x:Name="SyncSaveBtn" Content="{local:Loc Key='保存并测试连接'}" Style="{StaticResource PrimaryBtn}" Click="SyncSave_Click"/>
+                                </StackPanel>
                                 <Button x:Name="SyncClearBtn" Content="{local:Loc Key='清除凭据'}" Style="{StaticResource GhostBtn}" HorizontalAlignment="Left" Click="SyncClear_Click"/>
                             </DockPanel>
                             <TextBlock x:Name="SyncFeedbackText" FontSize="12.5" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
@@ -616,4 +642,5 @@
             </ScrollViewer>
         </TabItem>
     </TabControl>
+    </DockPanel>
 </Window>

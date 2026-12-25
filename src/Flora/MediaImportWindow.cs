@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using Flora.Localization;
 using Flora.Speech;
 using Microsoft.Win32;
@@ -30,6 +31,7 @@ public sealed class MediaImportWindow : Window
     private bool batching;
     private bool initialFileHandled;
     public string? ImportedId { get; private set; }
+    public event Action<string>? Imported;
 
     /// Media the recognizer can read (Media Foundation): the picker's filter and what a drop accepts.
     private static readonly string[] Kinds = [".wav", ".mp3", ".m4a", ".mp4", ".wma", ".aac", ".flac", ".wmv", ".avi", ".mov", ".mkv", ".webm"];
@@ -199,6 +201,21 @@ public sealed class MediaImportWindow : Window
         }
     }
 
+    internal bool TryStartFile(string filePath)
+    {
+        if (cancellation != null || batching) return false;
+        if (IsSupportedSingleFile(filePath))
+        {
+            _ = Run(filePath, false);
+        }
+        else
+        {
+            status.Visibility = Visibility.Visible;
+            UiText.Set(status, "Text", () => L.T("无法导入该文件，请检查文件格式和权限。"));
+        }
+        return true;
+    }
+
     private void UpdateEngineHint()
     {
         SeparateVoices.Visibility = UseQwen.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -334,6 +351,7 @@ public sealed class MediaImportWindow : Window
     private async Task Run(string input, bool remote)
     {
         if (cancellation != null) return;
+        ImportedId = null;
         cancellation = new();
         var token = cancellation.Token;
         var saveAudio = keepAudio.IsChecked == true;
@@ -427,6 +445,24 @@ public sealed class MediaImportWindow : Window
             progress.Visibility = Visibility.Collapsed;
             UiText.Set(cancel, "Content", () => L.T("关闭"));
         }
-        if (ImportedId != null) { DialogResult = true; }
+        if (ImportedId is { } importedId)
+        {
+            Imported?.Invoke(importedId);
+            CloseAfterImport();
+        }
+    }
+
+    private void CloseAfterImport()
+    {
+        if (ComponentDispatcher.IsThreadModal)
+        {
+            try
+            {
+                DialogResult = true;
+                return;
+            }
+            catch (InvalidOperationException) { }
+        }
+        Close();
     }
 }

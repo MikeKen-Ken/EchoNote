@@ -255,7 +255,7 @@ public partial class FollowupView : UserControl
         InvalidateReview();
         Reload();
     }
-    private void Back_Click(object sender, RoutedEventArgs e) => host.ShowLibrary();
+    private void Back_Click(object sender, RoutedEventArgs e) => host.LeaveFollowup();
     private void Reload(string? selection = null) => Ready = ReloadAsync(selection);
 
     private async Task ReloadAsync(string? selection)

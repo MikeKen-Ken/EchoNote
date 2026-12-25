@@ -62,7 +62,7 @@ internal sealed class PhoneWindow : Window
             catch
             {
                 background.IsChecked = host.Background;
-                MessageBox.Show(this, L.T("无法保存设置，请检查磁盘空间和权限。"));
+                Dialog.Warn(this, Title, L.T("无法保存设置，请检查磁盘空间和权限。"));
             }
         };
         panel.Children.Add(background);
@@ -165,7 +165,7 @@ internal sealed class PhoneWindow : Window
         }
         catch
         {
-            MessageBox.Show(this, L.T("无法保存设置，请检查磁盘空间和权限。"));
+            Dialog.Warn(this, Title, L.T("无法保存设置，请检查磁盘空间和权限。"));
             return false;
         }
     }
@@ -185,8 +185,7 @@ internal sealed class PhoneWindow : Window
         if (!replace && host.Background) return;
         if (replace && AIKey.Read(PhoneHost.Device) != null)
         {
-            if (MessageBox.Show(this, L.T("解除当前配对并生成新二维码？"), Title, MessageBoxButton.YesNo,
-                MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!Dialog.Confirm(this, Title, L.T("解除当前配对并生成新二维码？"), L.T("重新配对"), danger: true)) return;
             if (!DisableBackground()) return;
             Stop();
             AIKey.Remove(PhoneHost.Device);
@@ -209,8 +208,7 @@ internal sealed class PhoneWindow : Window
             LanReceiver? current = null;
             current = host.Open(address, identity,
                 endpoint => Dispatcher.InvokeAsync(() => IsVisible && receiver == current &&
-                    MessageBox.Show(this, L.F("允许来自 {0} 的手机发送录音？", endpoint), Title, MessageBoxButton.YesNo,
-                        MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes).Task);
+                    Dialog.Confirm(this, Title, L.F("允许来自 {0} 的手机发送录音？", endpoint), L.T("确定"), defaultCancel: true)).Task);
             if (current.Paired) status.Text = L.T("已配对，等待手机发送录音。");
             else
             {

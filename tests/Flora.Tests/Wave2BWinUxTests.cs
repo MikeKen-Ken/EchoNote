@@ -221,7 +221,8 @@ public sealed class Wave2BWinUxTests
             Assert.Contains($"\"{ext}\"", main);
         Assert.Contains("inbox.Queue.AddAsync(path)", main);
         Assert.Contains("InboxWindow.ShowFor(this, model);", main);
-        Assert.Contains("new MediaImportWindow(model, initialFile: initialFile)", main);
+        Assert.Contains("OpenMediaImport(", main);
+        Assert.Contains("new MediaImportWindow(model, initialFile: initialFile)", Read("MainWindow.Import.cs"));
         Assert.Contains("model.Store.AddSnapshot(sessionId, t, bytes, ext)", main);
         Assert.Contains("EndedAt: not null", main);
         Assert.Contains("sid != model.LiveSessionId", main);

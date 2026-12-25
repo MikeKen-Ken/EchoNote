@@ -168,7 +168,7 @@ public sealed class LineEditWindow : Window
             Margin = new Thickness(16),
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(1),
-            Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.18, Color = Color.FromRgb(0x0D, 0x10, 0x20) },
+            Effect = Theme.CreateCardShadow(24, 4, 0.18),
             Child = body,
         };
 

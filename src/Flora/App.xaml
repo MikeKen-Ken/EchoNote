@@ -23,6 +23,7 @@
         <SolidColorBrush x:Key="PrimarySoft" Color="#ECEEFC"/>
         <SolidColorBrush x:Key="PrimarySoftBorder" Color="#D5DAFA"/>
         <SolidColorBrush x:Key="OnAir" Color="#22B07D"/>
+        <SolidColorBrush x:Key="OnAirBtnBg" Color="#16855E"/>
         <SolidColorBrush x:Key="OnAirSoft" Color="#EDF9F3"/>
         <SolidColorBrush x:Key="OnAirBorder" Color="#CBEEDD"/>
         <SolidColorBrush x:Key="Warn" Color="#D9822B"/>
@@ -48,6 +49,7 @@
         <SolidColorBrush x:Key="NightScrollThumb" Color="#A9AFBF"/>
         <SolidColorBrush x:Key="SwitchTrackOff" Color="#CDD2DE"/>
         <SolidColorBrush x:Key="FocusRing" Color="#E4E7FA"/>
+        <SolidColorBrush x:Key="ScrimBg" Color="#88111320"/>
         <FontFamily x:Key="UiFont">Microsoft YaHei UI, Segoe UI</FontFamily>
 
         <!-- Reading text size (transcript lines, notes): one scale shared by the live panel and the records window. -->
@@ -243,9 +245,9 @@
             <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBtnBg}"/>
         </Style>
         <Style x:Key="OnAirBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
-            <Setter Property="Background" Value="{DynamicResource OnAir}"/>
+            <Setter Property="Background" Value="{DynamicResource OnAirBtnBg}"/>
             <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource OnAir}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource OnAirBtnBg}"/>
         </Style>
         <Style x:Key="GhostBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
             <Setter Property="Background" Value="Transparent"/>

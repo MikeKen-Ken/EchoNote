@@ -37,13 +37,7 @@ public sealed class MeetingPromptWindow : Window
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(16, 14, 16, 14),
             Margin = new Thickness(14),
-            Effect = new DropShadowEffect
-            {
-                Color = Color.FromRgb(0x1E, 0x22, 0x35),
-                Opacity = 0.16,
-                BlurRadius = 20,
-                ShadowDepth = 4,
-            },
+            Effect = Theme.CreateCardShadow(20, 4, 0.16),
         };
 
         var root = new StackPanel();

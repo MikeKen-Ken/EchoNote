@@ -190,8 +190,23 @@ public partial class MainWindow
 
     private void RenderLibraryEmpty(string query)
     {
+        var isWeChatOnly = OriginFilter.SelectedIndex == 2;
+        var showWelcomeCta = model.Store.All.Count == 0
+            && string.IsNullOrWhiteSpace(query)
+            && !isWeChatOnly
+            && FavoriteOnly.IsChecked != true
+            && archiveScope != 2
+            && (OriginFilter.SelectedIndex == 1 || threads.Count == 0);
+        if (EmptyActionsPanel != null)
+            EmptyActionsPanel.Visibility = showWelcomeCta ? Visibility.Visible : Visibility.Collapsed;
+        if (showWelcomeCta)
+        {
+            UiText.Set(EmptyTitle, "Text", () => L.T("开始你的第一场会议记录"));
+            UiText.Set(EmptyHint, "Text", () => L.T("点击下方「开始收听」实时转写，或导入本地音视频文件，会议逐字稿与 AI 纪要会整理在这里。"));
+            return;
+        }
         UiText.Set(EmptyTitle, "Text", () => L.T("没有匹配的对话"));
-        UiText.Set(EmptyHint, "Text", () => OriginFilter.SelectedIndex == 2 && linkedFolder == null
+        UiText.Set(EmptyHint, "Text", () => isWeChatOnly && linkedFolder == null
             ? L.T("请在「微信来源」中关联导出目录。") : L.T("试试其他关键词，或调整分组与归档范围。"));
     }
 

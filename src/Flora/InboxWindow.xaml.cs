@@ -30,7 +30,7 @@ public partial class InboxWindow : Window
     {
         if (model.Inbox is not { } controller)
         {
-            MessageBox.Show(owner, L.T("无法保存队列，请检查磁盘空间和权限。"));
+            Dialog.Warn(owner, L.T("录音收件箱"), L.T("无法保存队列，请检查磁盘空间和权限。"));
             return;
         }
         if (Application.Current.Windows.OfType<InboxWindow>().FirstOrDefault() is { } open)
@@ -267,8 +267,7 @@ public partial class InboxWindow : Window
     private void VoicesClick(object sender, RoutedEventArgs e)
     {
         bool enable = Voices.IsChecked == true;
-        if (enable && MessageBox.Show(this, L.T("首次启用需下载本地声纹模型。声纹特征随会议保存，开启云同步时也会同步。姓名须手动确认。"),
-            Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        if (enable && !Dialog.Confirm(this, Title, L.T("首次启用需下载本地声纹模型。声纹特征随会议保存，开启云同步时也会同步。姓名须手动确认。"), L.T("确定"), defaultCancel: true))
         { Refresh(); return; }
         Run(() => controller.Automation.SetVoices(enable));
     }
@@ -288,8 +287,7 @@ public partial class InboxWindow : Window
             }
             target = AiClient.TargetId(provider);
             var service = Uri.TryCreate(provider.BaseUrl, UriKind.Absolute, out var url) ? url.Authority : provider.Name;
-            if (MessageBox.Show(this, L.F("将新收件的逐字稿、发言人编号和会议时间发送至 {0}（{1}），生成标题、摘要、决定与待办。服务可能收费。不发送音频或微信记录。是否开启？", service, provider.Model),
-                Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            if (!Dialog.Confirm(this, Title, L.F("将新收件的逐字稿、发言人编号和会议时间发送至 {0}（{1}），生成标题、摘要、决定与待办。服务可能收费。不发送音频或微信记录。是否开启？", service, provider.Model), L.T("确定"), defaultCancel: true))
             { Refresh(); return; }
         }
         Run(() => controller.Automation.Authorize(target, controller.Queue.Items));
@@ -313,8 +311,7 @@ public partial class InboxWindow : Window
     private void RetryClick(object sender, RoutedEventArgs e) { if (Selected is { } i) Run(() => Queue.Change(i.Id, InboxState.Queued)); }
     private void RemoveClick(object sender, RoutedEventArgs e)
     {
-        if (Selected is { } i && MessageBox.Show(this, L.T("移除任务和收件箱副本？原文件和已保存会议不受影响。"),
-            Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+        if (Selected is { } i && Dialog.Confirm(this, Title, L.T("移除任务和收件箱副本？原文件和已保存会议不受影响。"), L.T("移除"), danger: true))
             Run(() => Queue.Remove(i.Id));
     }
     private void ShowMeeting(object sender, RoutedEventArgs e)

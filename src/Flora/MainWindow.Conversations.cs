@@ -419,7 +419,10 @@ public partial class MainWindow
     private void ChatRemember_Click(object sender, RoutedEventArgs e)
     {
         if (chatId is { } id && ChatRows.SelectedItem is WeChatMessage message)
-            new ProjectMemoryWindow(model, ProjectForMessage(Evidence.From(message)), Evidence.From(message)) { Owner = this }.ShowDialog();
+        {
+            var entry = Evidence.From(message);
+            OpenProjectMemory(ProjectForMessage(entry), entry);
+        }
     }
     private void ChatTask_Click(object sender, RoutedEventArgs e)
     {

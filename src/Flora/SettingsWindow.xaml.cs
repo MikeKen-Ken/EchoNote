@@ -14,6 +14,13 @@ public partial class SettingsWindow : Window
 {
     private readonly AppModel model;
     private bool loading = true;
+    private bool aiCardDirty;
+    private bool aiKeyDirty;
+    private bool remoteAsrFormDirty;
+    private bool syncFormDirty;
+    private bool cloneKeyFormDirty;
+    private bool HasUnsavedExplicitChanges => aiCardDirty || aiKeyDirty || remoteAsrFormDirty || syncFormDirty || cloneKeyFormDirty;
+    private readonly Dictionary<UIElement, Visibility> searchSavedVisibility = [];
     private AsrModel? downloadingModel;
     private int downloadPercent;
     private CancellationTokenSource? modelDownloadCts;
@@ -136,8 +143,22 @@ public partial class SettingsWindow : Window
         });
         model.DisplaySettingsChanged += onDisplaySettingsChanged;
         model.Voices.Changed += OnVoicesChanged;
-        Closing += (_, _) =>
+        Closing += (_, e) =>
         {
+            if (HasUnsavedExplicitChanges)
+            {
+                var ok = Dialog.Confirm(
+                    this,
+                    L.T("放弃未保存的设置更改？"),
+                    L.T("您有尚未点击保存按钮的配置更改（AI 服务、远程 ASR、云同步或声音复刻密钥），关闭窗口后这些更改将会丢失。"),
+                    L.T("放弃并关闭"),
+                    danger: true);
+                if (!ok)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
             closing = true;
             voiceInstallTick?.Stop();
             voiceInstallTick = null;
@@ -165,8 +186,33 @@ public partial class SettingsWindow : Window
         };
         Activated += (_, _) => { _ = RefreshDevices(); RenderVoices(); RenderVoiceClone(); RenderVoiceLibraryCount(); RenderModels(); RenderSyncStatus(); };
         ClonePromptBox.Text = VoiceCloneProvider.DefaultSampleText;
-        UrlBox.TextChanged += (_, _) => DraftChanged();
-        KeyBox.PasswordChanged += (_, _) => DraftChanged();
+        UrlBox.TextChanged += (_, _) => { DraftChanged(); MarkAiCardDirty(true); };
+        NameBox.TextChanged += (_, _) => { if (!loading && !closing && editing != null) MarkAiCardDirty(true); };
+        ModelBox.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
+            new TextChangedEventHandler((_, _) => { if (!loading && !closing && editing != null) MarkAiCardDirty(true); }));
+        KeyBox.PasswordChanged += (_, _) =>
+        {
+            DraftChanged();
+            if (loading || closing || editing == null) return;
+            aiKeyDirty = KeyBox.Password.Length > 0;
+            UpdateAiDirtyHint();
+        };
+        CloneKeyBox.PasswordChanged += (_, _) => MarkCloneKeyDirty(CloneKeyBox.Password.Trim().Length > 0);
+        RemoteAsrUrlBox.TextChanged += (_, _) => MarkRemoteAsrDirty(true);
+        RemoteAsrCustomModelBox.TextChanged += (_, _) => MarkRemoteAsrDirty(true);
+        RemoteAsrProviderBox.SelectionChanged += (_, _) => MarkRemoteAsrDirty(true);
+        RemoteAsrProtocolBox.SelectionChanged += (_, _) => MarkRemoteAsrDirty(true);
+        RemoteAsrLangBox.SelectionChanged += (_, _) => MarkRemoteAsrDirty(true);
+        RemoteAsrTimeoutBox.SelectionChanged += (_, _) => MarkRemoteAsrDirty(true);
+        RemoteAsrFallbackOn.Click += (_, _) => MarkRemoteAsrDirty(true);
+        SyncUrlBox.TextChanged += (_, _) => MarkSyncDirty(true);
+        SyncBucketBox.TextChanged += (_, _) => MarkSyncDirty(true);
+        SyncRegionBox.TextChanged += (_, _) => MarkSyncDirty(true);
+        SyncFolderBox.TextChanged += (_, _) => MarkSyncDirty(true);
+        SyncUserBox.TextChanged += (_, _) => MarkSyncDirty(true);
+        SyncPassBox.PasswordChanged += (_, _) => MarkSyncDirty(true);
+        SyncPassphraseBox.PasswordChanged += (_, _) => MarkSyncDirty(true);
+        SyncPathStyleOn.Click += (_, _) => MarkSyncDirty(true);
         RenderProviders();
         RenderKey();
         RenderCable();
@@ -600,7 +646,13 @@ public partial class SettingsWindow : Window
         editing = p;
         editorPreset = p?.Preset;
         EditorCard.Visibility = p == null ? Visibility.Collapsed : Visibility.Visible;
-        if (p == null) return;
+        if (p == null)
+        {
+            aiCardDirty = false;
+            aiKeyDirty = false;
+            UpdateAiDirtyHint();
+            return;
+        }
         var was = loading;
         loading = true;
         PresetBox.SelectedItem = PresetBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == p.Preset);
@@ -609,6 +661,7 @@ public partial class SettingsWindow : Window
         KeyBox.Clear();
         SetModels(p.Info.SuggestedModels, p.Model);
         loading = was;
+        MarkAiCardDirty(false);
         RenderPresetHints(p.Info);
     }
 
@@ -781,6 +834,7 @@ public partial class SettingsWindow : Window
         }
         var returned = fetched ? ModelBox.Items.Cast<ComboBoxItem>().Select(i => (string)i.Content).ToArray() : null;
         RenderProviders();
+        MarkAiCardDirty(false);
         if (returned != null) ShowReturned(returned);
         SaveBtn.IsEnabled = false;
         try { await model.Ai.Check(); }
@@ -1172,6 +1226,7 @@ public partial class SettingsWindow : Window
             return;
         }
         CloneKeyBox.Clear();
+        MarkCloneKeyDirty(false);
         RenderVoiceClone();
         SetCloneStatus(() => L.T("✓ 已保存独立 API Key"), Theme.OnAir);
     }
@@ -1181,6 +1236,7 @@ public partial class SettingsWindow : Window
         var provider = CurrentCloneProvider();
         AIKey.Remove(VoiceCloneProvider.KeyId(provider));
         CloneKeyBox.Clear();
+        MarkCloneKeyDirty(false);
         RenderVoiceClone();
         SetCloneStatus(() => L.T("已清除独立 API Key"), Theme.Grey);
     }
@@ -1932,6 +1988,7 @@ public partial class SettingsWindow : Window
     {
         if (loading) return;
         UpdateRemoteAsrCustomModelVisibility();
+        MarkRemoteAsrDirty(true);
     }
 
     private string ReadSelectedRemoteAsrModel()
@@ -2005,7 +2062,11 @@ public partial class SettingsWindow : Window
 
     private void RemoteAsrKey_Changed(object sender, RoutedEventArgs e)
     {
-        if (!loading) remoteAsrKeyDirty = true;
+        if (!loading)
+        {
+            remoteAsrKeyDirty = true;
+            MarkRemoteAsrDirty(true);
+        }
     }
 
     private RemoteAsrSettings ReadRemoteAsrForm()
@@ -2087,6 +2148,7 @@ public partial class SettingsWindow : Window
             RenderModels();
             if (ok)
             {
+                MarkRemoteAsrDirty(false);
                 RemoteAsrStatus.Foreground = Theme.OnAir;
                 RemoteAsrStatus.Text = L.T("已启用远程 ASR");
                 model.Say(L.F("已切换为远程 ASR：{0}", L.T(preset.NameKey)));
@@ -2390,6 +2452,7 @@ public partial class SettingsWindow : Window
             }
 
             ApplySyncDraft(draft, pwd!, phrase, enable: true);
+            MarkSyncDirty(false);
             var was = loading;
             loading = true;
             SyncEnabledOn.IsChecked = true;
@@ -2448,6 +2511,7 @@ public partial class SettingsWindow : Window
         SyncEncryptPanel.Visibility = Visibility.Collapsed;
         loading = was;
         SyncFeedbackText.Visibility = Visibility.Collapsed;
+        MarkSyncDirty(false);
         RenderSyncFieldsForPreset();
         RenderSyncStatus();
     }
@@ -2488,6 +2552,167 @@ public partial class SettingsWindow : Window
                 return true;
         }
         return false;
+    }
+
+    private void MarkAiCardDirty(bool dirty)
+    {
+        if (loading || closing) return;
+        aiCardDirty = dirty;
+        if (!dirty) aiKeyDirty = false;
+        UpdateAiDirtyHint();
+    }
+
+    private void UpdateAiDirtyHint()
+    {
+        if (AiDirtyHint != null)
+            AiDirtyHint.Visibility = (aiCardDirty || aiKeyDirty) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MarkRemoteAsrDirty(bool dirty)
+    {
+        if (loading || closing) return;
+        remoteAsrFormDirty = dirty;
+        if (RemoteAsrDirtyHint != null) RemoteAsrDirtyHint.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MarkSyncDirty(bool dirty)
+    {
+        if (loading || closing) return;
+        syncFormDirty = dirty;
+        if (SyncDirtyHint != null) SyncDirtyHint.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MarkCloneKeyDirty(bool dirty)
+    {
+        if (loading || closing) return;
+        cloneKeyFormDirty = dirty;
+        if (CloneKeyDirtyHint != null) CloneKeyDirtyHint.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SettingsSearch_Changed(object sender, TextChangedEventArgs e) => ApplySettingsSearch();
+
+    private void SettingsSearchClear_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsSearchBox.Clear();
+        SettingsSearchBox.Focus();
+    }
+
+    private void ApplySettingsSearch()
+    {
+        var query = SettingsSearchBox?.Text.Trim() ?? "";
+        if (SettingsSearchHint != null)
+            SettingsSearchHint.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (SettingsSearchClearBtn != null)
+            SettingsSearchClearBtn.Visibility = query.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var panelStyle = TryFindResource("Panel") as Style;
+        int matchedTotal = 0;
+        TabItem? firstMatchedTab = null;
+        var currentHasMatch = false;
+
+        if (query.Length == 0)
+        {
+            foreach (var (elem, origVis) in searchSavedVisibility)
+                elem.Visibility = origVis;
+            searchSavedVisibility.Clear();
+            if (EditorCard != null && editing == null)
+                EditorCard.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            foreach (var obj in Pages.Items)
+            {
+                if (obj is not TabItem tab || tab.Content is not ScrollViewer scroll || scroll.Content is not StackPanel stack)
+                    continue;
+
+                int tabMatches = 0;
+                foreach (UIElement child in stack.Children)
+                {
+                    if (!searchSavedVisibility.ContainsKey(child))
+                        searchSavedVisibility[child] = child.Visibility;
+
+                    if (child is Border card && (panelStyle == null || ReferenceEquals(card.Style, panelStyle)))
+                    {
+                        var orig = searchSavedVisibility[child];
+                        var hit = orig != Visibility.Collapsed && CollectSearchableText(card).Contains(query, StringComparison.OrdinalIgnoreCase);
+                        card.Visibility = hit ? orig : Visibility.Collapsed;
+                        if (hit) tabMatches++;
+                    }
+                    else if (child is TextBlock tb)
+                    {
+                        var orig = searchSavedVisibility[child];
+                        var hit = orig != Visibility.Collapsed && (tb.Text ?? "").Contains(query, StringComparison.OrdinalIgnoreCase);
+                        tb.Visibility = hit ? orig : Visibility.Collapsed;
+                        if (hit) tabMatches++;
+                    }
+                }
+
+                if (tabMatches > 0)
+                {
+                    matchedTotal += tabMatches;
+                    firstMatchedTab ??= tab;
+                    if (ReferenceEquals(Pages.SelectedItem, tab)) currentHasMatch = true;
+                }
+            }
+        }
+
+        if (query.Length > 0 && !currentHasMatch && firstMatchedTab != null)
+            Pages.SelectedItem = firstMatchedTab;
+
+        if (SettingsSearchCount != null)
+        {
+            if (query.Length == 0)
+            {
+                SettingsSearchCount.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                SettingsSearchCount.Visibility = Visibility.Visible;
+                SettingsSearchCount.Text = matchedTotal > 0 ? L.F("匹配 {0} 组", matchedTotal) : L.T("无匹配项");
+                SettingsSearchCount.Foreground = matchedTotal > 0 ? Theme.Primary : Theme.Warn;
+            }
+        }
+    }
+
+    private static string CollectSearchableText(DependencyObject root)
+    {
+        var sb = new System.Text.StringBuilder();
+        var visited = new HashSet<DependencyObject>();
+        Collect(root, sb, visited);
+        return sb.ToString();
+
+        static void Collect(DependencyObject node, System.Text.StringBuilder buf, HashSet<DependencyObject> seen)
+        {
+            if (!seen.Add(node)) return;
+            switch (node)
+            {
+                case TextBlock tb when !string.IsNullOrWhiteSpace(tb.Text):
+                    buf.Append(tb.Text).Append(' ');
+                    break;
+                case ContentControl cc when cc.Content is string s && !string.IsNullOrWhiteSpace(s):
+                    buf.Append(s).Append(' ');
+                    break;
+                case ComboBox cb:
+                    foreach (var item in cb.Items)
+                    {
+                        if (item is ComboBoxItem cbi && cbi.Content is string cs)
+                            buf.Append(cs).Append(' ');
+                    }
+                    break;
+            }
+            // Traverse both visual and logical trees so unselected TabItems (not yet in the visual tree) are searchable.
+            if (node is Visual || node is System.Windows.Media.Media3D.Visual3D)
+            {
+                var count = VisualTreeHelper.GetChildrenCount(node);
+                for (var i = 0; i < count; i++)
+                    Collect(VisualTreeHelper.GetChild(node, i), buf, seen);
+            }
+            foreach (var logical in LogicalTreeHelper.GetChildren(node))
+            {
+                if (logical is DependencyObject child)
+                    Collect(child, buf, seen);
+            }
+        }
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)

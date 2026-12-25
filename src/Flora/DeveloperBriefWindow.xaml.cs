@@ -116,8 +116,7 @@ public partial class DeveloperBriefWindow : Window
 
     private void Tell(string key) => UiText.Set(Status, "Text", () => L.T(key));
 
-    private bool Confirm(string key) => MessageBox.Show(this, L.T(key), Title, MessageBoxButton.YesNo,
-        MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    private bool Confirm(string key) => Dialog.Confirm(this, Title, L.T(key), L.T("确定"), danger: true);
 
     private void Replace(string text, bool unsaved)
     {
@@ -181,8 +180,7 @@ public partial class DeveloperBriefWindow : Window
         if (!Current() || Target != destination) { Tell(StaleMessage()); return; }
         var prompt = L.T("向所选服务发送本场全部逐字稿和手选背景的类别及正文？可能产生费用，成功后将替换当前文档。")
             + "\n\n" + Scope.Text + "\n" + Service.Text;
-        if (MessageBox.Show(this, prompt, Title, MessageBoxButton.YesNo, MessageBoxImage.Question,
-            MessageBoxResult.No) != MessageBoxResult.Yes || closed) return;
+        if (!Dialog.Confirm(this, Title, prompt, L.T("发送"), defaultCancel: true) || closed) return;
         if (!Current() || Target != destination) { Tell(StaleMessage()); return; }
 
         using var run = pending = new CancellationTokenSource();

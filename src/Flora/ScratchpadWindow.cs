@@ -9,6 +9,9 @@ namespace Flora.App;
 
 public sealed class ScratchpadWindow : Window
 {
+    private readonly ScratchpadEditor editorView;
+    private bool committedOrDiscarded;
+
     public ScratchpadWindow(Session session, Action<string> onSave)
     {
         Title = L.T("随手记");
@@ -17,7 +20,21 @@ public sealed class ScratchpadWindow : Window
         MinWidth = 420;
         MinHeight = 330;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Content = new ScratchpadEditor(session, onSave, Close);
+        editorView = new ScratchpadEditor(session, text =>
+        {
+            committedOrDiscarded = true;
+            onSave(text);
+        }, () =>
+        {
+            committedOrDiscarded = true;
+            Close();
+        });
+        Content = editorView;
+        Closing += (_, _) =>
+        {
+            if (!committedOrDiscarded && editorView.IsDirty)
+                onSave(editorView.CurrentText);
+        };
     }
 }
 
@@ -31,14 +48,19 @@ internal sealed class ScratchpadEditor : UserControl
     private static Brush StarInk => Theme.WarnText;
     private static Brush ChipHover => Theme.SurfaceHover;
 
+    private readonly string initialText;
     private readonly TextBox editor;
     private readonly TextBlock placeholder;
     private readonly TextBlock charCount;
     private readonly Button clearBtn;
     private readonly Border editorCard;
 
+    internal string CurrentText => editor.Text;
+    internal bool IsDirty => !string.Equals(editor.Text, initialText, StringComparison.Ordinal);
+
     public ScratchpadEditor(Session session, Action<string> onSave, Action close)
     {
+        initialText = session.UserNotes ?? "";
         Background = BgGround;
         Foreground = Theme.Ink;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
@@ -258,13 +280,7 @@ internal sealed class ScratchpadEditor : UserControl
             BorderThickness = new Thickness(1.2),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14, 12, 14, 12),
-            Effect = new DropShadowEffect
-            {
-                Color = Color.FromRgb(0x1E, 0x22, 0x35),
-                Opacity = 0.04,
-                BlurRadius = 12,
-                ShadowDepth = 2,
-            },
+            Effect = Theme.CreateCardShadow(12, 2, 0.04),
         };
         var editorOverlay = new Grid();
         placeholder = new TextBlock

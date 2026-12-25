@@ -218,13 +218,7 @@ public sealed class AskMeetingWindow : Window
             BorderThickness = new Thickness(1.2),
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(14, 10, 12, 10),
-            Effect = new DropShadowEffect
-            {
-                Color = Color.FromRgb(0x1E, 0x22, 0x35),
-                Opacity = 0.05,
-                BlurRadius = 14,
-                ShadowDepth = 2,
-            },
+            Effect = Theme.CreateCardShadow(14, 2, 0.05),
         };
         var composerStack = new StackPanel();
 

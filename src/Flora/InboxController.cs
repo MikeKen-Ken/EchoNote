@@ -172,9 +172,25 @@ internal sealed class InboxController : IDisposable
         {
             if (model.Store.Get(item.Id) == null)
             {
-                var session = await QwenImport.Recognize(Queue.Input(item), model.Models, null, token, wav,
-                    distinguishVoices: Automation.Voices,
-                    speakersUnavailable: () => model.Say(L.T("声纹模型不可用，本次仅转写。")));
+                Session session;
+                if (QwenImport.IsAvailable())
+                {
+                    session = await QwenImport.Recognize(Queue.Input(item), model.Models, null, token, wav,
+                        distinguishVoices: Automation.Voices,
+                        speakersUnavailable: () => model.Say(L.T("声纹模型不可用，本次仅转写。")));
+                }
+                else if (model.Recognizer is { IsRemote: false } localRec)
+                {
+                    // Yield CPU while a live meeting is actively recording so local batch import never starves live captions.
+                    while (model.IsListening)
+                        await Task.Delay(500, token);
+                    session = await WindowsMediaImport.Recognize(
+                        Queue.Input(item), localRec, model.Models, model.Settings.SpeakerVoices, null, token, wav);
+                }
+                else
+                {
+                    throw new InvalidOperationException(L.T("本机暂无可用的本地语音识别引擎，请先下载本地模型或安装 GPU 引擎。"));
+                }
                 session.Title = item.Title;
                 session.Renamed = false;
                 var duration = session.Duration;

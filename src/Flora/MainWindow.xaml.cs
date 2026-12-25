@@ -65,8 +65,12 @@ public partial class MainWindow : Window
     private bool treeDirty = true;
     private bool liveOnlyPending;
     private bool todoBadgeDirty = true;
+    private int todoBadgeVersion;
     private bool detailDirty;
     private int lastSessionCount;
+    private string? lastLiveDetailSessionId;
+    private long lastLiveDetailVersion = -1;
+    private int lastLiveDetailLineCount = -1;
     private (string Current, SpeakerDisplayMode DefaultMode, string Language)? speakerDisplayBoxKey;
     private (SpeakerDisplayMode DefaultMode, string Language)? speakerDisplayItemsKey;
     private string? templateBoxItemsKey;
@@ -85,6 +89,16 @@ public partial class MainWindow : Window
     private string? playingLineId;
     private string? pendingPlayLineId;
     private double pendingPlayLineTargetT;
+    private const double DefaultSidebarWidth = 268;
+    private const double MinSidebarWidth = 200;
+    private const double MaxSidebarWidth = 460;
+    private bool sidebarCollapsed;
+    private double savedSidebarWidth = DefaultSidebarWidth;
+    private bool followupReturnToLive;
+    private SnapshotLightboxWindow? lightboxWindow;
+    private ScratchpadWindow? scratchpadWindow;
+    private string? scratchpadSessionId;
+    private bool manualSyncInFlight;
     private int dragOverlayGen;
     private bool dropping;
     private static readonly HashSet<string> SupportedDropMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -132,7 +146,30 @@ public partial class MainWindow : Window
         Width = Math.Min(Width, area.Width * 0.92);
         Height = Math.Min(Height, area.Height * 0.92);
         LinesList.ItemsSource = linesView;
+        savedSidebarWidth = AppSettings.ClampSidebarWidth(model.Settings.SidebarWidth);
+        if (model.Settings.SidebarCollapsed)
+        {
+            sidebarCollapsed = true;
+            SidebarPanel.Visibility = Visibility.Collapsed;
+            SidebarCol.MinWidth = 0;
+            SidebarCol.Width = new GridLength(0);
+            SidebarSplitter.Visibility = Visibility.Collapsed;
+            SidebarSplitterCol.Width = new GridLength(0);
+        }
+        else
+        {
+            SidebarCol.Width = new GridLength(savedSidebarWidth);
+        }
+        RecordPanes.SetSplitRatio(model.Settings.RecordSplitRatio);
+        RecordPanes.SplitRatioChanged += ratio =>
+        {
+            model.Settings.RecordSplitRatio = AppSettings.ClampSplitRatio(ratio);
+            model.SaveSettings();
+        };
+        audioPlayer.PlaybackRate = (float)AppSettings.ClampPlaybackRate(model.Settings.AudioPlaybackRate);
         UpdateAudioSpeedButton();
+        SizeChanged += (_, _) => ClampSidebarToWindowWidth();
+        AudioReplayBar.SizeChanged += (_, _) => UpdateAudioBarCompactLayout();
         FocusHistory.Open = OpenHighlight;
         SpeechTimeline.Locate = LocateTurn;
         PropertyChangedEventManager.AddHandler(L.Instance, LanguageChanged, "Item[]");
@@ -153,8 +190,14 @@ public partial class MainWindow : Window
             model.Glossary.Changed -= GlossaryUpdated;
             model.NotesChanged -= OnNotesChanged;
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
+            lightboxWindow?.Close();
+            scratchpadWindow?.Close();
         };
-        Detail.SizeChanged += (_, e) => DetailHeader.MaxHeight = e.NewSize.Height * .34;
+        Detail.SizeChanged += (_, e) =>
+        {
+            DetailHeader.MaxHeight = e.NewSize.Height * .34;
+            UpdateDetailHeaderCompactLayout(e.NewSize.Width);
+        };
         Detail.IsVisibleChanged += (_, _) =>
         {
             if (Detail.IsVisible) return;
@@ -186,11 +229,17 @@ public partial class MainWindow : Window
     }
 
     private void StoreUpdated() => Dispatcher.BeginInvoke(() => RequestList(liveOnly: true));
-    private void StateUpdated() => Dispatcher.BeginInvoke(RefreshSelectedDetails);
+    private void StateUpdated() => Dispatcher.BeginInvoke(() =>
+    {
+        if (libraryClosed) return;
+        RenderSyncStatusBadge();
+        RefreshSelectedDetails();
+    });
     private void DisplaySettingsUpdated() => Dispatcher.BeginInvoke(SyncQuickTextSizeSlider);
     private void SyncUpdated() => Dispatcher.BeginInvoke(() =>
     {
         if (libraryClosed) return;
+        RenderSyncStatusBadge();
         todoBadgeDirty = true;
         if (model.Sync.Status.State == SyncState.Succeeded)
             RefreshTodoBadge();
@@ -200,6 +249,7 @@ public partial class MainWindow : Window
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
     {
         RenderThemeButton();
+        RenderSyncStatusBadge();
         notesKey = null;
         snapshotsKey = null;
         if (selected != null) ShowDetail(selected);
@@ -231,7 +281,179 @@ public partial class MainWindow : Window
         LiveBtn.Visibility = model.IsListening ? Visibility.Visible : Visibility.Collapsed;
         TranslateOn.IsChecked = model.Settings.TranslationOn;
         RenderThemeButton();
+        RenderSidebarToggleButton();
+        RenderSyncStatusBadge();
         RequestList();
+    }
+
+    internal static double ComputeEffectiveMaxSidebarWidth(double windowWidth)
+    {
+        if (!double.IsFinite(windowWidth) || windowWidth <= 0) return MaxSidebarWidth;
+        return Math.Clamp(windowWidth - 52 - 4 - 340, MinSidebarWidth, MaxSidebarWidth);
+    }
+
+    private void ClampSidebarToWindowWidth()
+    {
+        if (SidebarCol == null || sidebarCollapsed || ActualWidth <= 0) return;
+        var max = ComputeEffectiveMaxSidebarWidth(ActualWidth);
+        SidebarCol.MaxWidth = max;
+        if (SidebarCol.ActualWidth > max + 0.5 || (SidebarCol.Width.IsAbsolute && SidebarCol.Width.Value > max + 0.5))
+            SidebarCol.Width = new GridLength(max);
+    }
+
+    private void UpdateAudioBarCompactLayout()
+    {
+        if (AudioDeleteBtn == null || AudioReplayBar == null || AudioReplayBar.ActualWidth <= 0) return;
+        AudioDeleteBtn.Visibility = AudioReplayBar.ActualWidth < 540 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateDetailHeaderCompactLayout(double width)
+    {
+        if (width <= 0) return;
+        var compact = width < 520;
+        if (SpeakerDisplayBox != null) SpeakerDisplayBox.Width = compact ? 124 : 148;
+        if (TemplateBox != null) TemplateBox.Width = compact ? 132 : 168;
+    }
+
+    private void SidebarSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (SidebarCol == null || sidebarCollapsed) return;
+        var current = SidebarCol.ActualWidth > 0 ? SidebarCol.ActualWidth : SidebarCol.Width.Value;
+        savedSidebarWidth = AppSettings.ClampSidebarWidth(current);
+        model.Settings.SidebarWidth = savedSidebarWidth;
+        model.SaveSettings();
+    }
+
+    private void SidebarToggle_Click(object sender, RoutedEventArgs e) => ToggleSidebar();
+
+    private void ToggleSidebar()
+    {
+        if (SidebarCol == null || SidebarSplitterCol == null || SidebarPanel == null || SidebarSplitter == null) return;
+        if (!sidebarCollapsed)
+        {
+            var currentWidth = SidebarCol.ActualWidth > 0
+                ? SidebarCol.ActualWidth
+                : SidebarCol.Width.IsAbsolute ? SidebarCol.Width.Value : savedSidebarWidth;
+            if (currentWidth >= MinSidebarWidth && currentWidth <= MaxSidebarWidth)
+                savedSidebarWidth = currentWidth;
+            sidebarCollapsed = true;
+            SidebarPanel.Visibility = Visibility.Collapsed;
+            SidebarCol.MinWidth = 0;
+            SidebarCol.Width = new GridLength(0);
+            SidebarSplitter.Visibility = Visibility.Collapsed;
+            SidebarSplitterCol.Width = new GridLength(0);
+        }
+        else
+        {
+            sidebarCollapsed = false;
+            var maxAllowed = ActualWidth > 0 ? ComputeEffectiveMaxSidebarWidth(ActualWidth) : MaxSidebarWidth;
+            SidebarCol.MaxWidth = maxAllowed;
+            var restore = Math.Clamp(savedSidebarWidth, MinSidebarWidth, maxAllowed);
+            SidebarCol.MinWidth = MinSidebarWidth;
+            SidebarCol.Width = new GridLength(restore);
+            SidebarPanel.Visibility = Visibility.Visible;
+            SidebarSplitterCol.Width = new GridLength(4);
+            SidebarSplitter.Visibility = Visibility.Visible;
+        }
+        model.Settings.SidebarCollapsed = sidebarCollapsed;
+        model.Settings.SidebarWidth = AppSettings.ClampSidebarWidth(savedSidebarWidth);
+        model.SaveSettings();
+        RenderSidebarToggleButton();
+    }
+
+    private void RenderSidebarToggleButton()
+    {
+        if (SidebarToggleBtn == null || SidebarToggleIcon == null) return;
+        SidebarToggleIcon.Text = sidebarCollapsed ? "\uE8A0" : "\uE89F";
+        var tip = sidebarCollapsed ? L.T("展开侧栏 (Ctrl+B)") : L.T("折叠侧栏 (Ctrl+B)");
+        SidebarToggleBtn.ToolTip = tip;
+        System.Windows.Automation.AutomationProperties.SetName(SidebarToggleBtn, tip);
+    }
+
+    private void RenderSyncStatusBadge()
+    {
+        if (SyncStatusBtn == null || SyncStatusDot == null || SyncStatusText == null) return;
+        var cfg = model.Settings.Sync;
+        var st = model.Sync.Status;
+        Brush dotBrush;
+        Brush textBrush;
+        string label;
+        string tip;
+        if (!cfg.Enabled)
+        {
+            dotBrush = Theme.Grey2;
+            textBrush = Theme.Grey;
+            label = L.T("未开启");
+            tip = L.T("云同步未开启 · 点击前往设置");
+        }
+        else if (st.State == SyncState.Syncing)
+        {
+            dotBrush = Theme.Primary;
+            textBrush = Theme.Primary;
+            label = L.T("同步中…");
+            tip = L.T("正在同步会议记录、词库与模板…");
+        }
+        else if (st.State == SyncState.Failed)
+        {
+            dotBrush = Theme.Danger;
+            textBrush = Theme.Danger;
+            label = L.T("同步失败");
+            tip = SyncText.FormatStatus(cfg, st) + "\n" + L.T("点击打开云同步设置");
+        }
+        else if (st.State == SyncState.Succeeded || st.LastSyncAt != null)
+        {
+            dotBrush = Theme.OnAir;
+            textBrush = Theme.Grey;
+            label = L.T("已同步");
+            tip = SyncText.FormatStatus(cfg, st) + "\n" + L.T("点击立即同步");
+        }
+        else
+        {
+            dotBrush = Theme.Primary;
+            textBrush = Theme.Grey;
+            label = L.T("待同步");
+            tip = SyncText.FormatStatus(cfg, st) + "\n" + L.T("点击立即同步");
+        }
+        SyncStatusDot.Fill = dotBrush;
+        SyncStatusText.Foreground = textBrush;
+        SyncStatusText.Text = label;
+        SyncStatusBtn.ToolTip = tip;
+        System.Windows.Automation.AutomationProperties.SetName(SyncStatusBtn, $"{L.T("云同步")}：{label}");
+    }
+
+    private void SyncStatus_Click(object sender, RoutedEventArgs e)
+    {
+        var cfg = model.Settings.Sync;
+        var st = model.Sync.Status;
+        if (!cfg.Enabled || st.State == SyncState.Failed)
+        {
+            ((App)Application.Current).OpenSettingsTab(4);
+            return;
+        }
+        if (st.State == SyncState.Syncing || manualSyncInFlight) return;
+        manualSyncInFlight = true;
+        _ = TriggerManualSyncAsync();
+    }
+
+    private async Task TriggerManualSyncAsync()
+    {
+        try
+        {
+            var result = await Task.Run(() => model.Sync.SyncNowAsync());
+            if (libraryClosed) return;
+            if (!result.Ok && result.Failure != SyncFailure.NotConfigured)
+                model.Say(SyncText.FailureMessage(result.Failure, model.Settings.Sync.BackendKind));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log.Debug($"sync: sidebar trigger failed ({ex.GetType().Name})");
+        }
+        finally
+        {
+            manualSyncInFlight = false;
+            if (!libraryClosed) RenderSyncStatusBadge();
+        }
     }
 
     private void RenderThemeButton()
@@ -282,9 +504,36 @@ public partial class MainWindow : Window
         Native.SetMeetingMode(this, true);
         LibraryBody.Visibility = Visibility.Collapsed;
         LiveHost.Visibility = Visibility.Visible;
+        UpdateNavHighlight();
         if (ready) panel.ShowReady();
         else panel.ShowMeeting();
         return panel;
+    }
+
+    private void UpdateNavHighlight()
+    {
+        if (RecordsBtn != null)
+            RecordsBtn.Foreground = LibraryBody.Visibility == Visibility.Visible ? Theme.Primary : Theme.Grey;
+        if (FollowupBtn != null)
+            FollowupBtn.Foreground = Followup.Visibility == Visibility.Visible ? Theme.Primary : Theme.Grey;
+    }
+
+    internal void LeaveFollowup()
+    {
+        if (followupReturnToLive)
+        {
+            followupReturnToLive = false;
+            if (Followup.Visibility == Visibility.Visible) Followup.Leave();
+            ShowMeetingPanel(ready: !model.IsListening);
+            return;
+        }
+        ShowLibrary();
+    }
+
+    private void Records_Click(object sender, RoutedEventArgs e)
+    {
+        followupReturnToLive = false;
+        ShowLibrary();
     }
 
     internal void RefreshCapture()
@@ -310,6 +559,7 @@ public partial class MainWindow : Window
             // Restore sharing only after the live content has left the screen.
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, RefreshCapture);
         }
+        UpdateNavHighlight();
         if (becameVisible && LibraryBody.Visibility == Visibility.Visible && detailDirty)
         {
             detailDirty = false;
@@ -320,12 +570,14 @@ public partial class MainWindow : Window
     private void Followup_Click(object sender, RoutedEventArgs e)
     {
         if (Followup.IsVisible) return;
+        followupReturnToLive = LiveHost.IsVisible;
         var id = LiveHost.IsVisible ? MeetingPanel?.DisplayedSessionId ?? model.LiveSessionId : ActiveId;
         ShowLibrary();
         if (audioPlayer.IsPlaying) audioPlayer.Pause();
         RecordPreview.Clear();
         LibraryBody.Visibility = Visibility.Collapsed;
         Followup.Show(this, model, source, id, id == null ? null : GroupFor(id));
+        UpdateNavHighlight();
     }
 
     internal bool OpenSavedHighlight(SavedHighlight star)
@@ -369,10 +621,20 @@ public partial class MainWindow : Window
                 liveRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(liveSession), liveSession.Lines.Count);
                 if (LibraryBody.Visibility != Visibility.Visible)
                 {
-                    if (selected != null && !IsChat(selected)) detailDirty = true;
+                    if (selected == liveId && !IsChat(selected)) detailDirty = true;
                     return;
                 }
-                if (selected != null && !IsChat(selected)) ShowDetail(selected);
+                // Gate RefreshList(liveOnly) so historical meetings are never re-rendered every second,
+                // and skip live detail refresh when neither EditVersion nor LineCount changed.
+                var liveSummary = model.Store.GetSummary(liveId);
+                if (selected == liveId && !IsChat(selected) && liveSummary != null &&
+                    (liveId != lastLiveDetailSessionId || liveSummary.EditVersion != lastLiveDetailVersion || liveSummary.LineCount != lastLiveDetailLineCount))
+                {
+                    lastLiveDetailSessionId = liveId;
+                    lastLiveDetailVersion = liveSummary.EditVersion;
+                    lastLiveDetailLineCount = liveSummary.LineCount;
+                    ShowDetail(liveId);
+                }
                 return;
             }
         }
@@ -779,9 +1041,21 @@ public partial class MainWindow : Window
     private void RefreshTodoBadge()
     {
         todoBadgeDirty = false;
-        var pending = TodoCenter.CountPendingUnified(model.Store, new ResearchBook(Paths.Roaming));
-        TodoBadge.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (pending > 0) TodoBadgeText.Text = pending > 99 ? "99+" : pending.ToString();
+        var ver = Interlocked.Increment(ref todoBadgeVersion);
+        var store = model.Store;
+        var roaming = Paths.Roaming;
+        _ = Task.Run(() =>
+        {
+            int pending;
+            try { pending = TodoCenter.CountPendingUnified(store, new ResearchBook(roaming)); }
+            catch { return; }
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (libraryClosed || ver != Volatile.Read(ref todoBadgeVersion)) return;
+                TodoBadge.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (pending > 0) TodoBadgeText.Text = pending > 99 ? "99+" : pending.ToString();
+            });
+        });
     }
 
     private void AskMeeting_Click(object sender, RoutedEventArgs e)
@@ -1505,6 +1779,7 @@ public partial class MainWindow : Window
         {
             ("Word 文档 (.docx)", "docx"),
             ("Markdown (.md)", "md"),
+            ("Markdown 与附件 (.zip)", "md-bundle"),
             ("文本 (.txt)", "txt"),
             ("双语字幕 (.srt)", "srt-bilingual"),
             ("原文字幕 (.srt)", "srt-source"),
@@ -1529,6 +1804,7 @@ public partial class MainWindow : Window
         {
             "docx" => (".docx", L.T("Word 文档 (.docx)")),
             "md" => (".md", "Markdown (.md)"),
+            "md-bundle" => (".zip", L.T("Markdown 与附件 (.zip)")),
             "srt-bilingual" => (".srt", L.T("双语字幕 (.srt)")),
             "srt-source" => (".srt", L.T("原文字幕 (.srt)")),
             "vtt-bilingual" => (".vtt", L.T("双语字幕 (.vtt)")),
@@ -1544,6 +1820,10 @@ public partial class MainWindow : Window
             {
                 case "docx":
                     File.WriteAllBytes(temporary, WordExport.Create(s, model.Settings.SpeakerDisplay));
+                    break;
+                case "md-bundle":
+                    using (var fs = File.Create(temporary))
+                        TranscriptExport.WriteMarkdown(fs, s, model.Store.SessionFolder(s.Id), model.Settings.SpeakerDisplay, model.Store.Videos(s.Id), bundle: true);
                     break;
                 case "srt-bilingual":
                     File.WriteAllText(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, model.Settings.SpeakerDisplay), utf8NoBom);
@@ -1561,7 +1841,7 @@ public partial class MainWindow : Window
             File.Move(temporary, dlg.FileName, overwrite: true);
             Native.Open(Path.GetDirectoryName(dlg.FileName)!);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
         {
             Log.Debug($"export: failed {error.GetType().Name}");
             Dialog.Confirm(this, L.T("导出失败"), L.T("请检查文件是否正被占用，以及保存位置是否可写。"), L.T("确定"));
@@ -1738,6 +2018,7 @@ public partial class MainWindow : Window
         SnapshotsStrip.Children.Clear();
         SnapshotsCard.Visibility = Visibility.Visible;
         SnapshotsCountText.Text = L.F("{0} 张截图", ordered.Count);
+        var lightboxItems = new List<SnapshotLightboxItem>();
 
         foreach (var (snap, imgPath, exists, mtime, bmp) in loaded)
         {
@@ -1756,15 +2037,17 @@ public partial class MainWindow : Window
             };
             var stack = new StackPanel();
 
-            var capturedPath = imgPath;
             var capturedTime = NotesPrompt.ClockAt(localStart, snap.T);
+            var itemIndex = lightboxItems.Count;
+            if (bmp != null)
+                lightboxItems.Add(new SnapshotLightboxItem(imgPath, capturedTime, snap.Caption));
             var thumbBorder = new Border
             {
                 Height = 104,
                 CornerRadius = new CornerRadius(7),
                 ClipToBounds = true,
                 Cursor = bmp != null ? Cursors.Hand : Cursors.Arrow,
-                Background = bmp != null ? System.Windows.Media.Brushes.Black : Theme.SurfaceAlt,
+                Background = bmp != null ? Theme.InkStrong : Theme.SurfaceAlt,
                 Child = bmp != null
                     ? new Image { Source = bmp, Stretch = System.Windows.Media.Stretch.UniformToFill }
                     : new TextBlock
@@ -1778,7 +2061,7 @@ public partial class MainWindow : Window
                 ToolTip = bmp != null ? L.T("点击查看大图") : L.T("截图文件已损坏或暂不可读取"),
             };
             if (bmp != null)
-                thumbBorder.MouseLeftButtonUp += (_, _) => ShowImageLightbox(capturedPath, capturedTime, snap.Caption);
+                thumbBorder.MouseLeftButtonUp += (_, _) => ShowImageLightbox(lightboxItems, itemIndex);
             stack.Children.Add(thumbBorder);
 
             var meta = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
@@ -1853,60 +2136,64 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowImageLightbox(string imagePath, string clock, string? caption)
+    private void ShowImageLightbox(IReadOnlyList<SnapshotLightboxItem> items, int startIndex)
     {
-        if (!File.Exists(imagePath)) return;
-        var full = TryDecodeImage(imagePath);
-        if (full == null)
+        if (items.Count == 0) return;
+        if (lightboxWindow != null)
         {
-            model.Say(L.T("截图文件已损坏或暂不可读取"));
+            lightboxWindow.ShowItems(items, startIndex);
+            if (!lightboxWindow.IsVisible) lightboxWindow.Show();
+            lightboxWindow.Activate();
             return;
         }
-
-        var win = new Window
+        var win = new SnapshotLightboxWindow(items, startIndex, path => TryDecodeImage(path), model.Say)
         {
             Owner = this,
-            Title = $"{L.T("会议截图")} · {clock}",
-            Width = Math.Min(1100, SystemParameters.WorkArea.Width * 0.85),
-            Height = Math.Min(760, SystemParameters.WorkArea.Height * 0.85),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x16, 0x18, 0x22)),
         };
-        var dock = new DockPanel();
-        if (!string.IsNullOrWhiteSpace(caption))
+        lightboxWindow = win;
+        win.Closed += (_, _) =>
         {
-            var capBar = new Border
-            {
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1F, 0x22, 0x33)),
-                Padding = new Thickness(18, 12, 18, 12),
-                Child = new TextBlock
-                {
-                    Text = caption,
-                    Foreground = System.Windows.Media.Brushes.White,
-                    FontSize = 13,
-                    TextWrapping = TextWrapping.Wrap,
-                },
-            };
-            DockPanel.SetDock(capBar, Dock.Bottom);
-            dock.Children.Add(capBar);
-        }
-        dock.Children.Add(new Image { Source = full, Stretch = System.Windows.Media.Stretch.Uniform, Margin = new Thickness(14) });
-        win.Content = dock;
-        win.KeyDown += (_, e) => { if (e.Key == Key.Escape) win.Close(); };
-        win.ShowDialog();
+            if (ReferenceEquals(lightboxWindow, win))
+                lightboxWindow = null;
+        };
+        win.Show();
     }
 
     private void ExpandNotes_Click(object sender, RoutedEventArgs e)
     {
         if (selected is not { } id || model.Store.Snapshot(id) is not { } s) return;
-        new ScratchpadWindow(s, text =>
+        if (scratchpadWindow != null)
+        {
+            if (scratchpadSessionId == id)
+            {
+                if (!scratchpadWindow.IsVisible) scratchpadWindow.Show();
+                scratchpadWindow.Activate();
+                return;
+            }
+            scratchpadWindow.Close();
+        }
+        var win = new ScratchpadWindow(s, text =>
         {
             model.Store.SetUserNotes(id, text);
-            UserNotesBox.Text = text ?? "";
-            UserNotesPlaceholder.Visibility = string.IsNullOrEmpty(UserNotesBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-            UserNotesSavedHint.Foreground = Theme.OnAir;
-            UserNotesSavedHint.Text = L.T("✓ 已保存");
-        }) { Owner = this }.ShowDialog();
+            if (selected == id)
+            {
+                UserNotesBox.Text = text ?? "";
+                UserNotesPlaceholder.Visibility = string.IsNullOrEmpty(UserNotesBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                UserNotesSavedHint.Foreground = Theme.OnAir;
+                UserNotesSavedHint.Text = L.T("✓ 已保存");
+            }
+        }) { Owner = this };
+        scratchpadWindow = win;
+        scratchpadSessionId = id;
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(scratchpadWindow, win))
+            {
+                scratchpadWindow = null;
+                scratchpadSessionId = null;
+            }
+        };
+        win.Show();
     }
 
     private void RenderAudioSection(Session session)
@@ -2348,6 +2635,8 @@ public partial class MainWindow : Window
         }
         var next = idx >= 0 ? speeds[(idx + 1) % speeds.Length] : 1.0f;
         audioPlayer.PlaybackRate = next;
+        model.Settings.AudioPlaybackRate = AppSettings.ClampPlaybackRate(next);
+        model.SaveSettings();
         UpdateAudioSpeedButton();
     }
 
@@ -2480,13 +2769,26 @@ public partial class MainWindow : Window
 
         if ((mods & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.Control)
         {
+            if (key == Key.B && mods == ModifierKeys.Control)
+            {
+                ToggleSidebar();
+                e.Handled = true;
+                return;
+            }
             if (key == Key.F && mods == ModifierKeys.Control)
             {
+                if (LiveHost.Visibility == Visibility.Visible)
+                {
+                    MeetingPanel?.OpenLiveSearch();
+                    e.Handled = true;
+                    return;
+                }
                 if (LibraryBody.Visibility != Visibility.Visible) return;
                 if (Detail.IsVisible)
                     OpenInMeetingSearch();
                 else
                 {
+                    if (sidebarCollapsed) ToggleSidebar();
                     SearchBox.Focus();
                     SearchBox.SelectAll();
                 }
@@ -2514,11 +2816,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (mods != ModifierKeys.None || LibraryBody.Visibility != Visibility.Visible) return;
+        if (mods != ModifierKeys.None) return;
 
         if (key == Key.Escape)
         {
             if (DropOverlay.Visibility == Visibility.Visible) HideDropOverlay();
+            if (LiveHost.Visibility == Visibility.Visible && MeetingPanel?.HandleEscape() == true)
+            {
+                e.Handled = true;
+                return;
+            }
+            if (LibraryBody.Visibility != Visibility.Visible) return;
             if (TextSizePopup.IsOpen)
             {
                 TextSizePopup.IsOpen = false;
@@ -2803,21 +3111,13 @@ public partial class MainWindow : Window
 
             if (fallbackOnly.Count > 1)
                 model.Say(L.T("所选视频格式暂不支持批量入队，请在「导入音视频」中单个导入。"));
-            OpenMediaImportWindow(fallbackOnly[0]);
+            OpenMediaImport(fallbackOnly[0]);
             return;
         }
 
         if (mediaFiles.Count > 1)
             model.Say(L.T("录音收件箱暂不可用，请在「导入音视频」中逐个导入文件。"));
-        OpenMediaImportWindow(mediaFiles[0]);
-    }
-
-    private void OpenMediaImportWindow(string? initialFile = null)
-    {
-        if (libraryClosed) return;
-        var window = new MediaImportWindow(model, initialFile: initialFile) { Owner = this };
-        if (window.ShowDialog() == true && window.ImportedId is { } id)
-            OpenSearchMeeting(id, "");
+        OpenMediaImport(mediaFiles[0]);
     }
 
     private static bool LooksLikeImageBytes(byte[] bytes, string ext)

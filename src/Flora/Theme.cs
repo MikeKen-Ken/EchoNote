@@ -29,6 +29,7 @@ public static class Theme
     public static readonly SolidColorBrush PrimarySoft = Mutable(0xEC, 0xEE, 0xFC);
     public static readonly SolidColorBrush PrimarySoftBorder = Mutable(0xD5, 0xDA, 0xFA);
     public static readonly SolidColorBrush OnAir = Mutable(0x22, 0xB0, 0x7D);
+    public static readonly SolidColorBrush OnAirBtnBg = Mutable(0x16, 0x85, 0x5E);
     public static readonly SolidColorBrush OnAirSoft = Mutable(0xED, 0xF9, 0xF3);
     public static readonly SolidColorBrush OnAirBorder = Mutable(0xCB, 0xEE, 0xDD);
     public static readonly SolidColorBrush Warn = Mutable(0xD9, 0x82, 0x2B);
@@ -61,6 +62,15 @@ public static class Theme
     public static readonly SolidColorBrush SearchHighlight = Mutable(0xFF, 0xEA, 0x79);
     public static readonly SolidColorBrush SearchHighlightText = Mutable(0x1E, 0x22, 0x35);
     public static readonly SolidColorBrush StarGold = Mutable(0xD9, 0x82, 0x2B);
+    public static readonly SolidColorBrush ScrimBg = Mutable(0x88, 0x11, 0x13, 0x20);
+
+    public static System.Windows.Media.Effects.DropShadowEffect CreateCardShadow(double blur = 24, double depth = 4, double opacity = 0.18) => new()
+    {
+        BlurRadius = blur,
+        ShadowDepth = depth,
+        Opacity = IsDark ? Math.Min(0.55, opacity * 2.1) : opacity,
+        Color = IsDark ? Color.FromRgb(0x05, 0x07, 0x0D) : Color.FromRgb(0x0D, 0x10, 0x20),
+    };
 
     public static ThemeMode Mode { get; private set; } = ThemeMode.System;
     public static bool IsDark { get; private set; }
@@ -133,7 +143,7 @@ public static class Theme
         Set(Ink, dark ? C(0xE8, 0xEA, 0xF2) : C(0x1E, 0x22, 0x35));
         Set(InkStrong, dark ? C(0xFF, 0xFF, 0xFF) : C(0x11, 0x13, 0x20));
         Set(Grey, dark ? C(0x9A, 0xA0, 0xB4) : C(0x64, 0x6B, 0x80));
-        Set(Grey2, dark ? C(0x6E, 0x74, 0x88) : C(0x9A, 0xA1, 0xB2));
+        Set(Grey2, dark ? C(0x94, 0x9B, 0xB3) : C(0x9A, 0xA1, 0xB2));
         Set(Line, dark ? C(0x2E, 0x33, 0x46) : C(0xE3, 0xE6, 0xEE));
         Set(LineStrong, dark ? C(0x3D, 0x44, 0x5E) : C(0xCD, 0xD2, 0xDE));
 
@@ -142,6 +152,7 @@ public static class Theme
         Set(PrimarySoft, dark ? C(0x25, 0x2B, 0x4A) : C(0xEC, 0xEE, 0xFC));
         Set(PrimarySoftBorder, dark ? C(0x3A, 0x43, 0x70) : C(0xD5, 0xDA, 0xFA));
         Set(OnAir, dark ? C(0x25, 0xC1, 0x8A) : C(0x22, 0xB0, 0x7D));
+        Set(OnAirBtnBg, dark ? C(0x16, 0x84, 0x5D) : C(0x16, 0x85, 0x5E));
         Set(OnAirSoft, dark ? C(0x1B, 0x33, 0x2B) : C(0xED, 0xF9, 0xF3));
         Set(OnAirBorder, dark ? C(0x2D, 0x58, 0x49) : C(0xCB, 0xEE, 0xDD));
         Set(Warn, dark ? C(0xE6, 0xA2, 0x3C) : C(0xD9, 0x82, 0x2B));
@@ -159,7 +170,7 @@ public static class Theme
         Set(NightRaised, dark ? C(0x25, 0x29, 0x39) : C(0xF0, 0xF1, 0xF6));
         Set(NightText, dark ? C(0xE8, 0xEA, 0xF2) : C(0x1E, 0x22, 0x35));
         Set(NightMuted, dark ? C(0x8E, 0x94, 0xA8) : C(0x64, 0x6B, 0x80));
-        Set(NightFaint, dark ? C(0x6E, 0x74, 0x88) : C(0x9A, 0xA1, 0xB2));
+        Set(NightFaint, dark ? C(0x94, 0x9B, 0xB3) : C(0x9A, 0xA1, 0xB2));
         Set(NightBorder, dark ? C(0x2E, 0x33, 0x46) : C(0xE3, 0xE6, 0xEE));
         Set(NightHover, dark ? C(0x2C, 0x31, 0x48) : C(0xEC, 0xEE, 0xF5));
         Set(NightPressed, dark ? C(0x35, 0x3B, 0x55) : C(0xE2, 0xE5, 0xF0));
@@ -173,6 +184,7 @@ public static class Theme
         Set(SearchHighlight, dark ? C(0x9C, 0x7B, 0x1E) : C(0xFF, 0xEA, 0x79));
         Set(SearchHighlightText, dark ? C(0xFF, 0xFF, 0xFF) : C(0x1E, 0x22, 0x35));
         Set(StarGold, dark ? C(0xF5, 0xBF, 0x4F) : C(0xD9, 0x82, 0x2B));
+        Set(ScrimBg, dark ? Color.FromArgb(0xB8, 0x0B, 0x0D, 0x16) : Color.FromArgb(0x88, 0x11, 0x13, 0x20));
 
         if (Application.Current is { } app)
         {
@@ -197,6 +209,7 @@ public static class Theme
             Put("PrimarySoft", PrimarySoft);
             Put("PrimarySoftBorder", PrimarySoftBorder);
             Put("OnAir", OnAir);
+            Put("OnAirBtnBg", OnAirBtnBg);
             Put("OnAirSoft", OnAirSoft);
             Put("OnAirBorder", OnAirBorder);
             Put("Warn", Warn);
@@ -222,6 +235,7 @@ public static class Theme
             Put("NightScrollThumb", NightScrollThumb);
             Put("SwitchTrackOff", SwitchTrackOff);
             Put("FocusRing", FocusRing);
+            Put("ScrimBg", ScrimBg);
 
             foreach (Window w in app.Windows) Native.SetDarkTitleBar(w, dark);
         }

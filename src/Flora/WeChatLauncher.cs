@@ -67,9 +67,9 @@ public partial class WeChatWindow
                 Process.Start(start)?.Dispose();
                 lastOpen = DateTime.UtcNow;
             }
-            else MessageBox.Show(this, L.T("程序已在运行，请查看系统托盘。"));
+            else Dialog.Info(this, Title, L.T("程序已在运行，请查看系统托盘。"));
         }
-        catch { if (!closed) MessageBox.Show(this, L.T("无法打开程序，请重新选择。")); }
+        catch { if (!closed) Dialog.Warn(this, Title, L.T("无法打开程序，请重新选择。")); }
         finally { Launch.IsEnabled = Change.IsEnabled = true; }
     }
 
@@ -81,10 +81,10 @@ public partial class WeChatWindow
         {
             if (tool.Associated)
             {
-                var answer = MessageBox.Show(this, L.T("解除程序关联？选择否可更换程序。"),
-                    Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
-                if (answer == MessageBoxResult.Cancel || closed) return;
-                if (answer == MessageBoxResult.Yes)
+                var answer = Dialog.Choose(this, Title, L.T("解除当前程序关联，或直接更换导出程序？"),
+                    L.T("解除关联"), L.T("更换程序"), primaryDanger: true);
+                if (answer == null || closed) return;
+                if (answer == true)
                 {
                     tool.Unbind();
                     lastOpen = default;
@@ -93,7 +93,7 @@ public partial class WeChatWindow
             }
             if (await PickProgram()) lastOpen = default;
         }
-        catch { if (!closed) MessageBox.Show(this, L.T("无法打开程序，请重新选择。")); }
+        catch { if (!closed) Dialog.Warn(this, Title, L.T("无法打开程序，请重新选择。")); }
         finally { Launch.IsEnabled = Change.IsEnabled = true; }
     }
 }

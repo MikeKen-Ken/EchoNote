@@ -14,6 +14,12 @@ public static class QwenImport
 {
     private static readonly SemaphoreSlim Slot = new(1, 1);
 
+    public static bool IsAvailable()
+    {
+        try { _ = QwenInstallation.Discover(); return true; }
+        catch (InvalidOperationException) { return false; }
+    }
+
     public static async Task<Session> Recognize(string file, ModelStore models, IProgress<double>? progress,
         CancellationToken token, string? saveAudioWavPath = null, Action<string>? stage = null,
         bool distinguishVoices = false, Action? speakersUnavailable = null)

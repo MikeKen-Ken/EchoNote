@@ -529,7 +529,9 @@ public sealed partial class AppModel
     {
         Meeting?.Stop();
         StateChanged?.Invoke();
-        Sync.RequestAutoSync(4000);
+        // When post-meeting speaker redo is enabled, defer cloud auto-sync so we upload the refined record once.
+        var delayMs = Meeting?.IsRedoing == true ? 25000 : 4000;
+        Sync.RequestAutoSync(delayMs);
     }
 
     public void SetPaused(bool paused) => Meeting?.SetPaused(paused);
@@ -739,6 +741,9 @@ public sealed partial class AppModel
                 try
                 {
                     ct.ThrowIfCancellationRequested();
+                    // Yield to active live meeting traffic so background bulk retranslation doesn't starve the AI pacing gate.
+                    while (IsListening && !ct.IsCancellationRequested)
+                        await Task.Delay(250, ct);
                     var dst = await Translator.Translate(item.Src, item.SrcLang, item.DstLang, TranslationService.Kind.Sentence);
                     if (dst == null || ct.IsCancellationRequested) return;
                     Store.Mutate(sessionId, s =>

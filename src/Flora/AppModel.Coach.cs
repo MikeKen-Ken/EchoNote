@@ -36,7 +36,15 @@ public sealed partial class AppModel
     }
 
     private string? contextGroup;
+    private ProjectNote[]? pendingCoachBackground;
     private void MemoryChanged() => Ui(coach.RecheckContext);
+
+    internal void SetPendingCoachBackground(ProjectNote[]? background)
+    {
+        pendingCoachBackground = background is { Length: > 0 }
+            ? background.Take(ProjectContext.Limit).ToArray()
+            : null;
+    }
 
     private void BeginCoach(string? resumeId)
     {
@@ -50,6 +58,7 @@ public sealed partial class AppModel
     {
         endingCoach = true;
         checkAutoCoach = false;
+        pendingCoachBackground = null;
         priorLines = null;
         shownTarget = null;
         coach.Context(null, false, null, "", false);
@@ -70,12 +79,14 @@ public sealed partial class AppModel
         if (checkAutoCoach)
         {
             checkAutoCoach = false;
+            var bg = pendingCoachBackground;
+            pendingCoachBackground = null;
             if (shownTarget != null && Settings.AutoCoachCumulative && Settings.AutoCoachTarget == shownTarget &&
                 coach.View.State == CoachState.Off)
             {
                 roomMic = Settings.AutoCoachRoom;
-                contextGroup = null;
-                coach.Enable();
+                contextGroup = bg?.FirstOrDefault()?.GroupId;
+                coach.Enable(bg);
             }
         }
         ObserveCoach();

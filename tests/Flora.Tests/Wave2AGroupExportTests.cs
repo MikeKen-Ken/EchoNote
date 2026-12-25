@@ -272,7 +272,7 @@ public sealed class Wave2AGroupExportTests : IDisposable
         Assert.Contains("model.TryAutoExportAsync(handledId, quiet: true)", inbox);
 
         var main = File.ReadAllText(Path.Combine(floraDir, "MainWindow.xaml.cs"));
-        Assert.Contains("TodoCenter.CountPendingUnified(model.Store, new ResearchBook(Paths.Roaming))", main);
+        Assert.Contains("TodoCenter.CountPendingUnified(store, new ResearchBook(roaming))", main);
         var saveTitleIdx = main.IndexOf("private void SaveTitle()", StringComparison.Ordinal);
         Assert.True(saveTitleIdx > 0);
         var saveTitleSnippet = main.Substring(saveTitleIdx, Math.Min(400, main.Length - saveTitleIdx));

@@ -6,6 +6,9 @@ namespace Flora.App;
 
 public partial class MainWindow
 {
+    private ConversationTimelineWindow? timelineWindow;
+    private string? timelineActiveId;
+
     internal ConversationTimelineWindow? Timeline()
     {
         if (ActiveId is not { } id) return null;
@@ -13,7 +16,40 @@ public partial class MainWindow
         return new ConversationTimelineWindow(this, model, id, GroupFor(id), visible);
     }
 
-    private void Timeline_Click(object sender, RoutedEventArgs e) => Timeline()?.ShowDialog();
+    private void Timeline_Click(object sender, RoutedEventArgs e)
+    {
+        if (libraryClosed) return;
+        var activeId = ActiveId;
+        if (activeId == null) return;
+        if (timelineWindow is { IsLoaded: true })
+        {
+            if (string.Equals(timelineActiveId, activeId, StringComparison.Ordinal))
+            {
+                if (timelineWindow.WindowState == WindowState.Minimized) timelineWindow.WindowState = WindowState.Normal;
+                timelineWindow.Activate();
+                return;
+            }
+            if (timelineWindow.WindowState == WindowState.Minimized) timelineWindow.WindowState = WindowState.Normal;
+            timelineWindow.Close();
+            if (timelineWindow != null)
+            {
+                BringToFront(timelineWindow);
+                return;
+            }
+        }
+        if (Timeline() is not { } window) return;
+        timelineWindow = window;
+        timelineActiveId = activeId;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(timelineWindow, window))
+            {
+                timelineWindow = null;
+                timelineActiveId = null;
+            }
+        };
+        window.Show();
+    }
 }
 
 public partial class ConversationTimelineWindow : Window
@@ -24,6 +60,7 @@ public partial class ConversationTimelineWindow : Window
     private readonly string? project;
     private readonly HashSet<string> visible;
     private CancellationTokenSource? loading, pending;
+    private ProjectMemoryWindow? rememberWindow;
     private bool closed;
     private int revision;
     private ConversationLine[] lines = [];
@@ -233,7 +270,24 @@ public partial class ConversationTimelineWindow : Window
         var entry = row.Line.Entry;
         string? id = entry.Meeting != null ? model.Store.GroupOf(entry.Meeting) :
             library.ProjectForMessage(entry);
-        new ProjectMemoryWindow(model, id, entry) { Owner = this }.ShowDialog();
+        if (rememberWindow is { IsLoaded: true })
+        {
+            if (rememberWindow.WindowState == WindowState.Minimized) rememberWindow.WindowState = WindowState.Normal;
+            rememberWindow.Close();
+            if (rememberWindow != null)
+            {
+                if (rememberWindow.WindowState == WindowState.Minimized) rememberWindow.WindowState = WindowState.Normal;
+                rememberWindow.Activate();
+                return;
+            }
+        }
+        var window = new ProjectMemoryWindow(model, id, entry) { Owner = this };
+        rememberWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(rememberWindow, window)) rememberWindow = null;
+        };
+        window.Show();
     }
 
     private async void Ask_Click(object sender, RoutedEventArgs e)
@@ -247,8 +301,7 @@ public partial class ConversationTimelineWindow : Window
         var service = model.Ai.Current!;
         if (!Uri.TryCreate(service.BaseUrl, UriKind.Absolute, out var url)) { Tell("来源不可用"); return; }
         var confirm = L.F("将问题和选中的 {0} 条记录发送至 {1}（{2}）？可能产生费用。", selected.Length, url.Host, service.Model);
-        if (MessageBox.Show(this, confirm, Title, MessageBoxButton.YesNo, MessageBoxImage.Question,
-            MessageBoxResult.No) != MessageBoxResult.Yes || closed || version != revision || Target != target) return;
+        if (!Dialog.Confirm(this, Title, confirm, L.T("发送"), defaultCancel: true) || closed || version != revision || Target != target) return;
         ResetAnswer();
         version = revision;
         approved = target;

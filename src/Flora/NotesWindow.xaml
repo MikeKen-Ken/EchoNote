@@ -42,7 +42,12 @@
                 <StackPanel x:Name="HeaderLeft" Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True">
                     <Border x:Name="OnAirPill" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="8,2">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="LiveDot" Width="7" Height="7" Fill="#FF5C6C" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Ellipse x:Name="LiveDot" Width="7" Height="7" Fill="{DynamicResource Danger}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <StackPanel x:Name="LiveActivityBars" Orientation="Horizontal" VerticalAlignment="Center" Height="11" Margin="0,0,6,0" Visibility="Collapsed">
+                                <Border x:Name="LiveBar1" Width="2" Height="3" CornerRadius="1" Background="{DynamicResource NightMuted}" VerticalAlignment="Bottom" Margin="0,0,1.5,0"/>
+                                <Border x:Name="LiveBar2" Width="2" Height="4" CornerRadius="1" Background="{DynamicResource NightMuted}" VerticalAlignment="Bottom" Margin="0,0,1.5,0"/>
+                                <Border x:Name="LiveBar3" Width="2" Height="3" CornerRadius="1" Background="{DynamicResource NightMuted}" VerticalAlignment="Bottom"/>
+                            </StackPanel>
                             <TextBlock x:Name="StateText" Text="{local:Loc Key='收听中'}" Foreground="{DynamicResource NightText}" FontSize="12"/>
                         </StackPanel>
                     </Border>
@@ -129,10 +134,53 @@
                 <local:ReadingPanes x:Name="LivePanes">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="12,0,6,4">
-                            <Button x:Name="FollowLatest" Content="{local:Loc Key='回到最新'}" Visibility="Collapsed" DockPanel.Dock="Right"
-                                    Style="{StaticResource NightBtn}" Padding="7,2" FontSize="12" Click="FollowLatest_Click"/>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ToggleButton x:Name="LiveStarFilterToggle" Content="★" Width="26" Height="22" Padding="0" Margin="0,0,4,0"
+                                              Cursor="Hand" FontSize="12" ToolTip="{local:Loc Key='点击筛选所有已标星的逐字稿'}"
+                                              AutomationProperties.Name="{local:Loc Key='仅看标星'}"
+                                              Checked="LiveFilter_Changed" Unchecked="LiveFilter_Changed">
+                                    <ToggleButton.Style>
+                                        <Style TargetType="ToggleButton">
+                                            <Setter Property="Foreground" Value="{DynamicResource NightMuted}"/>
+                                            <Setter Property="Background" Value="Transparent"/>
+                                            <Setter Property="BorderBrush" Value="{DynamicResource NightBorder}"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ToggleButton">
+                                                        <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4">
+                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="b" Property="Background" Value="{DynamicResource WarnBg}"/>
+                                                                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource WarnBorder}"/>
+                                                                <Setter Property="Foreground" Value="{DynamicResource WarnText}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ToggleButton.Style>
+                                </ToggleButton>
+                                <Button x:Name="LiveSearchToggleBtn" Content="⌕" Width="26" Height="22" Padding="0" Margin="0,0,4,0"
+                                        Style="{StaticResource NightBtn}" FontSize="12.5" Click="LiveSearchToggle_Click"
+                                        ToolTip="{local:Loc Key='会内搜索 (Ctrl+F)'}" AutomationProperties.Name="{local:Loc Key='会内搜索'}"/>
+                                <Button x:Name="FollowLatest" Content="{local:Loc Key='回到最新'}" Visibility="Collapsed"
+                                        Style="{StaticResource NightBtn}" Padding="7,2" FontSize="12" Click="FollowLatest_Click"/>
+                            </StackPanel>
                             <TextBlock Text="{local:Loc Key='逐字稿'}" VerticalAlignment="Center" Foreground="{DynamicResource NightMuted}" FontWeight="SemiBold"/>
                         </DockPanel>
+                        <Border x:Name="LiveSearchBar" DockPanel.Dock="Top" Visibility="Collapsed"
+                                Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource NightBorder}" BorderThickness="1"
+                                CornerRadius="6" Padding="6,4" Margin="12,0,12,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="×" Style="{StaticResource NightBtn}" Padding="6,1" Margin="4,0,0,0"
+                                        Click="LiveSearchClose_Click" ToolTip="{local:Loc Key='关闭会内搜索 (Esc)'}" AutomationProperties.Name="{local:Loc Key='关闭会内搜索'}"/>
+                                <TextBox x:Name="LiveSearchBox" Style="{StaticResource Field}" Padding="6,3" FontSize="12"
+                                         TextChanged="LiveFilter_Changed" AutomationProperties.Name="{local:Loc Key='在本场逐字稿与纪要中搜索…'}"/>
+                            </DockPanel>
+                        </Border>
                         <Border x:Name="LivePanel" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="12,4,12,4"
                                 LayoutTransform="{StaticResource ReadingTransform}">
                             <StackPanel>
@@ -347,9 +395,23 @@
                         </Grid>
                         <TextBlock Text="{local:Loc Key='准备好了就开始'}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource NightText}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
                         <TextBlock x:Name="ReadyText" FontSize="12.5" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="300" Margin="0,8,0,10" LineHeight="20"/>
-                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="10" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,16" Visibility="Collapsed">
+                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="10" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,10" Visibility="Collapsed">
                             <TextBlock x:Name="ReadyModelText" FontSize="11.5" Foreground="{DynamicResource Primary}"/>
                         </Border>
+                        <StackPanel MaxWidth="340" HorizontalAlignment="Center" Margin="0,0,0,14">
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="{local:Loc Key='关联项目分组'}" FontSize="11.5" Foreground="{DynamicResource NightMuted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="ReadyGroupBox" MinWidth="180" Height="28" FontSize="12" SelectionChanged="ReadyGroup_Changed"
+                                          AutomationProperties.Name="{local:Loc Key='关联项目分组'}"/>
+                            </DockPanel>
+                            <Border x:Name="ReadyBriefCard" Visibility="Collapsed" Background="{DynamicResource NightRaised}"
+                                    BorderBrush="{DynamicResource NightBorder}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                <StackPanel>
+                                    <TextBlock Text="{local:Loc Key='会前简报预热'}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="ReadyBriefText" FontSize="11.5" Foreground="{DynamicResource NightText}" TextWrapping="Wrap" LineHeight="17"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                         <Button Click="Start_Click" HorizontalAlignment="Center" Cursor="Hand">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
@@ -364,7 +426,7 @@
                                             <DropShadowEffect Color="#5A5FEA" BlurRadius="18" ShadowDepth="0" Opacity="0.45"/>
                                         </Border.Effect>
                                         <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="8" Height="8" Fill="#FF6B78" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                            <Ellipse Width="8" Height="8" Fill="{DynamicResource Danger}" VerticalAlignment="Center" Margin="0,0,9,0"/>
                                             <TextBlock Text="{local:Loc Key='开始会议'}" FontSize="14.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>

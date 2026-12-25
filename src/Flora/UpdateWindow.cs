@@ -102,7 +102,7 @@ public sealed class UpdateWindow : Window
         {
             Background = Theme.Surface, CornerRadius = new CornerRadius(12), Padding = new Thickness(22, 18, 22, 20), Margin = new Thickness(16),
             BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
-            Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.18, Color = Color.FromRgb(0x0D, 0x10, 0x20) },
+            Effect = Theme.CreateCardShadow(24, 4, 0.18),
             Child = body,
         };
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };

@@ -43,7 +43,7 @@ public class WindowsUiFixesTests
         var notesCs = Read("NotesWindow.xaml.cs");
         Assert.Contains("storeRefreshTimer", notesCs);
         Assert.Contains("storeRefreshTimer.Stop()", notesCs);
-        Assert.Contains("panel.BringIndexIntoViewPublic(at);", notesCs);
+        Assert.Contains("panel.BringIndexIntoViewPublic(viewIndex);", notesCs);
         Assert.DoesNotContain("scroll.ScrollToVerticalOffset(Math.Max(0, at));", notesCs);
     }
 
@@ -103,7 +103,7 @@ public class WindowsUiFixesTests
         Assert.Contains("bmp.StreamSource = fs;", main);
         Assert.Contains("liveOnly", main);
         Assert.Contains("model.Store.Snapshot(liveId)", main);
-        Assert.Contains("if (selected != null && !IsChat(selected)) ShowDetail(selected);", main);
+        Assert.Contains("if (selected == liveId && !IsChat(selected) && liveSummary != null &&", main);
 
         var conv = Read("MainWindow.Conversations.cs");
         Assert.Contains("cachedChatRows", conv);
