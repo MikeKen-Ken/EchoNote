@@ -11,8 +11,8 @@ public partial class MainWindow
     private readonly ConversationShelf shelf = new(Paths.Roaming);
     private IReadOnlyDictionary<string, ConversationMark> marks = new Dictionary<string, ConversationMark>();
     private readonly WeChatPreference source = ((App)Application.Current).SearchPreference;
-    private readonly DispatcherTimer chatPoll = new() { Interval = TimeSpan.FromSeconds(8) };
-    private CancellationTokenSource? readingChats;
+    private readonly WeChatSharedCache chatCache = ((App)Application.Current).WeChatCache;
+    private IDisposable? chatCacheLease;
     private WeChatFolder? chatFolder;
     private IReadOnlyDictionary<string, ChatThread> threads = new Dictionary<string, ChatThread>();
     private string? linkedFolder, chatId, tagOwner, notice;
@@ -24,7 +24,7 @@ public partial class MainWindow
     private int cachedChatOrigin = -1;
     private bool cachedChatFavorite;
     private List<(DateTime? Stamp, SessionRow Row)>? cachedChatRows;
-    internal Task ConversationsReady { get; private set; } = Task.CompletedTask;
+    internal Task ConversationsReady => chatCache.CurrentTask;
     internal event Action? ConversationSourceChanged;
     internal bool ChatSourceAvailable => chatFolder != null;
     internal bool ChatIncomplete => chatFolder is { Limited: true } or { Skipped: > 0 } || notice != null;
@@ -40,22 +40,23 @@ public partial class MainWindow
     private void SetupConversations()
     {
         ReadMarks();
-        source.Changed += BindingChanged;
-        chatPoll.Tick += CheckFolder;
-        chatPoll.Start();
+        chatCache.Updated += OnSharedWeChatUpdated;
+        chatCacheLease = chatCache.Attach();
         Closed += (_, _) =>
         {
             libraryClosed = true;
-            chatPoll.Stop();
-            chatPoll.Tick -= CheckFolder;
-            source.Changed -= BindingChanged;
-            readingChats?.Cancel();
+            chatCache.Updated -= OnSharedWeChatUpdated;
+            chatCacheLease?.Dispose();
+            chatCacheLease = null;
             chatFolder = null;
-            threads = new Dictionary<string, ChatThread>();
+            threads = WeChatSharedState.EmptyThreads;
             ChatRows.ItemsSource = null;
             ConversationSourceChanged?.Invoke();
         };
-        ConversationsReady = ScanChats();
+        var current = chatCache.Current;
+        if (current.FolderPath != null || current.Folder != null || current.ReadFailed)
+            ApplySharedWeChatState(current);
+        _ = chatCache.EnsureLoadedAsync();
     }
 
     private void ReadMarks()
@@ -64,18 +65,37 @@ public partial class MainWindow
         catch { marksFailed = true; }
     }
 
-    private void BindingChanged()
+    private void OnSharedWeChatUpdated(WeChatSharedState state)
     {
         if (libraryClosed) return;
-        readingChats?.Cancel();
-        linkedFolder = null;
-        ReplaceChats(null, new Dictionary<string, ChatThread>());
-        ConversationsReady = ScanChats();
+        ApplySharedWeChatState(state);
     }
 
-    private void CheckFolder(object? sender, EventArgs e)
+    private void ApplySharedWeChatState(WeChatSharedState state)
     {
-        if (readingChats == null && !libraryClosed) ConversationsReady = ScanChats();
+        linkedFolder = state.FolderPath;
+        if (state.ReadFailed)
+        {
+            notice = "微信目录暂不可用，将自动重试。";
+            if (chatFolder != null || threads.Count > 0)
+                ReplaceChats(null, WeChatSharedState.EmptyThreads);
+            ShowNotice();
+            return;
+        }
+        if (state.Folder == null)
+        {
+            notice = null;
+            if (chatFolder != null || threads.Count > 0)
+                ReplaceChats(null, WeChatSharedState.EmptyThreads);
+            ShowNotice();
+            return;
+        }
+        notice = state.Folder.Limited || state.Folder.Skipped > 0
+            ? "部分微信文件未读取，请在「微信来源」中检查。"
+            : null;
+        if (!ReferenceEquals(chatFolder, state.Folder) || !ReferenceEquals(threads, state.Threads))
+            ReplaceChats(state.Folder, state.Threads);
+        ShowNotice();
     }
 
     private void ReplaceChats(WeChatFolder? folder, IReadOnlyDictionary<string, ChatThread> list)
@@ -86,42 +106,6 @@ public partial class MainWindow
         treeDirty = true;
         ConversationSourceChanged?.Invoke();
         RefreshList();
-    }
-
-    private async Task ScanChats()
-    {
-        using var run = readingChats = new CancellationTokenSource();
-        try
-        {
-            var folder = source.Load();
-            if (folder != linkedFolder)
-            {
-                linkedFolder = folder;
-                if (chatFolder != null) ReplaceChats(null, new Dictionary<string, ChatThread>());
-            }
-            if (folder == null) { notice = null; ShowNotice(); return; }
-            var previous = chatFolder;
-            var token = run.Token;
-            var result = await Task.Run(() =>
-            {
-                var scan = WeChatFolder.Scan(folder, previous, token);
-                var grouped = scan == previous ? null : ChatThread.Build(scan.Messages, token);
-                return (scan, grouped);
-            }, token);
-            if (libraryClosed || run.IsCancellationRequested || run != readingChats) return;
-            notice = result.scan.Limited || result.scan.Skipped > 0 ? "部分微信文件未读取，请在「微信来源」中检查。" : null;
-            if (result.grouped != null) ReplaceChats(result.scan, result.grouped);
-            ShowNotice();
-        }
-        catch (OperationCanceledException) when (run.IsCancellationRequested) { }
-        catch (Exception e) when (WeChatFolder.ReadError(e))
-        {
-            if (libraryClosed || run != readingChats || run.IsCancellationRequested) return;
-            notice = "微信目录暂不可用，将自动重试。";
-            if (chatFolder != null) ReplaceChats(null, new Dictionary<string, ChatThread>());
-            ShowNotice();
-        }
-        finally { if (readingChats == run) readingChats = null; }
     }
 
     private void ShowNotice(string? error = null)
@@ -263,7 +247,7 @@ public partial class MainWindow
     {
         if (ActiveId is not { } id || id == model.Store.LiveId) return;
         if (IsChat(id)) SaveMark(id, Mark(id) with { Archived = !Archived(id) });
-        else LibraryAction(() => { model.Store.SetArchived(id, !Archived(id)); treeDirty = true; RefreshList(); });
+        else LibraryAction(() => { model.Store.SetArchived(id, !Archived(id)); todoBadgeDirty = true; treeDirty = true; RefreshList(); });
     }
 
     private void Tags_Click(object sender, RoutedEventArgs e)
@@ -335,6 +319,10 @@ public partial class MainWindow
     {
         if (TitleBox.IsKeyboardFocused || UserNotesBox.IsKeyboardFocused) SearchBox.Focus();
         selected = null;
+        detailDirty = false;
+        snapshotsLoadVersion++;
+        snapshotsKey = null;
+        snapshotsSessionId = null;
         FocusHistory.ShowFor(model.Store, null);
         SpeechTimeline.Show(null, lines);
         ApplyAudioPath(null);

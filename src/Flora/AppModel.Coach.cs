@@ -105,7 +105,7 @@ public sealed partial class AppModel
         Settings.AutoCoachTarget = target;
         Settings.AutoCoachCumulative = target != null;
         Settings.AutoCoachRoom = room;
-        if (Settings.TrySave()) return true;
+        if (TrySaveSettingsNowCore()) return true;
         (Settings.AutoCoachTarget, Settings.AutoCoachRoom, Settings.AutoCoachCumulative) = previous;
         Say(Flora.Localization.L.T("无法保存设置，请检查磁盘空间和权限。"));
         return false;

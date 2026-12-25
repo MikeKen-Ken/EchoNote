@@ -142,7 +142,7 @@
                             </StackPanel>
                         </Border>
                         <Grid>
-                            <ItemsControl x:Name="LinesList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Standard"
+                            <ItemsControl x:Name="LinesList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                           VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
                                 <ItemsControl.Template>
                                     <ControlTemplate TargetType="ItemsControl">

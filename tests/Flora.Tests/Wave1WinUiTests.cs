@@ -1,0 +1,247 @@
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace Flora.Tests;
+
+public class Wave1WinUiTests
+{
+    private static string FloraDir()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            var project = Path.Combine(dir.FullName, "src", "Flora");
+            if (File.Exists(Path.Combine(project, "Flora.csproj"))) return project;
+        }
+        throw new DirectoryNotFoundException("Cannot locate src/Flora in the checkout.");
+    }
+
+    private static string Read(string fileName) => File.ReadAllText(Path.Combine(FloraDir(), fileName));
+
+    [Fact]
+    public void MainWindowGatesTodoBadgeHiddenDetailsComboBoxesAndAsyncSnapshots()
+    {
+        var main = Read("MainWindow.xaml.cs");
+        var lib = Read("MainWindow.Library.cs");
+        var conv = Read("MainWindow.Conversations.cs");
+        var todo = Read("TodoCenterWindow.cs");
+
+        // RefreshList must not call RefreshTodoBadge unconditionally before the liveOnly fast path.
+        var refreshListMatch = Regex.Match(main, @"(?s)private void RefreshList\(string\? targetId = null\)\s*\{(?<body>.*?)var rows = ConversationRows\(q\);");
+        Assert.True(refreshListMatch.Success, "Could not locate RefreshList preamble.");
+        var body = refreshListMatch.Groups["body"].Value;
+        var liveOnlyIndex = body.IndexOf("if (liveOnly", StringComparison.Ordinal);
+        var todoBadgeIndex = body.IndexOf("RefreshTodoBadge(", StringComparison.Ordinal);
+        Assert.True(liveOnlyIndex >= 0, "liveOnly fast path missing.");
+        Assert.True(todoBadgeIndex > liveOnlyIndex, "RefreshTodoBadge must only run after the liveOnly fast path when dirty.");
+        Assert.Contains("if (todoBadgeDirty) RefreshTodoBadge();", body);
+
+        // Hidden detail gating when LibraryBody is not visible, with RefreshSelectedDetails fallback on ShowLibrary.
+        Assert.Contains("if (LibraryBody.Visibility != Visibility.Visible)", main);
+        Assert.Contains("detailDirty = true;", main);
+        Assert.Contains("if (becameVisible && LibraryBody.Visibility == Visibility.Visible && detailDirty)", main);
+        Assert.Contains("RefreshSelectedDetails();", main);
+        Assert.Contains("if (LibraryBody.Visibility != Visibility.Visible)", lib);
+
+        // Dirty flags raised on notes change, archive, delete, merge, manual todo toggle, and immediate badge update on sync success.
+        Assert.Contains("todoBadgeDirty = true;", main);
+        Assert.Contains("model.Sync.Status.State == SyncState.Succeeded", main);
+        Assert.Contains("todoBadgeDirty = true;", lib);
+        Assert.Contains("todoBadgeDirty = true;", conv);
+        Assert.Contains("internal event Action? TodoToggled;", todo);
+        Assert.Contains("TodoToggled?.Invoke();", todo);
+        Assert.Contains("win.TodoToggled += OnTodoToggled;", main);
+        Assert.Contains("win.TodoToggled -= OnTodoToggled;", main);
+
+        // ComboBox dirty checks avoid clearing & recreating ComboBoxItems on unchanged renders.
+        Assert.Contains("speakerDisplayBoxKey", main);
+        Assert.Contains("speakerDisplayItemsKey", main);
+        Assert.Contains("templateBoxItemsKey", main);
+        Assert.Contains("templateBoxSelectedId", main);
+
+        // RenderSnapshots short-circuits on in-memory metadata key before any disk I/O, clears stale thumbnails on session switch, and decodes off UI thread.
+        var renderSnapshotsMatch = Regex.Match(main, @"(?s)private void RenderSnapshots\(Session session\)\s*\{(?<body>.*?)\r?\n    \}");
+        Assert.True(renderSnapshotsMatch.Success);
+        var snapBody = renderSnapshotsMatch.Groups["body"].Value;
+        Assert.DoesNotContain("File.Exists", snapBody);
+        Assert.DoesNotContain("File.GetLastWriteTimeUtc", snapBody);
+        Assert.DoesNotContain("TryDecodeImage", snapBody);
+        Assert.Contains("if (nextKey == snapshotsKey) return;", snapBody);
+        Assert.Contains("snapshotsSessionId", snapBody);
+        Assert.Contains("SnapshotsStrip.Children.Clear();", snapBody);
+        Assert.Contains("LoadAndRenderSnapshotsAsync", snapBody);
+        Assert.Contains("await Task.Run(() =>", main);
+        Assert.Contains("if (libraryClosed || version != snapshotsLoadVersion || selected != sessionId) return;", main);
+    }
+
+    [Fact]
+    public void LiveMeetingPanelDefersHiddenUpdatesAndDeduplicatesNotesWithRevision()
+    {
+        var cs = Read("NotesWindow.xaml.cs");
+
+        Assert.Contains("private string? lastNotesKey;", cs);
+        Assert.Contains("private bool notesDirty;", cs);
+        Assert.Contains("private bool linesDirty;", cs);
+        Assert.Contains("IsVisibleChanged += (_, _) =>", cs);
+        Assert.Contains("model.Store.GetNotesRevision(rid)", cs);
+        Assert.Contains("if (key == lastNotesKey && NotesHost.Content != null) return;", cs);
+
+        // Both OnLine and RenderNotes must guard on !IsVisible.
+        var onLineMatch = Regex.Match(cs, @"(?s)private void OnLine\(string id\)\s*\{(?<body>.*?)\r?\n    \}");
+        Assert.True(onLineMatch.Success);
+        Assert.Contains("if (!IsVisible)", onLineMatch.Groups["body"].Value);
+        Assert.Contains("linesDirty = true;", onLineMatch.Groups["body"].Value);
+
+        var renderNotesMatch = Regex.Match(cs, @"(?s)private void RenderNotes\(\)\s*\{(?<body>.*?)\r?\n    \}");
+        Assert.True(renderNotesMatch.Success);
+        Assert.Contains("if (!IsVisible)", renderNotesMatch.Groups["body"].Value);
+        Assert.Contains("notesDirty = true;", renderNotesMatch.Groups["body"].Value);
+
+        // storeRefreshTimer.Tick sets dirty flags when hidden and updates both lines and notes when visible.
+        var tickMatch = Regex.Match(cs, @"(?s)storeRefreshTimer\.Tick \+= \(_, _\) =>\s*\{(?<body>.*?)\r?\n        \};");
+        Assert.True(tickMatch.Success);
+        var tickBody = tickMatch.Groups["body"].Value;
+        Assert.Contains("if (!IsVisible)", tickBody);
+        Assert.Contains("linesDirty = true;", tickBody);
+        Assert.Contains("notesDirty = true;", tickBody);
+        Assert.Contains("OnLine(\"\");", tickBody);
+        Assert.Contains("RenderNotes();", tickBody);
+    }
+
+    [Fact]
+    public void LinesListsUseRecyclingAndSelectableTextBatchesRenderAndUsesVisualTree()
+    {
+        XNamespace wp = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        foreach (var file in new[] { "MainWindow.xaml", "NotesWindow.xaml" })
+        {
+            var doc = XDocument.Load(Path.Combine(FloraDir(), file));
+            var linesList = doc.Descendants(wp + "ItemsControl")
+                .Single(e => (string?)e.Attribute(x + "Name") == "LinesList");
+            Assert.Equal("True", (string?)linesList.Attribute("VirtualizingPanel.IsVirtualizing"));
+            Assert.Equal("Recycling", (string?)linesList.Attribute("VirtualizingPanel.VirtualizationMode"));
+            Assert.Equal("Pixel", (string?)linesList.Attribute("VirtualizingPanel.ScrollUnit"));
+            Assert.Equal("True", (string?)linesList.Attribute("ScrollViewer.CanContentScroll"));
+        }
+
+        // MainWindow re-applies search highlights when virtualizing containers recycle, skipping DisconnectedItem and redundant empty renders.
+        var mainXaml = Read("MainWindow.xaml");
+        var mainCs = Read("MainWindow.xaml.cs");
+        Assert.Contains("DataContextChanged=\"LineBox_DataContextChanged\"", mainXaml);
+        Assert.Contains("private void LineBox_DataContextChanged(", mainCs);
+        Assert.Contains("box.DataContext is not LineVM", mainCs);
+        Assert.Contains("highlighted.Length == 0 && !box.HasHighlight", mainCs);
+
+        // SelectableText coalesces Text+Marks changes, avoids double ApplyHighlight, passes real PixelsPerDip, and walks realized visuals for ItemsControl.
+        var st = Read("SelectableText.cs");
+        Assert.Contains("ScheduleRender()", st);
+        Assert.Contains("ComputeMarksKey(", st);
+        Assert.Contains("MeasureOverride(Size constraint)", st);
+        Assert.Contains("Render(reapplyHighlight: false);", st);
+        Assert.Contains("internal bool HasHighlight", st);
+        Assert.Contains("VisualTreeHelper.GetDpi(text).PixelsPerDip", st);
+        Assert.DoesNotContain("ContainerFromItem(", st);
+        Assert.Contains("VisualDescendants(", st);
+        Assert.Contains("Selection.Select(Document.ContentStart, Document.ContentStart);", st);
+    }
+
+    [Fact]
+    public void DisplaySlidersUseDebouncedSaveAndDedicatedEventInsteadOfStateChanged()
+    {
+        var model = Read("AppModel.cs");
+        var coachModel = Read("AppModel.Coach.cs");
+        Assert.Contains("public event Action? DisplaySettingsChanged;", model);
+        Assert.Contains("public void SaveSettingsDebounced(int delayMs = 250)", model);
+        Assert.Contains("public void FlushPendingSettingsSave()", model);
+        Assert.Contains("private readonly object settingsIoGate = new();", model);
+        Assert.Contains("private bool shuttingDown;", model);
+        Assert.Contains("ui.BeginInvoke(FlushPendingSettingsSave);", model);
+        Assert.Contains("shuttingDown = true;", model);
+        Assert.Contains("timerToDispose?.Dispose();", model);
+        Assert.DoesNotContain("Settings.TrySave()", coachModel);
+
+        var setScaleMatch = Regex.Match(model, @"(?s)public void SetReadingScale\(double value\)\s*\{(?<body>.*?)\r?\n    \}");
+        Assert.True(setScaleMatch.Success);
+        Assert.Contains("SaveSettingsDebounced();", setScaleMatch.Groups["body"].Value);
+        Assert.Contains("NotifyDisplaySettingsChanged();", setScaleMatch.Groups["body"].Value);
+        Assert.DoesNotContain("SaveSettings();", setScaleMatch.Groups["body"].Value);
+
+        var app = Read("App.xaml.cs");
+        Assert.Contains("Model.DisplaySettingsChanged += ApplyOverlayOpacity;", app);
+
+        var notesCs = Read("NotesWindow.xaml.cs");
+        Assert.Contains("model.SetOverlayOpacity(", notesCs);
+        Assert.Contains("model.DisplaySettingsChanged += OnDisplaySettingsChanged;", notesCs);
+        Assert.Contains("model.DisplaySettingsChanged -= OnDisplaySettingsChanged;", notesCs);
+
+        var subCs = Read("SubtitleWindow.xaml.cs");
+        Assert.Contains("model.SetOverlayOpacity(", subCs);
+        Assert.Contains("model.DisplaySettingsChanged += onDisplaySettingsChanged;", subCs);
+        Assert.Contains("model.DisplaySettingsChanged -= onDisplaySettingsChanged;", subCs);
+
+        var subText = Read("SubtitleWindow.TextSize.cs");
+        Assert.Contains("model.SetSubtitleFontSize(", subText);
+        Assert.DoesNotContain("model.SaveSettings();", subText);
+
+        var settingsCs = Read("SettingsWindow.xaml.cs");
+        Assert.Contains("private readonly Action onDisplaySettingsChanged;", settingsCs);
+        Assert.Contains("model.DisplaySettingsChanged += onDisplaySettingsChanged;", settingsCs);
+        Assert.Contains("model.DisplaySettingsChanged -= onDisplaySettingsChanged;", settingsCs);
+        Assert.Contains("model.SetSubtitleFontSize(", settingsCs);
+        Assert.Contains("model.SetOverlayOpacity(", settingsCs);
+        Assert.DoesNotContain("model.Settings.Save();", settingsCs);
+
+        var mainCs = Read("MainWindow.xaml.cs");
+        Assert.Contains("model.DisplaySettingsChanged += DisplaySettingsUpdated;", mainCs);
+        Assert.Contains("model.DisplaySettingsChanged -= DisplaySettingsUpdated;", mainCs);
+        Assert.DoesNotContain("model.Settings.Save();", mainCs);
+    }
+
+    [Fact]
+    public void AskMeetingWindowStreamsResponsesWithThrottlingAndCancellation()
+    {
+        var cs = Read("AskMeetingWindow.cs");
+        Assert.Contains("MeetingQa.AskSessionStreamAsync(", cs);
+        Assert.Contains("MeetingQa.AskGroupStreamAsync(", cs);
+        Assert.DoesNotContain("MeetingQa.AskSessionAsync(", cs);
+        Assert.DoesNotContain("MeetingQa.AskGroupAsync(", cs);
+        Assert.Contains("private CancellationTokenSource? requestCts;", cs);
+        Assert.Contains("CancelCurrentRequest();", cs);
+        Assert.Contains("TimeSpan.FromMilliseconds(40)", cs);
+        Assert.Contains("catch (OperationCanceledException)", cs);
+        Assert.Contains("RemoveThinkingCard();", cs);
+        Assert.Contains("L.T(\"■ 停止\")", cs);
+    }
+
+    [Fact]
+    public void MainWindowAndWeChatWindowShareSingleWeChatFolderCacheAndPollingTimer()
+    {
+        var cache = Read("WeChatSharedCache.cs");
+        var app = Read("App.xaml.cs");
+        var conv = Read("MainWindow.Conversations.cs");
+        var wechat = Read("WeChatWindow.xaml.cs");
+
+        Assert.Contains("internal sealed class WeChatSharedCache : IDisposable", cache);
+        Assert.Contains("TimeSpan.FromSeconds(8)", cache);
+        Assert.Contains("WeChatFolder.Scan(", cache);
+        Assert.Contains("ChatThread.Build(", cache);
+        Assert.Contains("runTask.WaitAsync(externalCt)", cache);
+        Assert.Contains("wechat-cache: poll failed", cache);
+
+        Assert.Contains("internal WeChatSharedCache WeChatCache", app);
+        Assert.Contains("WeChatCache?.Dispose();", app);
+
+        // Neither MainWindow nor WeChatWindow should own its own 8s WeChat polling DispatcherTimer or call WeChatFolder.Scan directly.
+        Assert.DoesNotContain("WeChatFolder.Scan(", conv);
+        Assert.DoesNotContain("DispatcherTimer", conv);
+        Assert.Contains("chatCache.Attach()", conv);
+        Assert.Contains("chatCacheLease?.Dispose();", conv);
+
+        Assert.DoesNotContain("WeChatFolder.Scan(", wechat);
+        Assert.DoesNotContain("DispatcherTimer", wechat);
+        Assert.Contains("sharedCache.Attach()", wechat);
+        Assert.Contains("cacheLease?.Dispose();", wechat);
+        // Single-file preview remains independent via WeChatSnapshot.ReadExport.
+        Assert.Contains("WeChatSnapshot.ReadExport(path, token)", wechat);
+    }
+}

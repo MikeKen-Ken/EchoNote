@@ -10,12 +10,18 @@ public partial class MainWindow
 
     private void TextSizeBtn_Click(object sender, RoutedEventArgs e)
     {
+        SyncQuickTextSizeSlider();
+        TextSizePopup.IsOpen = !TextSizePopup.IsOpen;
+    }
+
+    private void SyncQuickTextSizeSlider()
+    {
+        if (QuickTextSizeSlider == null || QuickTextSizeValue == null) return;
         var pct = Math.Round(AppSettings.ClampReadingScale(model.Settings.ReadingScale) * 100);
         syncingTextSize = true;
         QuickTextSizeSlider.Value = pct;
         QuickTextSizeValue.Text = $"{pct:0}%";
         syncingTextSize = false;
-        TextSizePopup.IsOpen = !TextSizePopup.IsOpen;
     }
 
     private void QuickTextSize_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)

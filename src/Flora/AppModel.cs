@@ -78,7 +78,7 @@ public sealed partial class AppModel
         if (Templates.All(t => t.Id != Settings.DefaultTemplateId))
         {
             Settings.DefaultTemplateId = NoteTemplates.DefaultId;
-            Settings.Save();
+            SaveSettingsNowCore();
         }
         StateChanged?.Invoke();
         Sync.RequestAutoSync(5000);
@@ -94,13 +94,14 @@ public sealed partial class AppModel
             if (Templates.All(t => t.Id != Settings.DefaultTemplateId))
             {
                 Settings.DefaultTemplateId = NoteTemplates.DefaultId;
-                Settings.Save();
+                SaveSettingsNowCore();
             }
             StateChanged?.Invoke();
         });
     }
 
     public event Action? StateChanged;
+    public event Action? DisplaySettingsChanged;
     public event Action<MeetingController.Subtitle>? Subtitle;
     public event Action<string>? LineChanged;
     public event Action? NotesChanged;
@@ -111,6 +112,11 @@ public sealed partial class AppModel
     private readonly Dispatcher ui = Application.Current.Dispatcher;
     private readonly SemaphoreSlim engineGate = new(1, 1);
     private readonly CancellationTokenSource shutdownCts = new();
+    private readonly object settingsIoGate = new();
+    private readonly object settingsSaveGate = new();
+    private Timer? settingsSaveTimer;
+    private bool settingsSaveDirty;
+    private bool shuttingDown;
     private Task? loading;
     private ListenEngine? listenEngine;
     private Voiceprints? voiceprints;
@@ -348,7 +354,7 @@ public sealed partial class AppModel
             }
             Settings.UseRemoteAsr = useRemote;
             Settings.RemoteAsr = config.Clone();
-            Settings.Save();
+            SaveSettingsNowCore();
 
             if (useRemote && !Models.IsVadReady)
             {
@@ -394,7 +400,7 @@ public sealed partial class AppModel
             Settings.UseRemoteAsr = false;
             Settings.AsrModel = AsrModels.IdOf(nextModel);
             if (language != null) Settings.AsrLanguage = language;
-            Settings.Save();
+            SaveSettingsNowCore();
             if (loading != null)
             {
                 try { await loading; } catch { }
@@ -507,7 +513,7 @@ public sealed partial class AppModel
     {
         if (Settings.ListenMic == on) return;
         Settings.ListenMic = on;
-        Settings.Save();
+        SaveSettingsNowCore();
         if (micSwitch != null) micSwitch.On = on;
         Log.Debug($"listen: microphone {(on ? "on" : "off")}");
         StateChanged?.Invoke();
@@ -535,7 +541,7 @@ public sealed partial class AppModel
     {
         if (Settings.TranslationOn == on) return;
         Settings.TranslationOn = on;
-        Settings.Save();
+        SaveSettingsNowCore();
         if (on) Meeting?.TranslationResumed();
         StateChanged?.Invoke();
     }
@@ -806,7 +812,7 @@ public sealed partial class AppModel
         if (original == null) Settings.Providers.Add(draft);
         else Settings.Providers[index] = draft;
         Settings.ActiveProviderId = draft.Id;
-        if (!Settings.TrySave())
+        if (!TrySaveSettingsNowCore())
         {
             if (original == null) Settings.Providers.Remove(draft);
             else Settings.Providers[index] = original;
@@ -820,9 +826,35 @@ public sealed partial class AppModel
         return true;
     }
 
+    private void SaveSettingsNowCore()
+    {
+        lock (settingsIoGate)
+        {
+            lock (settingsSaveGate)
+            {
+                settingsSaveDirty = false;
+                settingsSaveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            Settings.Save();
+        }
+    }
+
+    internal bool TrySaveSettingsNowCore()
+    {
+        lock (settingsIoGate)
+        {
+            lock (settingsSaveGate)
+            {
+                settingsSaveDirty = false;
+                settingsSaveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            return Settings.TrySave();
+        }
+    }
+
     public void SaveSettings()
     {
-        Settings.Save();
+        SaveSettingsNowCore();
         if (micSwitch != null) micSwitch.On = Settings.ListenMic;
         // Checking the system mic asks Windows about every audio device (half a second or more): only
         // when 同声传译 or its routing changed, not for every switch flipped in settings (issue #1).
@@ -830,12 +862,79 @@ public sealed partial class AppModel
         StateChanged?.Invoke();
     }
 
-    /// Reading text size (transcript lines and notes) for every open window; saved at once.
+    /// Saves display-only settings (font size, reading scale, overlay opacity) after a short debounce
+    /// so slider drags do not hammer disk I/O or broadcast full StateChanged refreshes.
+    public void SaveSettingsDebounced(int delayMs = 250)
+    {
+        var due = Math.Max(0, delayMs);
+        lock (settingsSaveGate)
+        {
+            if (shuttingDown) return;
+            settingsSaveDirty = true;
+            settingsSaveTimer ??= new Timer(_ => OnSettingsDebounceTick(), null, Timeout.Infinite, Timeout.Infinite);
+            settingsSaveTimer.Change(due, Timeout.Infinite);
+        }
+    }
+
+    private void OnSettingsDebounceTick()
+    {
+        lock (settingsSaveGate)
+        {
+            if (shuttingDown || !settingsSaveDirty) return;
+        }
+        if (ui.HasShutdownStarted || ui.HasShutdownFinished) return;
+        try
+        {
+            ui.BeginInvoke(FlushPendingSettingsSave);
+        }
+        catch (Exception ex) when (ex is TaskCanceledException or OperationCanceledException or InvalidOperationException) { }
+    }
+
+    public void FlushPendingSettingsSave()
+    {
+        lock (settingsIoGate)
+        {
+            bool shouldSave;
+            lock (settingsSaveGate)
+            {
+                settingsSaveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                shouldSave = settingsSaveDirty;
+                settingsSaveDirty = false;
+            }
+            if (!shouldSave) return;
+            try { Settings.Save(); }
+            catch (Exception ex) { Log.Debug($"settings: debounced save failed ({ex.GetType().Name})"); }
+        }
+    }
+
+    public void NotifyDisplaySettingsChanged() => DisplaySettingsChanged?.Invoke();
+
+    /// Reading text size (transcript lines and notes) for every open window; debounced save.
     public void SetReadingScale(double value)
     {
-        Settings.ReadingScale = AppSettings.ClampReadingScale(value);
-        ReadingScale.Instance.Factor = Settings.ReadingScale;
-        SaveSettings();
+        var clamped = AppSettings.ClampReadingScale(value);
+        if (Settings.ReadingScale == clamped && ReadingScale.Instance.Factor == clamped) return;
+        Settings.ReadingScale = clamped;
+        ReadingScale.Instance.Factor = clamped;
+        SaveSettingsDebounced();
+        NotifyDisplaySettingsChanged();
+    }
+
+    public void SetOverlayOpacity(double value)
+    {
+        var clamped = AppSettings.ClampOpacity(value);
+        if (Settings.OverlayOpacity == clamped) return;
+        Settings.OverlayOpacity = clamped;
+        SaveSettingsDebounced();
+        NotifyDisplaySettingsChanged();
+    }
+
+    public void SetSubtitleFontSize(double value)
+    {
+        if (Settings.SubtitleFontSize == value) return;
+        Settings.SubtitleFontSize = value;
+        SaveSettingsDebounced();
+        NotifyDisplaySettingsChanged();
     }
 
     private (bool On, bool Route)? routedFor;
@@ -904,6 +1003,25 @@ public sealed partial class AppModel
     public void Shutdown()
     {
         shutdownCts.Cancel();
+        Timer? timerToDispose;
+        lock (settingsIoGate)
+        {
+            bool shouldSave;
+            lock (settingsSaveGate)
+            {
+                shuttingDown = true;
+                timerToDispose = settingsSaveTimer;
+                settingsSaveTimer = null;
+                shouldSave = settingsSaveDirty;
+                settingsSaveDirty = false;
+            }
+            if (shouldSave)
+            {
+                try { Settings.Save(); }
+                catch (Exception ex) { Log.Debug($"settings: shutdown flush failed ({ex.GetType().Name})"); }
+            }
+        }
+        timerToDispose?.Dispose();
         ProjectMemory.Changed -= MemoryChanged;
         EndCoach();
         Inbox?.Dispose();

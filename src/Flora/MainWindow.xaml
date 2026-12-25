@@ -393,7 +393,7 @@
                             </Border>
                             <!-- Only the lines in view are made: a long meeting has thousands, each with two
                                  selectable text boxes, and making them all held the window for seconds. -->
-                            <ItemsControl x:Name="LinesList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Standard"
+                            <ItemsControl x:Name="LinesList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                           VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
                                 <ItemsControl.Template>
                                     <ControlTemplate TargetType="ItemsControl">
@@ -472,9 +472,9 @@
                                             </StackPanel>
                                             <StackPanel Grid.Column="1">
                                                 <local:SelectableText Text="{Binding Src}" Marks="{Binding Fixes}" FontSize="14"
-                                                                      ContextMenuOpening="Src_ContextMenuOpening" Loaded="LineBox_Loaded"/>
+                                                                      ContextMenuOpening="Src_ContextMenuOpening" Loaded="LineBox_Loaded" DataContextChanged="LineBox_DataContextChanged"/>
                                                 <local:SelectableText Text="{Binding Dst}" Visibility="{Binding DstVisibility}" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,3,0,0"
-                                                                      Loaded="LineBox_Loaded"/>
+                                                                      Loaded="LineBox_Loaded" DataContextChanged="LineBox_DataContextChanged"/>
                                             </StackPanel>
                                             <Border x:Name="editLineBtn" Grid.Column="2" CornerRadius="4" Padding="5,2" Margin="8,-2,0,0"
                                                     Background="Transparent" VerticalAlignment="Top" Cursor="Hand" Opacity="0"

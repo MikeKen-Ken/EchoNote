@@ -1,4 +1,5 @@
 using Flora.Localization;
+using Flora.Sync;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
@@ -39,11 +40,19 @@ public partial class MainWindow : Window
     /// What the notes on show were built from: unchanged, they aren't built again.
     private string? notesKey;
     private string? snapshotsKey;
+    private string? snapshotsSessionId;
+    private int snapshotsLoadVersion;
     private string? waitingNotesSessionId;
     private int glossaryRevision;
     private bool treeDirty = true;
     private bool liveOnlyPending;
+    private bool todoBadgeDirty = true;
+    private bool detailDirty;
     private int lastSessionCount;
+    private (string Current, SpeakerDisplayMode DefaultMode, string Language)? speakerDisplayBoxKey;
+    private (SpeakerDisplayMode DefaultMode, string Language)? speakerDisplayItemsKey;
+    private string? templateBoxItemsKey;
+    private string? templateBoxSelectedId;
     private readonly Dictionary<(string SessionId, string SnapId, string FileName, DateTime MtimeUtc), System.Windows.Media.Imaging.BitmapSource?> snapshotCache = [];
     private readonly LocalAudioPlayer audioPlayer = new();
     private readonly System.Windows.Threading.DispatcherTimer audioTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -82,6 +91,8 @@ public partial class MainWindow : Window
         Theme.Changed += OnThemeChanged;
         model.Store.Changed += StoreUpdated;
         model.StateChanged += StateUpdated;
+        model.DisplaySettingsChanged += DisplaySettingsUpdated;
+        model.Sync.Changed += SyncUpdated;
         model.NotesChanged += OnNotesChanged;
         // 加入词库 buttons in the notes show what the glossary knows.
         model.Glossary.Changed += GlossaryUpdated;
@@ -89,6 +100,8 @@ public partial class MainWindow : Window
         {
             model.Store.Changed -= StoreUpdated;
             model.StateChanged -= StateUpdated;
+            model.DisplaySettingsChanged -= DisplaySettingsUpdated;
+            model.Sync.Changed -= SyncUpdated;
             model.Glossary.Changed -= GlossaryUpdated;
             model.NotesChanged -= OnNotesChanged;
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
@@ -116,6 +129,14 @@ public partial class MainWindow : Window
 
     private void StoreUpdated() => Dispatcher.BeginInvoke(() => RequestList(liveOnly: true));
     private void StateUpdated() => Dispatcher.BeginInvoke(RefreshSelectedDetails);
+    private void DisplaySettingsUpdated() => Dispatcher.BeginInvoke(SyncQuickTextSizeSlider);
+    private void SyncUpdated() => Dispatcher.BeginInvoke(() =>
+    {
+        if (libraryClosed) return;
+        todoBadgeDirty = true;
+        if (model.Sync.Status.State == SyncState.Succeeded)
+            RefreshTodoBadge();
+    });
     private void GlossaryUpdated() => Dispatcher.BeginInvoke(() => { glossaryRevision++; RefreshSelectedDetails(); });
 
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
@@ -163,7 +184,7 @@ public partial class MainWindow : Window
     {
         var next = AppSettings.NextTheme(model.Settings.Theme);
         model.Settings.Theme = next;
-        model.Settings.Save();
+        model.SaveSettings();
         Theme.Apply(next);
     }
 
@@ -212,17 +233,25 @@ public partial class MainWindow : Window
 
     internal void ShowLibrary()
     {
+        var becameVisible = LibraryBody.Visibility != Visibility.Visible;
         if (Followup.Visibility == Visibility.Visible)
         {
             Followup.Leave();
             LibraryBody.Visibility = Visibility.Visible;
         }
-        if (LiveHost.Visibility != Visibility.Visible) return;
-        Native.SetMeetingMode(this, false);
-        LiveHost.Visibility = Visibility.Collapsed;
-        LibraryBody.Visibility = Visibility.Visible;
-        // Restore sharing only after the live content has left the screen.
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, RefreshCapture);
+        if (LiveHost.Visibility == Visibility.Visible)
+        {
+            Native.SetMeetingMode(this, false);
+            LiveHost.Visibility = Visibility.Collapsed;
+            LibraryBody.Visibility = Visibility.Visible;
+            // Restore sharing only after the live content has left the screen.
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, RefreshCapture);
+        }
+        if (becameVisible && LibraryBody.Visibility == Visibility.Visible && detailDirty)
+        {
+            detailDirty = false;
+            RefreshSelectedDetails();
+        }
     }
 
     private void Followup_Click(object sender, RoutedEventArgs e)
@@ -261,7 +290,6 @@ public partial class MainWindow : Window
         liveOnlyPending = false;
         listPending = false;
         listShown = DateTime.Now;
-        RefreshTodoBadge();
         var q = SearchBox.Text.Trim();
         SearchHint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (liveOnly && !treeDirty && treeGroups.Count > 0 && q.Length == 0 && treeQuery.Length == 0 &&
@@ -275,13 +303,21 @@ public partial class MainWindow : Window
                 var stamp = liveSession.StartedAt.ToLocalTime();
                 liveRow.Title = (mark.Favorite ? "★ " : "") + "● " + DisplayTitle(liveSession);
                 liveRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(liveSession), liveSession.Lines.Count);
+                if (LibraryBody.Visibility != Visibility.Visible)
+                {
+                    if (selected != null && !IsChat(selected)) detailDirty = true;
+                    return;
+                }
                 if (selected != null && !IsChat(selected)) ShowDetail(selected);
                 return;
             }
         }
+        var currentCount = model.Store.All.Count;
+        if (currentCount != lastSessionCount) todoBadgeDirty = true;
+        if (todoBadgeDirty) RefreshTodoBadge();
         var rows = ConversationRows(q);
         treeDirty = false;
-        lastSessionCount = model.Store.All.Count;
+        lastSessionCount = currentCount;
         var keep = targetId ?? ActiveId;
         refreshingList = true;
         // Only counts and titles changed (a meeting running): those rows change in place. A new tree
@@ -327,6 +363,7 @@ public partial class MainWindow : Window
 
     private void ShowDetail(string id)
     {
+        detailDirty = false;
         var s = model.Store.Get(id);
         if (s == null) { Detail.Visibility = Visibility.Collapsed; return; }
         var switched = selected != id;
@@ -610,6 +647,8 @@ public partial class MainWindow : Window
 
     private void OnNotesChanged()
     {
+        todoBadgeDirty = true;
+        RefreshTodoBadge();
         if (waitingNotesSessionId is { } waiting && model.Notes.GeneratingId != waiting)
         {
             waitingNotesSessionId = null;
@@ -623,6 +662,13 @@ public partial class MainWindow : Window
     private AskMeetingWindow? askWindow;
     private TodoCenterWindow? todoWindow;
 
+    private void OnTodoToggled() => Dispatcher.BeginInvoke(() =>
+    {
+        if (libraryClosed) return;
+        todoBadgeDirty = true;
+        RefreshTodoBadge();
+    });
+
     private void Todos_Click(object sender, RoutedEventArgs e)
     {
         if (todoWindow is { IsVisible: true })
@@ -630,16 +676,23 @@ public partial class MainWindow : Window
             todoWindow.Activate();
             return;
         }
-        todoWindow = new TodoCenterWindow(model, id =>
+        var win = new TodoCenterWindow(model, id =>
         {
             if (OpenSearchMeeting(id, "")) NotesScroll.ScrollToTop();
         }) { Owner = this };
-        todoWindow.Closed += (_, _) => todoWindow = null;
-        todoWindow.Show();
+        win.TodoToggled += OnTodoToggled;
+        win.Closed += (_, _) =>
+        {
+            win.TodoToggled -= OnTodoToggled;
+            if (todoWindow == win) todoWindow = null;
+        };
+        todoWindow = win;
+        win.Show();
     }
 
     private void RefreshTodoBadge()
     {
+        todoBadgeDirty = false;
         var pending = TodoCenter.Collect(model.Store).Count(t => !t.Done);
         TodoBadge.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (pending > 0) TodoBadgeText.Text = pending > 99 ? "99+" : pending.ToString();
@@ -784,7 +837,17 @@ public partial class MainWindow : Window
     /// A transcript line coming into view takes the search's highlight.
     private void LineBox_Loaded(object sender, RoutedEventArgs e)
     {
-        if (highlighted.Length > 0 && sender is SelectableText box) box.Highlight(highlighted);
+        if (sender is not SelectableText box || box.DataContext is not LineVM) return;
+        if (highlighted.Length == 0 && !box.HasHighlight) return;
+        box.Highlight(highlighted);
+    }
+
+    /// A recycled virtualizing container keeps search highlights in sync with the new row.
+    private void LineBox_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not SelectableText box || box.DataContext is not LineVM) return;
+        if (highlighted.Length == 0 && !box.HasHighlight) return;
+        box.Highlight(highlighted);
     }
 
     private void ClearHighlights()
@@ -861,9 +924,23 @@ public partial class MainWindow : Window
     private void RenderSpeakerDisplayBox(Session s)
     {
         if (SpeakerDisplayBox.IsDropDownOpen) return;
-        fillingSpeakerDisplay = true;
-        SpeakerDisplayBox.Items.Clear();
         var current = s.SpeakerDisplay?.ToString() ?? "";
+        var itemsKey = (model.Settings.SpeakerDisplay, L.Language);
+        var fullKey = (current, model.Settings.SpeakerDisplay, L.Language);
+        if (SpeakerDisplayBox.Items.Count > 0 && speakerDisplayBoxKey == fullKey &&
+            string.Equals((SpeakerDisplayBox.SelectedItem as ComboBoxItem)?.Tag as string, current, StringComparison.Ordinal))
+            return;
+
+        fillingSpeakerDisplay = true;
+        if (SpeakerDisplayBox.Items.Count > 0 && speakerDisplayItemsKey == itemsKey)
+        {
+            var matched = SpeakerDisplayBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Tag as string, current, StringComparison.Ordinal));
+            SpeakerDisplayBox.SelectedItem = matched ?? SpeakerDisplayBox.Items[0];
+            speakerDisplayBoxKey = fullKey;
+            fillingSpeakerDisplay = false;
+            return;
+        }
+        SpeakerDisplayBox.Items.Clear();
         var options = new (string Tag, string Text)[]
         {
             ("", L.F("跟随默认（{0}）", SpeakerDisplayLabel(model.Settings.SpeakerDisplay))),
@@ -878,6 +955,8 @@ public partial class MainWindow : Window
             if (tag == current) SpeakerDisplayBox.SelectedItem = item;
         }
         if (SpeakerDisplayBox.SelectedItem == null && SpeakerDisplayBox.Items.Count > 0) SpeakerDisplayBox.SelectedIndex = 0;
+        speakerDisplayItemsKey = itemsKey;
+        speakerDisplayBoxKey = fullKey;
         fillingSpeakerDisplay = false;
     }
 
@@ -895,10 +974,29 @@ public partial class MainWindow : Window
     private void RenderTemplateBox(Session s)
     {
         if (TemplateBox.IsDropDownOpen) return;
+        var chosen = model.TemplateFor(s).Id;
+        var templates = model.Templates;
+        var keyBuilder = new System.Text.StringBuilder();
+        keyBuilder.Append(L.Language).Append('|').Append(model.Settings.DefaultTemplateId);
+        foreach (var t in templates)
+            keyBuilder.Append('|').Append(t.Id).Append('\u001F').Append(t.BuiltIn ? '1' : '0')
+                .Append('\u001F').Append(t.Name).Append('\u001F').Append(t.Description);
+        var itemsKey = keyBuilder.ToString();
+        if (TemplateBox.Items.Count > 0 && string.Equals(templateBoxItemsKey, itemsKey, StringComparison.Ordinal))
+        {
+            if (string.Equals(templateBoxSelectedId, chosen, StringComparison.Ordinal) &&
+                string.Equals((TemplateBox.SelectedItem as ComboBoxItem)?.Tag as string, chosen, StringComparison.Ordinal))
+                return;
+            fillingTemplates = true;
+            var matched = TemplateBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Tag as string, chosen, StringComparison.Ordinal));
+            if (matched != null) TemplateBox.SelectedItem = matched;
+            templateBoxSelectedId = chosen;
+            fillingTemplates = false;
+            return;
+        }
         fillingTemplates = true;
         TemplateBox.Items.Clear();
-        var chosen = model.TemplateFor(s).Id;
-        foreach (var t in model.Templates)
+        foreach (var t in templates)
         {
             var item = UiText.Bind(new ComboBoxItem
             {
@@ -907,6 +1005,8 @@ public partial class MainWindow : Window
             TemplateBox.Items.Add(item);
             if (t.Id == chosen) TemplateBox.SelectedItem = item;
         }
+        templateBoxItemsKey = itemsKey;
+        templateBoxSelectedId = chosen;
         fillingTemplates = false;
     }
 
@@ -1153,6 +1253,7 @@ public partial class MainWindow : Window
         if (id == model.Store.LiveId || model.Store.Get(id) is not { } session) return;
         if (!Dialog.Confirm(this, L.F("删除「{0}」？", session.DisplayTitle), L.T("逐字稿和纪要会一起删掉，删除后无法恢复。"), L.T("删除"), danger: true)) return;
         LibraryAction(() => model.Store.Delete(id));
+        todoBadgeDirty = true;
         if (selected == id && model.Store.Get(id) == null) selected = null;
         RefreshList();
     }
@@ -1238,53 +1339,89 @@ public partial class MainWindow : Window
         var items = session.Snapshots;
         if (items == null || items.Count == 0)
         {
+            snapshotsLoadVersion++;
             snapshotsKey = null;
+            snapshotsSessionId = null;
             SnapshotsStrip.Children.Clear();
             SnapshotsCard.Visibility = Visibility.Collapsed;
             return;
         }
-        var folder = Path.Combine(model.Store.SessionFolder(session.Id), "snapshots");
         var ordered = items.OrderBy(x => x.T).ToList();
-        var entries = new List<(MeetingSnapshot Snap, string ImgPath, bool Exists, DateTime MtimeUtc)>(ordered.Count);
         var keyParts = new System.Text.StringBuilder();
         keyParts.Append(session.Id).Append('|').Append(model.Ai.HasKey ? '1' : '0').Append('|').Append(L.Language);
         foreach (var snap in ordered)
         {
-            var imgPath = Path.Combine(folder, snap.FileName);
-            var exists = File.Exists(imgPath);
-            var mtime = DateTime.MinValue;
-            if (exists)
-            {
-                try { mtime = File.GetLastWriteTimeUtc(imgPath); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { exists = false; }
-            }
-            entries.Add((snap, imgPath, exists, mtime));
-            keyParts.Append('|').Append(snap.Id).Append(':').Append(snap.FileName).Append(':').Append(mtime.Ticks)
-                .Append(':').Append(exists ? '1' : '0').Append(':').Append(snap.Caption?.Length ?? -1);
+            keyParts.Append('|').Append(snap.Id).Append(':').Append(snap.FileName)
+                .Append(':').Append(snap.CreatedAt.Ticks)
+                .Append(':').Append(snap.Caption?.Length ?? -1);
             if (!string.IsNullOrEmpty(snap.Caption)) keyParts.Append(':').Append(snap.Caption);
         }
         var nextKey = keyParts.ToString();
         if (nextKey == snapshotsKey) return;
         snapshotsKey = nextKey;
 
+        // Avoid flashing thumbnails and delete buttons from the previous session while decoding asynchronously.
+        if (!string.Equals(snapshotsSessionId, session.Id, StringComparison.Ordinal))
+        {
+            snapshotsSessionId = session.Id;
+            SnapshotsStrip.Children.Clear();
+            SnapshotsCard.Visibility = Visibility.Collapsed;
+        }
+
         // Keep cache bounded to the active session.
         foreach (var stale in snapshotCache.Keys.Where(k => k.SessionId != session.Id).ToList())
             snapshotCache.Remove(stale);
 
+        var version = ++snapshotsLoadVersion;
+        var folder = Path.Combine(model.Store.SessionFolder(session.Id), "snapshots");
+        var existingCache = new Dictionary<(string SessionId, string SnapId, string FileName, DateTime MtimeUtc), System.Windows.Media.Imaging.BitmapSource?>(snapshotCache);
+        _ = LoadAndRenderSnapshotsAsync(version, session.Id, session.StartedAt.ToLocalTime(), model.Ai.HasKey, folder, ordered, existingCache);
+    }
+
+    private async Task LoadAndRenderSnapshotsAsync(
+        int version,
+        string sessionId,
+        DateTime localStart,
+        bool hasAiKey,
+        string folder,
+        List<MeetingSnapshot> ordered,
+        Dictionary<(string SessionId, string SnapId, string FileName, DateTime MtimeUtc), System.Windows.Media.Imaging.BitmapSource?> existingCache)
+    {
+        var loaded = await Task.Run(() =>
+        {
+            var list = new List<(MeetingSnapshot Snap, string ImgPath, bool Exists, DateTime MtimeUtc, System.Windows.Media.Imaging.BitmapSource? Image)>(ordered.Count);
+            foreach (var snap in ordered)
+            {
+                var imgPath = Path.Combine(folder, snap.FileName);
+                var exists = File.Exists(imgPath);
+                var mtime = DateTime.MinValue;
+                if (exists)
+                {
+                    try { mtime = File.GetLastWriteTimeUtc(imgPath); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { exists = false; }
+                }
+                System.Windows.Media.Imaging.BitmapSource? bmp = null;
+                if (exists)
+                {
+                    var cacheKey = (sessionId, snap.Id, snap.FileName, mtime);
+                    if (!existingCache.TryGetValue(cacheKey, out bmp))
+                        bmp = TryDecodeImage(imgPath, decodePixelWidth: 360);
+                }
+                list.Add((snap, imgPath, exists, mtime, bmp));
+            }
+            return list;
+        });
+
+        if (libraryClosed || version != snapshotsLoadVersion || selected != sessionId) return;
+
         SnapshotsStrip.Children.Clear();
         SnapshotsCard.Visibility = Visibility.Visible;
         SnapshotsCountText.Text = L.F("{0} 张截图", ordered.Count);
-        var localStart = session.StartedAt.ToLocalTime();
 
-        foreach (var (snap, imgPath, exists, mtime) in entries)
+        foreach (var (snap, imgPath, exists, mtime, bmp) in loaded)
         {
             if (!exists) continue;
-            var cacheKey = (session.Id, snap.Id, snap.FileName, mtime);
-            if (!snapshotCache.TryGetValue(cacheKey, out var bmp))
-            {
-                bmp = TryDecodeImage(imgPath, decodePixelWidth: 360);
-                snapshotCache[cacheKey] = bmp;
-            }
+            snapshotCache[(sessionId, snap.Id, snap.FileName, mtime)] = bmp;
 
             var tile = new Border
             {
@@ -1333,7 +1470,7 @@ public partial class MainWindow : Window
                 ToolTip = L.T("删除截图"),
             };
             var snapId = snap.Id;
-            var sid = session.Id;
+            var sid = sessionId;
             delBtn.Click += (_, _) =>
             {
                 model.Store.RemoveSnapshot(sid, snapId);
@@ -1342,7 +1479,7 @@ public partial class MainWindow : Window
             DockPanel.SetDock(delBtn, Dock.Right);
             meta.Children.Add(delBtn);
 
-            if (bmp != null && string.IsNullOrWhiteSpace(snap.Caption) && model.Ai.HasKey)
+            if (bmp != null && string.IsNullOrWhiteSpace(snap.Caption) && hasAiKey)
             {
                 var visionBtn = new Button
                 {

@@ -1,4 +1,5 @@
 using Flora.Localization;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -6,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace Flora.App;
 
@@ -45,8 +47,19 @@ public sealed class AskMeetingWindow : Window
     private readonly Button sendBtn;
 
     private Border? thinkingCard;
+    private CancellationTokenSource? requestCts;
     private bool groupScope;
     private bool busy;
+    private bool closed;
+
+    private sealed class StreamingAssistantCard(Border card, TextBox body, Button copyBtn, TextBlock statusLabel, string initialText)
+    {
+        public Border Card { get; } = card;
+        public TextBox Body { get; } = body;
+        public Button CopyBtn { get; } = copyBtn;
+        public TextBlock StatusLabel { get; } = statusLabel;
+        public string CurrentText { get; set; } = initialText;
+    }
 
     public string SessionId => sessionId;
 
@@ -265,7 +278,11 @@ public sealed class AskMeetingWindow : Window
             FontSize = 12.5,
             Cursor = Cursors.Hand,
         };
-        sendBtn.Click += (_, _) => _ = SendAsync(inputBox.Text);
+        sendBtn.Click += (_, _) =>
+        {
+            if (busy) CancelCurrentRequest();
+            else _ = SendAsync(inputBox.Text);
+        };
         DockPanel.SetDock(sendBtn, Dock.Right);
         utilBar.Children.Add(sendBtn);
 
@@ -425,11 +442,27 @@ public sealed class AskMeetingWindow : Window
         UpdateInputState();
 
         model.Ai.Changed += OnAiChanged;
-        Closed += (_, _) => model.Ai.Changed -= OnAiChanged;
+        Closed += (_, _) =>
+        {
+            closed = true;
+            model.Ai.Changed -= OnAiChanged;
+            CancelCurrentRequest();
+        };
         Loaded += (_, _) => inputBox.Focus();
     }
 
-    private void OnAiChanged() => Dispatcher.BeginInvoke(RefreshAiState);
+    private void CancelCurrentRequest()
+    {
+        var cts = requestCts;
+        if (cts == null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void OnAiChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        if (!closed) RefreshAiState();
+    });
 
     private void OpenAiSettings()
     {
@@ -473,7 +506,21 @@ public sealed class AskMeetingWindow : Window
     {
         var hasText = !string.IsNullOrWhiteSpace(inputBox.Text);
         placeholderText.Visibility = inputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        sendBtn.IsEnabled = !busy && hasText;
+        clearBtn.IsEnabled = !busy;
+        if (busy)
+        {
+            sendBtn.Content = L.T("■ 停止");
+            sendBtn.Style = (Style)Application.Current.FindResource("Btn");
+            sendBtn.Foreground = DangerText;
+            sendBtn.IsEnabled = true;
+        }
+        else
+        {
+            sendBtn.Content = L.T("发送 ↑");
+            sendBtn.Style = (Style)Application.Current.FindResource("PrimaryBtn");
+            sendBtn.ClearValue(ForegroundProperty);
+            sendBtn.IsEnabled = hasText;
+        }
     }
 
     private Border BuildPromptCard(string iconGlyph, string titleKey, string descKey, string promptKey)
@@ -582,7 +629,7 @@ public sealed class AskMeetingWindow : Window
     private async Task SendAsync(string raw)
     {
         var q = (raw ?? "").Trim();
-        if (busy || q.Length == 0) return;
+        if (busy || closed || q.Length == 0) return;
         if (!model.Ai.HasKey)
         {
             ShowError(L.T("请先配置 AI 大模型后再提问，点击下方「未配置 AI 服务」可直达设置。"));
@@ -602,6 +649,69 @@ public sealed class AskMeetingWindow : Window
         AppendUserBubble(q);
         ShowThinkingCard();
 
+        using var runCts = new CancellationTokenSource();
+        requestCts = runCts;
+
+        var streamGate = new object();
+        var accumulated = new StringBuilder();
+        var flushScheduled = 0;
+        var streamDone = false;
+        StreamingAssistantCard? liveCard = null;
+        var flushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+
+        void FlushStreamToUi()
+        {
+            flushTimer.Stop();
+            // Clear the scheduled flag before reading accumulated so concurrent deltas always reschedule.
+            Interlocked.Exchange(ref flushScheduled, 0);
+            if (closed) return;
+            string snapshot;
+            lock (streamGate)
+            {
+                if (accumulated.Length == 0) return;
+                snapshot = accumulated.ToString();
+            }
+            if (liveCard == null)
+            {
+                RemoveThinkingCard();
+                liveCard = AppendAssistantCard(snapshot, streaming: true);
+            }
+            else if (!string.Equals(liveCard.CurrentText, snapshot, StringComparison.Ordinal))
+            {
+                var atBottom = chatScroll.VerticalOffset >= chatScroll.ScrollableHeight - 36;
+                liveCard.CurrentText = snapshot;
+                liveCard.Body.Text = snapshot;
+                if (atBottom) chatScroll.ScrollToEnd();
+            }
+        }
+
+        flushTimer.Tick += (_, _) => FlushStreamToUi();
+
+        void OnDelta(string delta)
+        {
+            if (string.IsNullOrEmpty(delta) || closed) return;
+            bool firstChunk;
+            lock (streamGate)
+            {
+                firstChunk = accumulated.Length == 0;
+                accumulated.Append(delta);
+            }
+            if (firstChunk)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!closed && !streamDone) FlushStreamToUi();
+                });
+            }
+            else if (Interlocked.CompareExchange(ref flushScheduled, 1, 0) == 0)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!closed && !streamDone && !flushTimer.IsEnabled) flushTimer.Start();
+                });
+            }
+        }
+
         try
         {
             string answer;
@@ -609,7 +719,15 @@ public sealed class AskMeetingWindow : Window
             {
                 var sessions = GroupSessions();
                 if (sessions.Count == 0 && model.Store.Snapshot(sessionId) is { } single) sessions = [single];
-                answer = await MeetingQa.AskGroupAsync(model.Ai, sessions, groupName ?? "", q, history, model.Settings.SpeakerDisplay);
+                answer = await MeetingQa.AskGroupStreamAsync(
+                    model.Ai,
+                    sessions,
+                    groupName ?? "",
+                    q,
+                    onDelta: OnDelta,
+                    history: history,
+                    defaultDisplay: model.Settings.SpeakerDisplay,
+                    ct: runCts.Token);
             }
             else
             {
@@ -620,16 +738,57 @@ public sealed class AskMeetingWindow : Window
                     ShowError(L.T("会议不存在或已被删除"));
                     return;
                 }
-                answer = await MeetingQa.AskSessionAsync(model.Ai, snap, q, history, model.Settings.SpeakerDisplay);
+                answer = await MeetingQa.AskSessionStreamAsync(
+                    model.Ai,
+                    snap,
+                    q,
+                    onDelta: OnDelta,
+                    history: history,
+                    defaultDisplay: model.Settings.SpeakerDisplay,
+                    ct: runCts.Token);
             }
 
+            flushTimer.Stop();
+            if (closed) return;
+            FlushStreamToUi();
             RemoveThinkingCard();
-            history.Add(new QaTurn(q, answer, DateTime.UtcNow));
-            AppendAssistantCard(answer);
+
+            var finalText = string.IsNullOrEmpty(answer) && liveCard != null ? liveCard.CurrentText : answer;
+            if (liveCard == null)
+            {
+                liveCard = AppendAssistantCard(finalText, streaming: false);
+            }
+            else
+            {
+                var atBottom = chatScroll.VerticalOffset >= chatScroll.ScrollableHeight - 36;
+                liveCard.CurrentText = finalText;
+                liveCard.Body.Text = finalText;
+                liveCard.CopyBtn.IsEnabled = !string.IsNullOrEmpty(finalText);
+                if (atBottom) chatScroll.ScrollToEnd();
+            }
+
+            history.Add(new QaTurn(q, finalText, DateTime.UtcNow));
+        }
+        catch (OperationCanceledException) when (runCts.IsCancellationRequested || closed)
+        {
+            flushTimer.Stop();
+            if (closed) return;
+            FlushStreamToUi();
+            RemoveThinkingCard();
+            if (liveCard != null)
+            {
+                liveCard.StatusLabel.Text = L.T("· 已停止");
+                liveCard.StatusLabel.Visibility = Visibility.Visible;
+                liveCard.CopyBtn.IsEnabled = !string.IsNullOrEmpty(liveCard.CurrentText);
+            }
         }
         catch (AiException ex)
         {
+            flushTimer.Stop();
+            if (closed) return;
+            FlushStreamToUi();
             RemoveThinkingCard();
+            if (liveCard != null) liveCard.CopyBtn.IsEnabled = !string.IsNullOrEmpty(liveCard.CurrentText);
             ShowError(ex.Failure switch
             {
                 AiFailure.InvalidKey => L.T("AI 服务的 key 不可用，请到设置里检查。"),
@@ -640,15 +799,25 @@ public sealed class AskMeetingWindow : Window
         }
         catch (Exception ex)
         {
+            flushTimer.Stop();
+            if (closed) return;
+            FlushStreamToUi();
             RemoveThinkingCard();
+            if (liveCard != null) liveCard.CopyBtn.IsEnabled = !string.IsNullOrEmpty(liveCard.CurrentText);
             Log.Debug($"qa: failed ({ex.GetType().Name})");
             ShowError(L.T("回答失败，请稍后再试。"));
         }
         finally
         {
-            busy = false;
-            UpdateInputState();
-            inputBox.Focus();
+            streamDone = true;
+            flushTimer.Stop();
+            if (requestCts == runCts) requestCts = null;
+            if (!closed)
+            {
+                busy = false;
+                UpdateInputState();
+                inputBox.Focus();
+            }
         }
     }
 
@@ -726,7 +895,7 @@ public sealed class AskMeetingWindow : Window
         thinkingCard = null;
     }
 
-    private void AppendAssistantCard(string answer)
+    private StreamingAssistantCard AppendAssistantCard(string answer, bool streaming = false)
     {
         var box = new StackPanel();
 
@@ -738,19 +907,7 @@ public sealed class AskMeetingWindow : Window
             Padding = new Thickness(8, 2, 8, 2),
             FontSize = 11.5,
             Cursor = Cursors.Hand,
-        };
-        copyBtn.Click += async (_, _) =>
-        {
-            copyBtn.Content = L.T("✓ 已复制");
-            copyBtn.Foreground = Theme.OnAir;
-            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
-            try { Clipboard.SetDataObject(answer, true); } catch { }
-            await Task.Delay(2000);
-            if (IsLoaded)
-            {
-                copyBtn.Content = L.T("复制");
-                copyBtn.ClearValue(ForegroundProperty);
-            }
+            IsEnabled = !streaming && !string.IsNullOrEmpty(answer),
         };
         DockPanel.SetDock(copyBtn, Dock.Right);
         head.Children.Add(copyBtn);
@@ -767,6 +924,15 @@ public sealed class AskMeetingWindow : Window
             Foreground = Theme.Grey,
             VerticalAlignment = VerticalAlignment.Center,
         });
+        var statusLabel = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = Theme.Grey2,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        left.Children.Add(statusLabel);
         head.Children.Add(left);
         box.Children.Add(head);
 
@@ -794,7 +960,24 @@ public sealed class AskMeetingWindow : Window
             Margin = new Thickness(0, 0, 32, 14),
             Child = box,
         };
+        var state = new StreamingAssistantCard(card, body, copyBtn, statusLabel, answer);
+        copyBtn.Click += async (_, _) =>
+        {
+            var textToCopy = state.CurrentText;
+            if (string.IsNullOrEmpty(textToCopy)) return;
+            copyBtn.Content = L.T("✓ 已复制");
+            copyBtn.Foreground = Theme.OnAir;
+            await Dispatcher.Yield(DispatcherPriority.Render);
+            try { Clipboard.SetDataObject(textToCopy, true); } catch { }
+            await Task.Delay(2000);
+            if (IsLoaded && !closed)
+            {
+                copyBtn.Content = L.T("复制");
+                copyBtn.ClearValue(ForegroundProperty);
+            }
+        };
         chatPanel.Children.Add(card);
         chatScroll.ScrollToEnd();
+        return state;
     }
 }

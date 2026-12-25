@@ -13,6 +13,7 @@ public partial class SubtitleWindow : Window
     private readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly Action<string> onLineChanged;
     private readonly Action onStoreChanged;
+    private readonly Action onDisplaySettingsChanged;
     private MeetingController.Subtitle? lastSubtitle;
     private (string? LineId, bool Live, int SpeakerRev, string Lang)? lastBadgeKey;
     private (double FontSize, bool TranslationOn)? lastFitKey;
@@ -57,8 +58,19 @@ public partial class SubtitleWindow : Window
             speakerRev++;
             RefreshSpeakerBadge();
         });
+        onDisplaySettingsChanged = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (closed) return;
+            ApplyOpacity();
+            var prevSize = lastFitKey?.FontSize;
+            Fit();
+            if (prevSize != model.Settings.SubtitleFontSize)
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(KeepOnScreen));
+            SyncQuickFontSlider();
+        });
         model.StateChanged += RenderMic;
         model.StateChanged += RenderPause;
+        model.DisplaySettingsChanged += onDisplaySettingsChanged;
         model.LineChanged += onLineChanged;
         model.Store.Changed += onStoreChanged;
         Theme.Changed += OnThemeChanged;
@@ -68,6 +80,7 @@ public partial class SubtitleWindow : Window
             quiet.Stop();
             model.StateChanged -= RenderMic;
             model.StateChanged -= RenderPause;
+            model.DisplaySettingsChanged -= onDisplaySettingsChanged;
             model.LineChanged -= onLineChanged;
             model.Store.Changed -= onStoreChanged;
             Theme.Changed -= OnThemeChanged;
@@ -236,9 +249,7 @@ public partial class SubtitleWindow : Window
     {
         if (QuickOpacityValue != null) QuickOpacityValue.Text = $"{QuickOpacitySlider.Value:0}%";
         if (syncingOpacity) return;
-        model.Settings.OverlayOpacity = AppSettings.ClampOpacity(QuickOpacitySlider.Value / 100.0);
-        model.SaveSettings();
-        ((App)Application.Current).ApplyOverlayOpacity();
+        model.SetOverlayOpacity(QuickOpacitySlider.Value / 100.0);
     }
 
     public void ShowNoFocus()

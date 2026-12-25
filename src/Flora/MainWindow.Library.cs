@@ -75,6 +75,7 @@ public partial class MainWindow
             var choice = MergeSessionsWindow.Ask(this, preview, hasAiKey: model.Ai.HasKey);
             if (choice == null) return;
             var merged = model.Store.MergeSessions(ids, choice.Title);
+            todoBadgeDirty = true;
             SetMergeMode(false);
             OpenSearchMeeting(merged.Id, "");
             if (choice.GenerateNotes && model.Ai.HasKey && merged.Lines.Count > 0)
@@ -206,6 +207,11 @@ public partial class MainWindow
     private void RefreshSelectedDetails()
     {
         if (selected == null) return;
+        if (LibraryBody.Visibility != Visibility.Visible)
+        {
+            if (!IsChat(selected)) detailDirty = true;
+            return;
+        }
         var session = model.Store.Get(selected);
         var query = SearchBox.Text.Trim();
         if (session != null && InLibraryScope(session) && (SessionSearch.Matches(session, query)
@@ -390,7 +396,13 @@ public partial class MainWindow
         var archived = Archived(id);
         var archive = UiText.Bind(new MenuItem { IsEnabled = id != model.Store.LiveId },
             ("Header", () => archived ? L.T("恢复") : L.T("归档")));
-        archive.Click += (_, _) => LibraryAction(() => model.Store.SetArchived(id, !archived));
+        archive.Click += (_, _) => LibraryAction(() =>
+        {
+            model.Store.SetArchived(id, !archived);
+            todoBadgeDirty = true;
+            treeDirty = true;
+            RefreshTodoBadge();
+        });
         menu.Items.Add(archive);
         menu.Items.Add(new Separator());
         var delete = UiText.Bind(new MenuItem { IsEnabled = id != model.Store.LiveId,

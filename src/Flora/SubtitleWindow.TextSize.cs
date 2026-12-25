@@ -8,8 +8,11 @@ public partial class SubtitleWindow
 {
     private bool syncingFont;
 
-    private void OpacityPopup_Opened(object? sender, EventArgs e)
+    private void OpacityPopup_Opened(object? sender, EventArgs e) => SyncQuickFontSlider();
+
+    private void SyncQuickFontSlider()
     {
+        if (QuickFontSlider == null || QuickFontValue == null) return;
         syncingFont = true;
         QuickFontSlider.Value = model.Settings.SubtitleFontSize;
         QuickFontValue.Text = $"{QuickFontSlider.Value:0}";
@@ -21,8 +24,7 @@ public partial class SubtitleWindow
         if (QuickFontValue != null) QuickFontValue.Text = $"{QuickFontSlider.Value:0}";
         // The slider reports a change while the window is still being built: only a hand on it counts.
         if (syncingFont || !IsLoaded) return;
-        model.Settings.SubtitleFontSize = QuickFontSlider.Value;
-        model.SaveSettings();
+        model.SetSubtitleFontSize(QuickFontSlider.Value);
         Fit();
         // The bar grows downward: keep it on the screen.
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(KeepOnScreen));

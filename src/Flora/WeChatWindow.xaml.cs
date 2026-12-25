@@ -10,8 +10,9 @@ namespace Flora.App;
 public partial class WeChatWindow : Window
 {
     private readonly WeChatPreference preference = ((App)Application.Current).SearchPreference;
+    private readonly WeChatSharedCache sharedCache = ((App)Application.Current).WeChatCache;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(8) };
+    private IDisposable? cacheLease;
     private CancellationTokenSource? search;
     private IReadOnlyList<WeChatMessage> messages = [];
     internal event Action<IReadOnlyList<WeChatMessage>, bool>? SourceChanged;
@@ -50,13 +51,16 @@ public partial class WeChatWindow : Window
         Icon = Icons.Mark(64, false);
         L.Changed += LanguageChanged;
         App.Model.Store.Changed += MeetingsChanged;
-        poll.Tick += Poll_Tick;
-        poll.Start();
+        sharedCache.Updated += OnSharedCacheUpdated;
+        sharedCache.PollTicked += OnSharedPollTicked;
+        cacheLease = sharedCache.Attach();
         Closed += (_, _) =>
         {
             closed = true;
-            poll.Stop();
-            poll.Tick -= Poll_Tick;
+            sharedCache.Updated -= OnSharedCacheUpdated;
+            sharedCache.PollTicked -= OnSharedPollTicked;
+            cacheLease?.Dispose();
+            cacheLease = null;
             L.Changed -= LanguageChanged;
             App.Model.Store.Changed -= MeetingsChanged;
             lifetime.Cancel();
@@ -73,12 +77,71 @@ public partial class WeChatWindow : Window
     private void LanguageChanged() => QueueResults(preserve: true);
     private void MeetingsChanged() => Interlocked.Exchange(ref meetingsChanged, 1);
 
-    private async void Poll_Tick(object? sender, EventArgs e)
+    private void OnSharedPollTicked()
     {
-        if (busy || closed || !poll.IsEnabled) return;
-        if (linked != null && singleFile == null) await RefreshAsync(linked, automatic: true);
-        if (!closed && Interlocked.Exchange(ref meetingsChanged, 0) != 0 && Query.Text.Trim().Length > 0)
+        if (busy || closed) return;
+        if (Interlocked.Exchange(ref meetingsChanged, 0) != 0 && Query.Text.Trim().Length > 0)
             QueueResults(preserve: true);
+    }
+
+    private void OnSharedCacheUpdated(WeChatSharedState state)
+    {
+        if (busy || closed) return;
+        // Single-file temporary preview stays isolated from folder snapshots.
+        if (singleFile != null)
+        {
+            if (state.FolderPath == null && !state.ReadFailed && linked != null)
+            {
+                linked = null;
+                Controls(false);
+            }
+            return;
+        }
+        if (state.FolderPath == null)
+        {
+            if (state.ReadFailed)
+            {
+                NoSource();
+                Notice("无法读取目录设置，请重新关联。");
+            }
+            else if (linked != null || snapshot != null)
+            {
+                NoSource();
+            }
+            return;
+        }
+        if (state.ReadFailed || state.Folder == null)
+        {
+            linked = state.FolderPath;
+            SourceName.Text = state.FolderPath;
+            Notice("目录不可用，将自动重试。");
+            if (snapshot != null)
+            {
+                snapshot = null;
+                ClearMessages();
+                QueueResults();
+            }
+            Controls(false);
+            return;
+        }
+        ApplyLoadedFolder(state.FolderPath, state.Folder, state.Automatic);
+        Controls(false);
+    }
+
+    private void ApplyFolderInfo(WeChatFolder result) =>
+        UiText.Set(Info, "Text", () => L.F("{0} 个文件 · 跳过 {1} 项 · 每 8 秒自动检查", result.FileCount, result.Skipped)
+            + (result.Limited ? L.T(" · 已达上限，请选更小的目录。") : ""));
+
+    private void ApplyLoadedFolder(string path, WeChatFolder result, bool automatic)
+    {
+        linked = path;
+        singleFile = null;
+        SourceName.Text = path;
+        ApplyFolderInfo(result);
+        if (ReferenceEquals(snapshot, result)) return;
+        snapshot = result;
+        ShowMessages(result.Messages, result.Coverage);
+        QueueResults(preserve: automatic);
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
@@ -92,8 +155,25 @@ public partial class WeChatWindow : Window
             Notice("无法读取目录设置，请重新关联。");
             return;
         }
-        if (linked != null) await RefreshAsync(linked);
-        else NoSource();
+        if (linked == null) { NoSource(); return; }
+
+        var cached = sharedCache.Current;
+        if (cached.Folder == null && sharedCache.IsScanning)
+        {
+            Controls(true);
+            Notice("正在读取文件…");
+            try { cached = await sharedCache.EnsureLoadedAsync(); }
+            finally { if (!closed) Controls(false); }
+            if (closed) return;
+        }
+        if (cached.Folder != null && !cached.ReadFailed &&
+            string.Equals(cached.FolderPath, linked, StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyLoadedFolder(linked, cached.Folder, automatic: false);
+            Controls(false);
+            return;
+        }
+        await RefreshAsync(linked);
     }
 
     private void Notice(string message) => UiText.Set(Info, "Text", () => L.T(message));
@@ -156,9 +236,8 @@ public partial class WeChatWindow : Window
     private bool Pick(CommonDialog picker)
     {
         // The native dialog pumps dispatcher messages. A poll here could swallow the chosen path.
-        poll.Stop();
-        try { return picker.ShowDialog(this) == true && !closed; }
-        finally { if (!closed) poll.Start(); }
+        using var _ = sharedCache.PausePolling();
+        return picker.ShowDialog(this) == true && !closed;
     }
 
     private async void Link_Click(object sender, RoutedEventArgs e)
@@ -194,44 +273,44 @@ public partial class WeChatWindow : Window
         if (!automatic) Notice("正在读取文件…");
         try
         {
-            var result = await Task.Run(() => WeChatFolder.Scan(path, previous, token), token);
-            if (closed) return;
-            if (remember)
+            var outcome = await sharedCache.ScanAndPublishAsync(
+                path,
+                remember: remember,
+                automatic: automatic,
+                forceRescan: !automatic,
+                externalCt: token);
+            if (closed || outcome.Status == WeChatScanStatus.Cancelled) return;
+            if (outcome.Status == WeChatScanStatus.SaveFailed)
             {
-                try { preference.Save(path); }
-                catch (Exception e) when (WeChatFolder.ReadError(e))
-                {
-                    Notice("未能保存目录设置，原关联未变。");
-                    return;
-                }
+                Notice("未能保存目录设置，原关联未变。");
+                return;
             }
+            if (outcome.Status == WeChatScanStatus.ReadFailed || outcome.State.Folder == null)
+            {
+                if (remember) Notice("目录不可用，请选择其他目录。");
+                else
+                {
+                    singleFile = null;
+                    SourceName.Text = path;
+                    Notice("目录不可用，将自动重试。");
+                    if (snapshot != null || !automatic)
+                    {
+                        snapshot = null;
+                        ClearMessages();
+                        QueueResults();
+                    }
+                }
+                return;
+            }
+            var result = outcome.State.Folder;
             linked = path;
             singleFile = null;
             SourceName.Text = path;
-            UiText.Set(Info, "Text", () => L.F("{0} 个文件 · 跳过 {1} 项 · 每 8 秒自动检查", result.FileCount, result.Skipped)
-                + (result.Limited ? L.T(" · 已达上限，请选更小的目录。") : ""));
+            ApplyFolderInfo(result);
             if (ReferenceEquals(result, previous)) return;
             snapshot = result;
             ShowMessages(result.Messages, result.Coverage);
             QueueResults(preserve: automatic);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception e) when (WeChatFolder.ReadError(e))
-        {
-            if (closed) return;
-            if (remember) Notice("目录不可用，请选择其他目录。");
-            else
-            {
-                singleFile = null;
-                SourceName.Text = path;
-                Notice("目录不可用，将自动重试。");
-                if (snapshot != null || !automatic)
-                {
-                    snapshot = null;
-                    ClearMessages();
-                    QueueResults();
-                }
-            }
         }
         finally { if (!closed) Controls(false); }
     }

@@ -13,6 +13,7 @@ public partial class App : Application
     public static AppModel Model { get; private set; } = null!;
     public static Updates Updates { get; } = new();
     internal WeChatPreference SearchPreference { get; private set; } = null!;
+    internal WeChatSharedCache WeChatCache { get; private set; } = null!;
     private TaskbarIcon? tray;
     private Mutex? single;
     private SubtitleWindow? subtitles;
@@ -58,6 +59,7 @@ public partial class App : Application
         // Even a snapshot with --data must never read or replace the user's linked folder.
         SearchPreference = new WeChatPreference(e.Args.Contains("--snapshot")
             ? Path.Combine(Path.GetTempPath(), "Flora-snapshot") : Paths.Roaming);
+        WeChatCache = new WeChatSharedCache(SearchPreference, Dispatcher);
         single = new Mutex(true, e.Args.Contains("--snapshot") ? @"Local\Flora.snapshot"
             : data != null ? @"Local\Flora.data." + Paths.Roaming.ToLowerInvariant().Replace('\\', '_').Replace(':', '_') : @"Local\Flora.single", out var first);
         if (!first)
@@ -85,6 +87,7 @@ public partial class App : Application
         var themeArg = Arg("--theme") ?? Environment.GetEnvironmentVariable("FLORA_SNAPSHOT_THEME");
         Theme.Init(themeArg != null ? AppSettings.ParseTheme(themeArg) : Model.Settings.Theme);
         Model.StateChanged += UpdateTray;
+        Model.DisplaySettingsChanged += ApplyOverlayOpacity;
         Model.Toast += ShowToast;
         Model.EndPending += OnEndPending;
         Model.Subtitle += s => subtitles?.Show(s);
@@ -526,6 +529,7 @@ public partial class App : Application
         meetingDetectTimer?.Dispose();
         meetingDetectTimer = null;
         meetingPromptWindow?.Close();
+        WeChatCache?.Dispose();
         Model.Shutdown();
         Theme.Shutdown();
         Updates.ApplyOnExit();

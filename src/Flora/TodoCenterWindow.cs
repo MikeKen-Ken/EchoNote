@@ -34,6 +34,7 @@ public sealed class TodoCenterWindow : Window
     private int filterStatus; // 0 = pending, 1 = all, 2 = done
     private bool suppressFilter;
     private List<TodoEntry> currentFiltered = [];
+    internal event Action? TodoToggled;
 
     public TodoCenterWindow(AppModel model, Action<string> onJumpSession)
     {
@@ -342,7 +343,11 @@ public sealed class TodoCenterWindow : Window
             Margin = new Thickness(0, 3, 12, 0),
             Cursor = Cursors.Hand,
         };
-        check.Click += (_, _) => model.Store.ToggleTodoDone(item.SessionId, item.Text, item.Owner, item.Due);
+        check.Click += (_, _) =>
+        {
+            model.Store.ToggleTodoDone(item.SessionId, item.Text, item.Owner, item.Due);
+            TodoToggled?.Invoke();
+        };
         Grid.SetColumn(check, 0);
         grid.Children.Add(check);
 

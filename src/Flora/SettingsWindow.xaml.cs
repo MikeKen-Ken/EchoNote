@@ -30,6 +30,7 @@ public partial class SettingsWindow : Window
     private readonly Action onUpdatesChanged;
     private readonly Action onAiChanged;
     private readonly Action onStateChanged;
+    private readonly Action onDisplaySettingsChanged;
     private System.Windows.Threading.DispatcherTimer? voiceInstallTick;
 
     public SettingsWindow(AppModel model)
@@ -126,6 +127,12 @@ public partial class SettingsWindow : Window
             RenderSyncStatus();
         });
         model.StateChanged += onStateChanged;
+        onDisplaySettingsChanged = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (closing) return;
+            SyncDisplaySliders();
+        });
+        model.DisplaySettingsChanged += onDisplaySettingsChanged;
         model.Voices.Changed += OnVoicesChanged;
         Closing += (_, _) =>
         {
@@ -148,6 +155,7 @@ public partial class SettingsWindow : Window
             App.Updates.Changed -= onUpdatesChanged;
             model.Ai.Changed -= onAiChanged;
             model.StateChanged -= onStateChanged;
+            model.DisplaySettingsChanged -= onDisplaySettingsChanged;
             model.Voices.Changed -= OnVoicesChanged;
             modelDownloadCts?.Cancel();
             CancelFetch();
@@ -217,7 +225,7 @@ public partial class SettingsWindow : Window
     {
         if (loading) return;
         model.Settings.UiLanguage = TagOf(UiLanguageBox);
-        model.Settings.Save();
+        model.SaveSettings();
         L.SetLanguage(model.Settings.UiLanguage);
     }
 
@@ -227,7 +235,7 @@ public partial class SettingsWindow : Window
         if (Enum.TryParse<ThemeMode>(TagOf(ThemeBox), out var mode))
         {
             model.Settings.Theme = mode;
-            model.Settings.Save();
+            model.SaveSettings();
             Theme.Apply(mode);
         }
     }
@@ -314,13 +322,28 @@ public partial class SettingsWindow : Window
         if (sender == SpeakTargetBox) RenderVoices();
     }
 
+    private void SyncDisplaySliders()
+    {
+        var was = loading;
+        loading = true;
+        var s = model.Settings;
+        if (FontSlider != null && Math.Abs(FontSlider.Value - s.SubtitleFontSize) > 0.01)
+            FontSlider.Value = s.SubtitleFontSize;
+        var readPct = Math.Round(AppSettings.ClampReadingScale(s.ReadingScale) * 100);
+        if (ReadScaleSlider != null && Math.Abs(ReadScaleSlider.Value - readPct) > 0.01)
+            ReadScaleSlider.Value = readPct;
+        var opacityPct = Math.Round(AppSettings.ClampOpacity(s.OverlayOpacity) * 100);
+        if (OpacitySlider != null && Math.Abs(OpacitySlider.Value - opacityPct) > 0.01)
+            OpacitySlider.Value = opacityPct;
+        loading = was;
+    }
+
     private void Font_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (FontText == null) return;
         UiText.Set(FontText, "Text", () => L.F("悬浮字幕字号  {0:0}", FontSlider.Value));
         if (loading) return;
-        model.Settings.SubtitleFontSize = FontSlider.Value;
-        model.SaveSettings();
+        model.SetSubtitleFontSize(FontSlider.Value);
     }
 
     private void ReadScale_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -336,9 +359,7 @@ public partial class SettingsWindow : Window
         if (OpacityText == null) return;
         UiText.Set(OpacityText, "Text", () => L.F("窗口不透明度  {0:0}%", OpacitySlider.Value));
         if (loading) return;
-        model.Settings.OverlayOpacity = AppSettings.ClampOpacity(OpacitySlider.Value / 100.0);
-        model.SaveSettings();
-        ((App)Application.Current).ApplyOverlayOpacity();
+        model.SetOverlayOpacity(OpacitySlider.Value / 100.0);
     }
 
     // MARK: Notes templates

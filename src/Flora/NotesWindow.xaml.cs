@@ -33,6 +33,9 @@ public partial class LiveMeetingPanel : UserControl
     private DateTime startedAt;
     private MeetingEndWatch.Pending? pending;
     private bool syncingOpacity = true;
+    private string? lastNotesKey;
+    private bool notesDirty;
+    private bool linesDirty;
 
     public LiveMeetingPanel(AppModel model, MainWindow host)
     {
@@ -63,8 +66,23 @@ public partial class LiveMeetingPanel : UserControl
             model.StateChanged -= RenderMic;
             model.StateChanged -= RenderPauseState;
             model.StateChanged -= RenderNotes;
+            model.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         };
         Loaded += (_, _) => ApplyCapturable();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) return;
+            if (linesDirty)
+            {
+                linesDirty = false;
+                OnLine("");
+            }
+            if (notesDirty)
+            {
+                notesDirty = false;
+                RenderNotes();
+            }
+        };
         Header.SizeChanged += (_, _) => FitHeader();
         HeaderRight.SizeChanged += (_, _) => FitHeader();
         OnAirPill.SizeChanged += (_, _) => FitHeader();
@@ -81,11 +99,19 @@ public partial class LiveMeetingPanel : UserControl
         model.StateChanged += RenderMic;
         model.StateChanged += RenderPauseState;
         model.StateChanged += RenderNotes;
+        model.DisplaySettingsChanged += OnDisplaySettingsChanged;
         clock.Tick += (_, _) => Tick();
         storeRefreshTimer.Tick += (_, _) =>
         {
             storeRefreshTimer.Stop();
-            if (IsVisible) OnLine("");
+            if (!IsVisible)
+            {
+                linesDirty = true;
+                notesDirty = true;
+                return;
+            }
+            OnLine("");
+            RenderNotes();
         };
         RenderTranslate();
         RenderMic();
@@ -94,7 +120,19 @@ public partial class LiveMeetingPanel : UserControl
 
     private void StoreChanged() => Dispatcher.BeginInvoke(() =>
     {
-        if (IsVisible && !storeRefreshTimer.IsEnabled) storeRefreshTimer.Start();
+        if (!IsVisible)
+        {
+            linesDirty = true;
+            notesDirty = true;
+            return;
+        }
+        if (!storeRefreshTimer.IsEnabled) storeRefreshTimer.Start();
+    });
+
+    private void OnDisplaySettingsChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        ApplyOpacity();
+        SyncQuickTextSizeSlider();
     });
 
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
@@ -111,6 +149,7 @@ public partial class LiveMeetingPanel : UserControl
             StateText.Foreground = Theme.NightMuted;
             OnAirPill.Background = Theme.NightRaised;
         }
+        lastNotesKey = null;
         RenderNotes();
         RenderSpeak();
     });
@@ -202,9 +241,7 @@ public partial class LiveMeetingPanel : UserControl
     {
         if (QuickOpacityValue != null) QuickOpacityValue.Text = $"{QuickOpacitySlider.Value:0}%";
         if (syncingOpacity) return;
-        model.Settings.OverlayOpacity = AppSettings.ClampOpacity(QuickOpacitySlider.Value / 100.0);
-        model.SaveSettings();
-        ((App)Application.Current).ApplyOverlayOpacity();
+        model.SetOverlayOpacity(QuickOpacitySlider.Value / 100.0);
     }
 
     /// 对方看不到 keeps only its eye when the words would not fit beside the buttons
@@ -288,6 +325,7 @@ public partial class LiveMeetingPanel : UserControl
         bool newRun = !clock.IsEnabled || model.LiveSessionId != sessionId;
         if (newRun)
         {
+            lastNotesKey = null;
             NotesScroll.ScrollToTop();
             FollowLatest.Visibility = Visibility.Collapsed;
             sessionId = model.LiveSessionId;
@@ -321,6 +359,7 @@ public partial class LiveMeetingPanel : UserControl
     public void Preview(string id)
     {
         sessionId = id;
+        lastNotesKey = null;
         FocusHistory.ShowFor(model.Store, id);
         if (model.Store.Snapshot(id) is { } s)
         {
@@ -499,6 +538,12 @@ public partial class LiveMeetingPanel : UserControl
     private void OnLine(string id)
     {
         if (sessionId == null) return;
+        if (!IsVisible)
+        {
+            linesDirty = true;
+            return;
+        }
+        linesDirty = false;
         if (!model.IsListening) FocusHistory.AllowReplay(AudioArchive.FindAudioFile(model.Store.SessionFolder(sessionId)) != null);
         var scroll = TryGetLinesScroll();
         var atBottom = FollowLatest.Visibility != Visibility.Visible && (scroll == null || scroll.VerticalOffset >= scroll.ScrollableHeight - 30);
@@ -535,7 +580,41 @@ public partial class LiveMeetingPanel : UserControl
 
     private void RenderNotes()
     {
+        if (!IsVisible)
+        {
+            notesDirty = true;
+            return;
+        }
+        notesDirty = false;
         var n = model.Notes;
+        var shownId = n.ShownId;
+        var session = shownId is { } sid ? model.Store.Snapshot(sid) : null;
+        var notesRev = shownId is { } rid ? model.Store.GetNotesRevision(rid) : 0L;
+        var displayMode = model.SpeakerDisplayFor(session);
+        var template = model.TemplateFor(session);
+        var names = session != null ? SpeakerLabels.Names(session) : null;
+        var namesKey = names != null && names.Count > 0
+            ? string.Join(",", names.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}"))
+            : "";
+        var key = string.Join("|",
+            shownId ?? "",
+            notesRev,
+            n.Notes.IsEmpty ? "0" : "1",
+            n.Notes.UpdatedAt?.Ticks ?? 0,
+            n.Notes.Covered,
+            n.Notes.Final ? "1" : "0",
+            (int)n.Status,
+            model.Ai.HasKey ? "1" : "0",
+            model.Settings.LiveNotes ? "1" : "0",
+            L.Language,
+            Theme.IsDark ? "1" : "0",
+            (int)displayMode,
+            template.Id,
+            template.BuiltIn ? "1" : "0",
+            namesKey);
+        if (key == lastNotesKey && NotesHost.Content != null) return;
+        lastNotesKey = key;
+
         NotesHost.Content = n.Notes.IsEmpty
             ? new System.Windows.Controls.TextBlock
             {
@@ -544,10 +623,10 @@ public partial class LiveMeetingPanel : UserControl
                     : model.Settings.LiveNotes ? L.T("聊上几句后，AI 会在这里整理纪要，之后大约每 45 秒刷新一次。")
                     : L.T("开会时不实时整理纪要，会议结束后会整理一次（可以在「设置 › AI 服务」里打开）。"),
             }
-            : NotesRenderer.Build(n.Notes, (n.ShownId is { } shown ? model.Store.Get(shown)?.StartedAt : null) ?? DateTime.Now,
-                names: n.ShownId is { } named && model.Store.Snapshot(named) is { } s ? SpeakerLabels.Names(s) : null,
-                localizeHeadings: model.TemplateFor(n.ShownId is { } templateSession ? model.Store.Get(templateSession) : null).BuiltIn,
-                displayMode: model.SpeakerDisplayFor(n.ShownId is { } ds ? model.Store.Get(ds) : null));
+            : NotesRenderer.Build(n.Notes, session?.StartedAt ?? DateTime.Now,
+                names: names,
+                localizeHeadings: template.BuiltIn,
+                displayMode: displayMode);
         UiText.Set(NotesState, "Text", () => n.Status switch
         {
             NotesEngine.State.Updating => L.T("纪要整理中…"),
