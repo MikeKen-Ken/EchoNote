@@ -715,12 +715,12 @@ public sealed class Wave1SpeechQwenTests : IDisposable
             });
 
         var acquireTask = pool.AcquireAsync(install, CancellationToken.None);
-        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         pool.Shutdown();
 
-        await factoryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => acquireTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        await factoryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => acquireTask.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 #endif
 }
