@@ -1,4 +1,9 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Flora.Localization;
 using Microsoft.Win32;
@@ -14,6 +19,12 @@ public partial class InboxWindow : Window
     private InboxItem? Selected => (Rows.SelectedItem as Row)?.Item;
     private Row[] previous = [];
     private string? feedback;
+    private bool adding;
+    private bool closed;
+    private static readonly HashSet<string> SupportedExtensions = new(
+        RecordingInbox.Formats.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(f => f.Trim().TrimStart('*')),
+        StringComparer.OrdinalIgnoreCase);
 
     internal static void ShowFor(Window owner, AppModel model)
     {
@@ -43,7 +54,7 @@ public partial class InboxWindow : Window
         this.controller = controller;
         InitializeComponent();
         timer.Tick += (_, _) => Refresh();
-        Closed += (_, _) => timer.Stop();
+        Closed += (_, _) => { closed = true; timer.Stop(); };
         timer.Start();
         Refresh();
     }
@@ -94,23 +105,152 @@ public partial class InboxWindow : Window
     {
         var dlg = new OpenFileDialog { Multiselect = true, Filter = "Audio / Video|" + RecordingInbox.Formats };
         if (dlg.ShowDialog(this) != true) return;
+        await EnqueueFilesAsync(dlg.FileNames);
+    }
+
+    private async Task EnqueueFilesAsync(IReadOnlyList<string> paths, int skippedUnsupported = 0)
+    {
+        if (adding) return;
+        adding = true;
         Add.IsEnabled = false;
-        bool failed = false;
+        int added = 0;
+        int failed = 0;
         feedback = null;
-        foreach (var path in dlg.FileNames)
+        try
         {
-            try
+            foreach (var path in paths)
             {
-                var item = await Task.Run(() => Queue.AddAsync(path));
-                Refresh();
-                Rows.SelectedItem = previous.FirstOrDefault(r => r.Item.Id == item.Id);
-                if (Rows.SelectedItem != null) Rows.ScrollIntoView(Rows.SelectedItem);
+                if (closed) break;
+                try
+                {
+                    var item = await Task.Run(() => Queue.AddAsync(path));
+                    added++;
+                    if (closed) break;
+                    Refresh();
+                    Rows.SelectedItem = previous.FirstOrDefault(r => r.Item.Id == item.Id);
+                    if (Rows.SelectedItem != null) Rows.ScrollIntoView(Rows.SelectedItem);
+                }
+                catch { failed++; }
             }
-            catch { failed = true; }
         }
-        if (failed) feedback = "请检查录音格式、磁盘空间和权限。";
-        Add.IsEnabled = true;
-        Refresh();
+        finally
+        {
+            adding = false;
+            if (!closed)
+            {
+                int totalFailed = failed + skippedUnsupported;
+                if (added > 0 && totalFailed > 0)
+                    feedback = L.F("已加入 {0} 个文件，{1} 个失败或不支持。请检查录音格式、磁盘空间和权限。", added, totalFailed);
+                else if (added > 0)
+                    feedback = L.F("已加入 {0} 个文件到转写队列。", added);
+                else if (totalFailed > 0)
+                    feedback = L.F("{0} 个文件未能加入，请检查录音格式、磁盘空间和权限。", totalFailed);
+                Add.IsEnabled = true;
+                Refresh();
+            }
+        }
+    }
+
+    private static bool IsSupportedInboxFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            if (Directory.Exists(full) || !File.Exists(full)) return false;
+            var attrs = File.GetAttributes(full);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+            var parent = Path.GetDirectoryName(full);
+            for (var dir = parent != null ? new DirectoryInfo(parent) : null; dir != null; dir = dir.Parent)
+            {
+                if ((File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) != 0)
+                    return false;
+            }
+            return SupportedExtensions.Contains(Path.GetExtension(full));
+        }
+        catch { return false; }
+    }
+
+    private static (string[] Valid, int Skipped) ExtractDroppedFiles(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] raw || raw.Length == 0)
+            return ([], 0);
+        var unique = raw.Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var valid = unique.Where(IsSupportedInboxFile).ToArray();
+        return (valid, unique.Length - valid.Length);
+    }
+
+    private void SetDropHint(bool visible, int count = 0, int skipped = 0)
+    {
+        if (DropHintBanner == null) return;
+        DropHintBanner.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible || DropHintText == null) return;
+        DropHintText.Text = skipped > 0
+            ? L.F("松开鼠标，将 {0} 个音视频文件加入转写队列（将跳过 {1} 个不支持项）", count, skipped)
+            : count > 1
+                ? L.F("松开鼠标，将 {0} 个音视频文件加入转写队列", count)
+                : L.T("松开鼠标，将音视频文件加入转写队列");
+    }
+
+    private void HandleDrag(DragEventArgs e)
+    {
+        if (adding)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            SetDropHint(false);
+            return;
+        }
+        var (valid, skipped) = ExtractDroppedFiles(e);
+        bool ok = valid.Length > 0;
+        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+        SetDropHint(ok, valid.Length, skipped);
+    }
+
+    private void Window_DragEnter(object sender, DragEventArgs e) => HandleDrag(e);
+    private void Window_DragOver(object sender, DragEventArgs e) => HandleDrag(e);
+    private void Window_DragLeave(object sender, DragEventArgs e) => SetDropHint(false);
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        SetDropHint(false);
+        e.Handled = true;
+        if (adding) return;
+        var (valid, skipped) = ExtractDroppedFiles(e);
+        if (valid.Length == 0)
+        {
+            if (skipped > 0)
+            {
+                feedback = L.T("请检查录音格式、磁盘空间和权限。");
+                Refresh();
+            }
+            return;
+        }
+        await EnqueueFilesAsync(valid, skipped);
+    }
+
+    private static bool HasOpenComboBox(DependencyObject? root)
+    {
+        if (root == null) return false;
+        if (root is ComboBox { IsDropDownOpen: true }) return true;
+        if (root is not Visual && root is not System.Windows.Media.Media3D.Visual3D) return false;
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+            if (HasOpenComboBox(VisualTreeHelper.GetChild(root, i))) return true;
+        return false;
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (Keyboard.FocusedElement is TextBoxBase) return;
+        if (HasOpenComboBox(this)) return;
+        e.Handled = true;
+        Close();
     }
 
     private void Run(Action action)

@@ -4,7 +4,9 @@
         xmlns:local="clr-namespace:Flora.App"
         Foreground="{DynamicResource Ink}" FontFamily="Microsoft YaHei UI, Segoe UI"
         Title="{local:Loc Key='对话记录'}" Width="1320" Height="860" MinWidth="780" MinHeight="480"
-        Background="{DynamicResource Ground}" WindowStartupLocation="CenterScreen">
+        Background="{DynamicResource Ground}" WindowStartupLocation="CenterScreen"
+        AllowDrop="True" PreviewDragEnter="MainWindow_DragEnter" PreviewDragOver="MainWindow_DragOver"
+        PreviewDragLeave="MainWindow_DragLeave" PreviewDrop="MainWindow_Drop">
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="290"/>
@@ -81,10 +83,15 @@
                         </ComboBox>
                     </DockPanel>
                     <Grid Margin="0,8,0,0">
-                        <TextBox x:Name="SearchBox" Style="{StaticResource Field}" Padding="28,7,8,7" TextChanged="Search_Changed" KeyDown="Search_KeyDown"/>
+                        <TextBox x:Name="SearchBox" Style="{StaticResource Field}" Padding="28,7,28,7" TextChanged="Search_Changed" KeyDown="Search_KeyDown"/>
                         <TextBlock Text="⌕" Foreground="{DynamicResource Faint}" FontSize="14" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                        <TextBlock x:Name="SearchHint" Text="{local:Loc Key='搜人名、内容或 #标签'}" Foreground="{DynamicResource Faint}" FontSize="13" Margin="31,0,0,0"
-                                   VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <TextBlock x:Name="SearchHint" Text="{local:Loc Key='搜人名、内容或 #标签'}" Foreground="{DynamicResource Faint}" FontSize="13" Margin="31,0,26,0"
+                                   VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="ClearSearchBtn" Content="×" Style="{StaticResource GhostBtn}"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0" Padding="6,2"
+                                FontSize="14" Foreground="{DynamicResource Faint}" Visibility="Collapsed"
+                                ToolTip="{local:Loc Key='清空搜索'}" AutomationProperties.Name="{local:Loc Key='清空搜索'}"
+                                Click="ClearSearch_Click"/>
                     </Grid>
                     <Border Background="{DynamicResource SurfaceAlt}" CornerRadius="7" Padding="2" Margin="0,10,0,0">
                         <Border.Resources>
@@ -352,29 +359,102 @@
                                   ToolTip="{local:Loc Key='这场会议的纪要模板：换了就按新模板重新整理'}" SelectionChanged="Template_Changed"/>
                         <Button x:Name="NotesBtn" Content="{local:Loc Key='生成纪要'}" Style="{StaticResource PrimaryBtn}" Click="Generate_Click" Margin="10,0,0,0"/>
                     </WrapPanel>
-                            <Border x:Name="AudioReplayBar" Margin="0,0,0,8" Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
-                                    Padding="16,10" Visibility="Collapsed">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Button x:Name="AudioPlayBtn" Content="▶" Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="12"
-                                            VerticalAlignment="Center" Click="AudioPlay_Click" ToolTip="{local:Loc Key='播放 / 暂停本场录音'}"/>
-                                    <TextBlock x:Name="AudioClockText" Grid.Column="1" Text="00:00 / 00:00" FontSize="12" Foreground="{DynamicResource Muted}"
-                                               VerticalAlignment="Center" Margin="12,0,12,0"/>
-                                    <Slider x:Name="AudioSlider" Grid.Column="2" Minimum="0" Maximum="100" VerticalAlignment="Center"
-                                            PreviewMouseLeftButtonDown="AudioSlider_Down" PreviewMouseLeftButtonUp="AudioSlider_Up" ValueChanged="AudioSlider_ValueChanged"/>
-                                    <Button Grid.Column="3" Content="{local:Loc Key='删除录音'}" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="8,3"
-                                            Margin="10,0,0,0" VerticalAlignment="Center" Click="AudioDelete_Click" ToolTip="{local:Loc Key='删除本场本地录音文件以释放空间'}"/>
-                                </Grid>
-                            </Border>
                     <TextBlock x:Name="LibraryError" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,8"/>
                 </StackPanel>
                 </ScrollViewer>
+                <Border x:Name="AudioReplayBar" DockPanel.Dock="Bottom" Margin="0,10,0,0" Background="{DynamicResource Surface}"
+                        BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="12,7" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="AudioBackBtn" Grid.Column="0" Content="-5s" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="6,3"
+                                Margin="0,0,4,0" VerticalAlignment="Center" Click="AudioBack_Click" ToolTip="{local:Loc Key='快退 5 秒 (←)'}"/>
+                        <Button x:Name="AudioPlayBtn" Grid.Column="1" Content="▶" Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="12"
+                                VerticalAlignment="Center" Click="AudioPlay_Click" ToolTip="{local:Loc Key='播放 / 暂停本场录音 (Space)'}"/>
+                        <Button x:Name="AudioFwdBtn" Grid.Column="2" Content="+5s" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="6,3"
+                                Margin="4,0,0,0" VerticalAlignment="Center" Click="AudioFwd_Click" ToolTip="{local:Loc Key='快进 5 秒 (→)'}"/>
+                        <TextBlock x:Name="AudioClockText" Grid.Column="3" Text="00:00 / 00:00" FontSize="12" Foreground="{DynamicResource Muted}"
+                                   VerticalAlignment="Center" Margin="10,0,10,0"/>
+                        <Slider x:Name="AudioSlider" Grid.Column="4" Minimum="0" Maximum="100" VerticalAlignment="Center"
+                                IsMoveToPointEnabled="True"
+                                PreviewMouseLeftButtonDown="AudioSlider_Down" PreviewMouseLeftButtonUp="AudioSlider_Up"
+                                LostMouseCapture="AudioSlider_LostMouseCapture" ValueChanged="AudioSlider_ValueChanged"/>
+                        <Button x:Name="AudioSpeedBtn" Grid.Column="5" Content="1x" Style="{StaticResource Btn}" FontSize="11.5" Padding="8,3"
+                                MinWidth="42" Margin="10,0,0,0" VerticalAlignment="Center" Click="AudioSpeed_Click"
+                                ToolTip="{local:Loc Key='切换播放倍速 (1x → 1.25x → 1.5x → 2x → 0.75x)'}"/>
+                        <ToggleButton x:Name="AudioFollowToggle" Grid.Column="6" Content="{local:Loc Key='跟随播放'}" IsChecked="True"
+                                      Margin="6,0,0,0" VerticalAlignment="Center" Cursor="Hand" FontSize="11.5"
+                                      Checked="AudioFollow_Checked"
+                                      ToolTip="{local:Loc Key='播放时自动高亮并滚动到当前逐字稿'}">
+                            <ToggleButton.Style>
+                                <Style TargetType="ToggleButton">
+                                    <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+                                    <Setter Property="Padding" Value="8,3"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                        BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="b" Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                                        <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource PrimarySoftBorder}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource Primary}"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="b" Property="Opacity" Value="0.86"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter TargetName="b" Property="Opacity" Value="0.4"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ToggleButton.Style>
+                        </ToggleButton>
+                        <Button Grid.Column="7" Content="{local:Loc Key='删除录音'}" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="7,3"
+                                Margin="6,0,0,0" VerticalAlignment="Center" Click="AudioDelete_Click" ToolTip="{local:Loc Key='删除本场本地录音文件以释放空间'}"/>
+                    </Grid>
+                </Border>
                 <DockPanel>
+                    <Border x:Name="InMeetingSearchBar" DockPanel.Dock="Top" Visibility="Collapsed"
+                            Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="8,5" Margin="0,0,0,8">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                <TextBlock x:Name="InMeetingSearchCount" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,8,0"/>
+                                <Button x:Name="InMeetingPrevBtn" Content="↑" Style="{StaticResource GhostBtn}" Click="PreviousMatch_Click" Padding="7,2"
+                                        ToolTip="{local:Loc Key='上一个匹配 (Shift+Enter)'}" AutomationProperties.Name="{local:Loc Key='上一个匹配'}"/>
+                                <Button x:Name="InMeetingNextBtn" Content="↓" Style="{StaticResource GhostBtn}" Click="NextMatch_Click" Padding="7,2"
+                                        ToolTip="{local:Loc Key='下一个匹配 (Enter)'}" AutomationProperties.Name="{local:Loc Key='下一个匹配'}"/>
+                                <Button x:Name="InMeetingCloseBtn" Content="×" Style="{StaticResource GhostBtn}" Click="CloseInMeetingSearch_Click" Padding="7,2" Margin="2,0,0,0"
+                                        Foreground="{DynamicResource Muted}" ToolTip="{local:Loc Key='关闭会内搜索 (Esc)'}" AutomationProperties.Name="{local:Loc Key='关闭会内搜索'}"/>
+                            </StackPanel>
+                            <Grid>
+                                <TextBox x:Name="InMeetingSearchBox" Style="{StaticResource Field}" Padding="26,5,8,5" MinHeight="26" FontSize="12.5"
+                                         VerticalContentAlignment="Center"
+                                         Tag="{local:Loc Key='在本场逐字稿与纪要中搜索…'}"
+                                         TextChanged="InMeetingSearch_Changed" KeyDown="InMeetingSearch_KeyDown"/>
+                                <TextBlock Text="⌕" Foreground="{DynamicResource Faint}" FontSize="13" Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
                     <StackPanel x:Name="SearchNavigation" DockPanel.Dock="Top" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,8">
                         <TextBlock x:Name="SearchCount" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
                         <Button Content="↑" Style="{StaticResource GhostBtn}" Click="PreviousMatch_Click" Padding="9,3" ToolTip="{local:Loc Key='上一个匹配'}" AutomationProperties.Name="{local:Loc Key='上一个匹配'}"/>
@@ -383,12 +463,47 @@
                     <local:ReadingPanes x:Name="RecordPanes" HasLineTools="True">
                     <Border x:Name="LinesScroll" Style="{StaticResource Panel}" Padding="0" Margin="0">
                         <DockPanel>
-                            <Border DockPanel.Dock="Top" Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,4">
+                            <Border DockPanel.Dock="Top" Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="10,4">
                                 <DockPanel>
                                     <Button x:Name="InsertLinesBtn" DockPanel.Dock="Right" Content="{local:Loc Key='＋ 补录内容'}" Style="{StaticResource GhostBtn}" FontSize="12" Padding="8,3"
-                                            Foreground="{DynamicResource Primary}" Click="InsertLines_Click" ToolTip="{local:Loc Key='手工插入或按「发言人: 内容」样板批量补录遗漏的会议内容'}"/>
-                                    <TextBlock x:Name="LinesToolbarHint" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource Faint}"
-                                               Text="{local:Loc Key='逐字稿'}" ToolTip="{local:Loc Key='点击任意一句右侧 ✎ 可编辑，或点右侧「补录内容」插入缺失片段'}"/>
+                                            VerticalAlignment="Center" Foreground="{DynamicResource Primary}" Click="InsertLines_Click" ToolTip="{local:Loc Key='手工插入或按「发言人: 内容」样板批量补录遗漏的会议内容'}"/>
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LinesToolbarHint" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource Faint}" Margin="0,0,8,0"
+                                                   Text="{local:Loc Key='逐字稿'}" ToolTip="{local:Loc Key='点击任意一句右侧 ✎ 或双击行空白区可原位编辑，或点右侧「补录内容」插入缺失片段'}"/>
+                                        <Border Background="{DynamicResource SurfaceAlt}" CornerRadius="6" Padding="2" Margin="0,1,6,1" VerticalAlignment="Center">
+                                            <Border.Resources>
+                                                <Style x:Key="LineFilterPill" TargetType="RadioButton" BasedOn="{StaticResource Seg}">
+                                                    <Setter Property="FontSize" Value="11"/>
+                                                    <Setter Property="Margin" Value="0"/>
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="RadioButton">
+                                                                <Border x:Name="pill" Background="Transparent" CornerRadius="4" Padding="7,2">
+                                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsChecked" Value="True">
+                                                                        <Setter TargetName="pill" Property="Background" Value="{DynamicResource Surface}"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Primary}"/>
+                                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </Border.Resources>
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="LineFilterAllBtn" Content="{local:Loc Key='全部'}" GroupName="lineFilter"
+                                                             Style="{StaticResource LineFilterPill}" IsChecked="True" Click="LineFilterAll_Click"/>
+                                                <RadioButton x:Name="LineFilterStarredBtn" Content="{local:Loc Key='★ 仅标星'}" GroupName="lineFilter"
+                                                             Style="{StaticResource LineFilterPill}" Click="LineFilterStarred_Click"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <ComboBox x:Name="LineSpeakerFilterBox" MinWidth="92" MaxWidth="150" MinHeight="24" Height="24" FontSize="11"
+                                                  Margin="0,1,4,1" VerticalAlignment="Center" SelectionChanged="LineSpeakerFilter_Changed"
+                                                  ToolTip="{local:Loc Key='按发言人筛选逐字稿'}" AutomationProperties.Name="{local:Loc Key='按发言人筛选逐字稿'}"/>
+                                    </WrapPanel>
                                 </DockPanel>
                             </Border>
                             <!-- Only the lines in view are made: a long meeting has thousands, each with two
@@ -409,82 +524,114 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid x:Name="lineRow" Background="Transparent" Margin="10,0,10,14" LayoutTransform="{StaticResource ReadingTransform}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="78"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel>
-                                                <Border x:Name="whoChip" CornerRadius="4" Padding="4,1,4,1" Margin="-4,-1,4,0" Background="Transparent"
-                                                        Cursor="Hand" ToolTip="{local:Loc Key='点击修正这句的发言人或改名'}" MouseLeftButtonUp="LineSpeaker_Click">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="74"/>
-                                                        <TextBlock x:Name="whoDrop" Text="▾" Foreground="{Binding WhoBrush}" FontSize="10" Margin="3,1,0,0" Opacity="0" VerticalAlignment="Center"/>
-                                                    </StackPanel>
-                                                </Border>
-                                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                                    <Border x:Name="replayChip" CornerRadius="4" Padding="3,1,4,1" Margin="-3,-1,0,-1"
-                                                            Cursor="Hand" MouseLeftButtonUp="PlayLine_Click">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border">
-                                                                <Setter Property="Background" Value="Transparent"/>
-                                                                <Setter Property="ToolTip" Value="{local:Loc Key='点此从该句原声回听（开启本机录音留存后可用）'}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding CanReplay}" Value="True">
-                                                                        <Setter Property="ToolTip" Value="{local:Loc Key='点击从此句原声回听'}"/>
-                                                                    </DataTrigger>
-                                                                    <MultiDataTrigger>
-                                                                        <MultiDataTrigger.Conditions>
-                                                                            <Condition Binding="{Binding CanReplay}" Value="True"/>
-                                                                            <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
-                                                                        </MultiDataTrigger.Conditions>
-                                                                        <Setter Property="Background" Value="{DynamicResource PrimarySoft}"/>
-                                                                    </MultiDataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <TextBlock x:Name="replayGlyph" Text="▶" Foreground="{DynamicResource Primary}" FontSize="9" Margin="0,0,3,0"
-                                                                       VerticalAlignment="Center" Visibility="{Binding ReplayVisibility}"/>
-                                                            <TextBlock x:Name="timeText" Text="{Binding Time}" FontSize="11" VerticalAlignment="Center">
-                                                                <TextBlock.Style>
-                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource Faint}"/>
-                                                                        <Style.Triggers>
-                                                                            <MultiDataTrigger>
-                                                                                <MultiDataTrigger.Conditions>
-                                                                                    <Condition Binding="{Binding CanReplay}" Value="True"/>
-                                                                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border}}" Value="True"/>
-                                                                                </MultiDataTrigger.Conditions>
-                                                                                <Setter Property="Foreground" Value="{DynamicResource Primary}"/>
-                                                                            </MultiDataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </TextBlock.Style>
-                                                            </TextBlock>
+                                        <Border x:Name="lineRowFrame" Background="Transparent" BorderBrush="Transparent" BorderThickness="3,0,0,0"
+                                                CornerRadius="4" Padding="7,4,6,4" Margin="4,0,6,10" LayoutTransform="{StaticResource ReadingTransform}"
+                                                MouseLeftButtonDown="LineRow_MouseLeftButtonDown">
+                                            <Grid x:Name="lineRow" Background="Transparent">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="78"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <Border x:Name="whoChip" CornerRadius="4" Padding="4,1,4,1" Margin="-4,-1,4,0" Background="Transparent"
+                                                            Cursor="Hand" ToolTip="{local:Loc Key='点击修正这句的发言人或改名'}" MouseLeftButtonUp="LineSpeaker_Click">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="74"/>
+                                                            <TextBlock x:Name="whoDrop" Text="▾" Foreground="{Binding WhoBrush}" FontSize="10" Margin="3,1,0,0" Opacity="0" VerticalAlignment="Center"/>
                                                         </StackPanel>
                                                     </Border>
-                                                    <TextBlock Text="{Binding StarGlyph}" Foreground="{Binding StarBrush}" Opacity="{Binding StarOpacity}"
-                                                               FontSize="12" Margin="6,0,0,0" Cursor="Hand" VerticalAlignment="Center"
-                                                               ToolTip="{local:Loc Key='标星重点（AI 整理纪要时优先纳入）'}" MouseLeftButtonUp="StarLine_Click"/>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                        <Border x:Name="replayChip" CornerRadius="4" Padding="3,1,4,1" Margin="-3,-1,0,-1"
+                                                                Cursor="Hand" MouseLeftButtonUp="PlayLine_Click">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="Transparent"/>
+                                                                    <Setter Property="ToolTip" Value="{local:Loc Key='点此从该句原声回听（开启本机录音留存后可用）'}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding CanReplay}" Value="True">
+                                                                            <Setter Property="ToolTip" Value="{local:Loc Key='点击从此句原声回听'}"/>
+                                                                        </DataTrigger>
+                                                                        <MultiDataTrigger>
+                                                                            <MultiDataTrigger.Conditions>
+                                                                                <Condition Binding="{Binding CanReplay}" Value="True"/>
+                                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                            </MultiDataTrigger.Conditions>
+                                                                            <Setter Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                                                        </MultiDataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <TextBlock x:Name="replayGlyph" Text="▶" Foreground="{DynamicResource Primary}" FontSize="9" Margin="0,0,3,0"
+                                                                           VerticalAlignment="Center" Visibility="{Binding ReplayVisibility}"/>
+                                                                <TextBlock x:Name="timeText" Text="{Binding Time}" FontSize="11" VerticalAlignment="Center">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource Faint}"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding Playing}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource Primary}"/>
+                                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                                </DataTrigger>
+                                                                                <MultiDataTrigger>
+                                                                                    <MultiDataTrigger.Conditions>
+                                                                                        <Condition Binding="{Binding CanReplay}" Value="True"/>
+                                                                                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border}}" Value="True"/>
+                                                                                    </MultiDataTrigger.Conditions>
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource Primary}"/>
+                                                                                </MultiDataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <TextBlock x:Name="starChip" Text="{Binding StarGlyph}" Foreground="{Binding StarBrush}" Opacity="{Binding StarOpacity}"
+                                                                   FontSize="12" Margin="6,0,0,0" Cursor="Hand" VerticalAlignment="Center"
+                                                                   ToolTip="{local:Loc Key='标星重点（AI 整理纪要时优先纳入）'}" MouseLeftButtonUp="StarLine_Click"/>
+                                                    </StackPanel>
                                                 </StackPanel>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="1">
-                                                <local:SelectableText Text="{Binding Src}" Marks="{Binding Fixes}" FontSize="14"
-                                                                      ContextMenuOpening="Src_ContextMenuOpening" Loaded="LineBox_Loaded" DataContextChanged="LineBox_DataContextChanged"/>
-                                                <local:SelectableText Text="{Binding Dst}" Visibility="{Binding DstVisibility}" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,3,0,0"
-                                                                      Loaded="LineBox_Loaded" DataContextChanged="LineBox_DataContextChanged"/>
-                                            </StackPanel>
-                                            <Border x:Name="editLineBtn" Grid.Column="2" CornerRadius="4" Padding="5,2" Margin="8,-2,0,0"
-                                                    Background="Transparent" VerticalAlignment="Top" Cursor="Hand" Opacity="0"
-                                                    ToolTip="{local:Loc Key='编辑逐字稿'}" MouseLeftButtonUp="EditLine_Click">
-                                                <TextBlock x:Name="editLineGlyph" Text="✎" Foreground="{DynamicResource Faint}" FontSize="13" VerticalAlignment="Center"/>
-                                            </Border>
-                                        </Grid>
+                                                <StackPanel x:Name="lineReadPanel" Grid.Column="1">
+                                                    <local:SelectableText Text="{Binding Src}" Marks="{Binding Fixes}" FontSize="14"
+                                                                          ContextMenuOpening="Src_ContextMenuOpening" Loaded="LineBox_Loaded" DataContextChanged="LineBox_DataContextChanged"/>
+                                                    <local:SelectableText Text="{Binding Dst}" Visibility="{Binding DstVisibility}" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,3,0,0"
+                                                                          Loaded="LineBox_Loaded" DataContextChanged="LineBox_DataContextChanged"/>
+                                                </StackPanel>
+                                                <StackPanel x:Name="lineEditPanel" Grid.Column="1" Visibility="Collapsed">
+                                                    <TextBox x:Name="lineInlineEditor" Style="{StaticResource Field}"
+                                                             Text="{Binding EditDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             FontSize="14" Padding="8,6" MinHeight="48" MaxHeight="180"
+                                                             AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                                             VerticalScrollBarVisibility="Auto" IsUndoEnabled="False"
+                                                             PreviewKeyDown="InlineEditor_PreviewKeyDown"
+                                                             IsVisibleChanged="InlineEditor_IsVisibleChanged"/>
+                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                                                        <Button Content="{local:Loc Key='取消'}" Style="{StaticResource GhostBtn}"
+                                                                FontSize="11.5" Padding="8,3" Margin="0,0,6,0" Click="CancelInlineEdit_Click"/>
+                                                        <Button Content="{local:Loc Key='✓ 保存'}" Style="{StaticResource PrimaryBtn}"
+                                                                FontSize="11.5" Padding="10,3" Click="SaveInlineEdit_Click"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <Border x:Name="editLineBtn" Grid.Column="2" CornerRadius="4" Padding="5,2" Margin="8,-2,0,0"
+                                                        Background="Transparent" VerticalAlignment="Top" Cursor="Hand" Opacity="0"
+                                                        ToolTip="{local:Loc Key='编辑逐字稿'}" MouseLeftButtonUp="EditLine_Click">
+                                                    <TextBlock x:Name="editLineGlyph" Text="✎" Foreground="{DynamicResource Faint}" FontSize="13" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding Located}" Value="True">
-                                                <Setter TargetName="lineRow" Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                                <Setter TargetName="lineRowFrame" Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Playing}" Value="True">
+                                                <Setter TargetName="lineRowFrame" Property="Background" Value="{DynamicResource PrimarySoft}"/>
+                                                <Setter TargetName="lineRowFrame" Property="BorderBrush" Value="{DynamicResource Primary}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                                                <Setter TargetName="lineReadPanel" Property="Visibility" Value="Collapsed"/>
+                                                <Setter TargetName="lineEditPanel" Property="Visibility" Value="Visible"/>
+                                                <Setter TargetName="editLineBtn" Property="Visibility" Value="Collapsed"/>
                                             </DataTrigger>
                                             <Trigger SourceName="whoChip" Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="whoChip" Property="Background" Value="{DynamicResource PrimarySoft}"/>
@@ -534,7 +681,9 @@
                                             </Border>
                                             <TextBlock Text="{local:Loc Key='我的笔记'}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                                             <Border x:Name="UserNotesStarBadge" Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="8"
-                                                    Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                                    Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                                                    Cursor="Hand" ToolTip="{local:Loc Key='点击筛选所有已标星的逐字稿'}"
+                                                    MouseLeftButtonUp="UserNotesStarBadge_Click">
                                                 <TextBlock x:Name="UserNotesStarText" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource WarnText}"/>
                                             </Border>
                                         </StackPanel>
@@ -577,5 +726,22 @@
         <local:FollowupView x:Name="Followup" Grid.Column="1"/>
         <ContentControl x:Name="LiveHost" Grid.Column="1" Visibility="Collapsed" Focusable="False"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <Border x:Name="DropOverlay" Grid.ColumnSpan="2" Panel.ZIndex="99" Visibility="Collapsed"
+                IsHitTestVisible="False" Background="#99111320" Padding="32">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"
+                    Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Primary}"
+                    BorderThickness="2" CornerRadius="14" Padding="32,26">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock x:Name="DropOverlayIcon" Text="&#xE8B5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                               FontSize="32" Foreground="{DynamicResource Primary}" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                    <TextBlock x:Name="DropOverlayTitle" Text="{local:Loc Key='松开鼠标导入音视频'}"
+                               FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
+                               HorizontalAlignment="Center" TextAlignment="Center"/>
+                    <TextBlock x:Name="DropOverlayHint" Text="{local:Loc Key='支持 WAV、MP3、M4A、MP4、FLAC 等格式；查看已结束会议时也可拖入图片作为会议截图'}"
+                               FontSize="12.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
+                               TextAlignment="Center" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
+        </Border>
     </Grid>
 </Window>

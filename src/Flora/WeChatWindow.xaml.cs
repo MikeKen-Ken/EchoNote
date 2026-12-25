@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Flora.Localization;
 using Microsoft.Win32;
@@ -48,6 +49,7 @@ public partial class WeChatWindow : Window
     private WeChatWindow()
     {
         InitializeComponent();
+        PreviewKeyDown += Window_PreviewKeyDown;
         Icon = Icons.Mark(64, false);
         L.Changed += LanguageChanged;
         App.Model.Store.Changed += MeetingsChanged;
@@ -367,11 +369,42 @@ public partial class WeChatWindow : Window
         await ResultsReady;
     }
 
+    private void ClearQuery_Click(object sender, RoutedEventArgs e)
+    {
+        Query.Clear();
+        Query.Focus();
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            Query.Focus();
+            Query.SelectAll();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (Query.Text.Length > 0)
+            {
+                Query.Clear();
+                Query.Focus();
+            }
+            else
+            {
+                Close();
+            }
+            e.Handled = true;
+        }
+    }
+
     private void Query_Changed(object sender, TextChangedEventArgs e)
     {
         ChatPreview?.Clear();
         RelatedMedia?.Children.Clear();
-        Hint.Visibility = Query.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var hasText = Query.Text.Length > 0;
+        Hint.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+        if (ClearQueryBtn != null) ClearQueryBtn.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
         QueueResults(debounce: true);
     }
 

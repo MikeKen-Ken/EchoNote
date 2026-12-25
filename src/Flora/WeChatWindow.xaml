@@ -14,10 +14,15 @@
                     <TextBlock Text="{local:Loc Key='微信与会议'}" VerticalAlignment="Center" FontSize="20" FontWeight="SemiBold"/>
                 </DockPanel>
                 <Grid Margin="0,12,0,8">
-                    <TextBox x:Name="Query" Style="{StaticResource Field}" Padding="10,8"
+                    <TextBox x:Name="Query" Style="{StaticResource Field}" Padding="10,8,34,8"
                              TextChanged="Query_Changed" AutomationProperties.Name="{local:Loc Key='搜索聊天、语音转写、会议和纪要'}"/>
                     <TextBlock x:Name="Hint" Text="{local:Loc Key='搜索聊天、语音转写、会议和纪要'}" TextTrimming="CharacterEllipsis"
-                               Margin="12,0" Foreground="{DynamicResource Faint}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                               Margin="12,0,34,0" Foreground="{DynamicResource Faint}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <Button x:Name="ClearQueryBtn" Content="×" Style="{StaticResource GhostBtn}"
+                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
+                            Padding="6,2" FontSize="15" Foreground="{DynamicResource Muted}"
+                            Visibility="Collapsed" Click="ClearQuery_Click"
+                            ToolTip="{local:Loc Key='清空搜索'}" AutomationProperties.Name="{local:Loc Key='清空搜索'}"/>
                 </Grid>
                 <WrapPanel>
                     <Button x:Name="Link" Style="{StaticResource PrimaryBtn}" Padding="10,6" Margin="0,4,6,0"

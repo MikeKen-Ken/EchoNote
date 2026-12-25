@@ -1,5 +1,6 @@
 namespace Flora.Tests;
 
+[Collection("ProjectMemory")]
 public sealed class ProjectMemoryTests : IDisposable
 {
     private readonly DirectoryInfo temp = Directory.CreateTempSubdirectory("project-note-");

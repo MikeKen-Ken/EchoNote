@@ -22,6 +22,7 @@ public partial class TemplateWindow : Window
     {
         this.model = model;
         InitializeComponent();
+        PreviewKeyDown += Window_PreviewKeyDown;
         UiText.Set(this, "Title", () => L.F("{0} · 模板中心", L.T("拾声 · EchoNote")));
         Icon = Icons.Mark(64, false);
         current = NoteTemplates.Find(select ?? model.Settings.DefaultTemplateId, model.MyTemplates);
@@ -367,5 +368,66 @@ public partial class TemplateWindow : Window
         model.MyTemplates.RemoveAll(t => t.Id == current.Id);
         model.SaveTemplates();
         Show(NoteTemplates.Find(model.Settings.DefaultTemplateId, model.MyTemplates));
+    }
+
+    private static bool HasOpenComboBox(DependencyObject? root)
+    {
+        if (root == null) return false;
+        if (root is ComboBox { IsDropDownOpen: true }) return true;
+        if (root is not Visual && root is not System.Windows.Media.Media3D.Visual3D) return false;
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+            if (HasOpenComboBox(VisualTreeHelper.GetChild(root, i))) return true;
+        return false;
+    }
+
+    private bool HasUnsavedDraft()
+    {
+        if (draft == null) return false;
+        if (NameBox.Text != current.Name ||
+            draft.Description != current.Description ||
+            draft.Focus != current.Focus ||
+            draft.Topics != current.Topics ||
+            draft.Fishbone != current.Fishbone ||
+            draft.Terms != current.Terms ||
+            draft.Sections.Count != current.Sections.Count)
+            return true;
+        for (int i = 0; i < draft.Sections.Count; i++)
+        {
+            var a = draft.Sections[i];
+            var b = current.Sections[i];
+            if (a.Key != b.Key || a.Title != b.Title || a.Instruction != b.Instruction ||
+                a.Owner != b.Owner || a.Due != b.Due || a.Style != b.Style)
+                return true;
+        }
+        return false;
+    }
+
+    private bool ConfirmLeave()
+    {
+        if (!HasUnsavedDraft()) return true;
+        return Dialog.Confirm(this,
+            L.T("放弃未保存的模板修改？"),
+            L.T("当前自定义模板有尚未保存的改动，关闭将丢失这些修改。按 Ctrl+S 可先保存。"),
+            L.T("放弃并关闭"),
+            danger: true);
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (SaveBtn.Visibility == Visibility.Visible && SaveBtn.IsEnabled && draft != null)
+                Save_Click(SaveBtn, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (HasOpenComboBox(this)) return;
+            e.Handled = true;
+            if (!ConfirmLeave()) return;
+            Close();
+        }
     }
 }

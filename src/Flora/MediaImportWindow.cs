@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Flora.Localization;
 using Flora.Speech;
 using Microsoft.Win32;
@@ -23,22 +24,28 @@ public sealed class MediaImportWindow : Window
     private readonly Border drop = new();
     private readonly System.Windows.Shapes.Rectangle outline = new()
     {
-        Stroke = Theme.Line, StrokeThickness = 1.5, StrokeDashArray = [4, 3], RadiusX = 12, RadiusY = 12, IsHitTestVisible = false,
+        StrokeThickness = 1.5, StrokeDashArray = [4, 3], RadiusX = 12, RadiusY = 12, IsHitTestVisible = false,
     };
     private CancellationTokenSource? cancellation;
+    private bool batching;
+    private bool initialFileHandled;
     public string? ImportedId { get; private set; }
 
     /// Media the recognizer can read (Media Foundation): the picker's filter and what a drop accepts.
     private static readonly string[] Kinds = [".wav", ".mp3", ".m4a", ".mp4", ".wma", ".aac", ".flac", ".wmv", ".avi", ".mov", ".mkv", ".webm"];
+    private static readonly HashSet<string> InboxKinds = new(
+        RecordingInbox.Formats.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(f => f.Trim().TrimStart('*')),
+        StringComparer.OrdinalIgnoreCase);
 
-    public MediaImportWindow(AppModel model)
+    public MediaImportWindow(AppModel model, string? initialFile = null)
     {
         this.model = model;
         // One column: the file (what most people import) as the big target, a link below it.
         Width = 520; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = (System.Windows.Media.Brush)FindResource("Ground");
-        Foreground = Theme.Ink;
+        SetResourceReference(BackgroundProperty, "Ground");
+        SetResourceReference(ForegroundProperty, "Ink");
         UiText.Set(this, "Title", () => L.T("导入音视频"));
         MaxHeight = SystemParameters.WorkArea.Height;
         var panel = new StackPanel { Margin = new(24, 22, 24, 20) };
@@ -53,11 +60,14 @@ public sealed class MediaImportWindow : Window
         SeparateVoices.Checked += (_, _) => UpdateEngineHint();
         SeparateVoices.Unchecked += (_, _) => UpdateEngineHint();
         engine.Children.Add(EngineHint);
-        panel.Children.Add(new Border
+        var engineCard = new Border
         {
-            Background = Theme.Surface, CornerRadius = new CornerRadius(8), Child = engine,
+            CornerRadius = new CornerRadius(8), Child = engine, BorderThickness = new Thickness(1),
             Padding = new Thickness(12), Margin = new Thickness(0, 12, 0, 14)
-        });
+        };
+        engineCard.SetResourceReference(Border.BackgroundProperty, "Surface");
+        engineCard.SetResourceReference(Border.BorderBrushProperty, "Line");
+        panel.Children.Add(engineCard);
         UseQwen.Checked += (_, _) => UpdateEngineHint();
         UseQwen.Unchecked += (_, _) => UpdateEngineHint();
         UpdateEngineHint();
@@ -73,12 +83,12 @@ public sealed class MediaImportWindow : Window
         UiText.Set(file, "Content", () => L.T("选择本地文件"));
         inside.Children.Add(file);
         var hint = new TextBlock { FontSize = 12, Foreground = Theme.Grey2, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new(0, 10, 0, 0) };
-        UiText.Set(hint, "Text", () => L.T("也可以把文件拖到这里 · 支持 WAV、MP3、M4A、MP4、FLAC 等"));
+        UiText.Set(hint, "Text", () => L.T("也可以把单个或多个文件拖到这里 · 支持 WAV、MP3、M4A、MP4、FLAC 等"));
         inside.Children.Add(hint);
         drop.Child = inside;
-        drop.Background = Theme.Surface;
         drop.CornerRadius = new CornerRadius(12);
         drop.Padding = new Thickness(20, 24, 20, 22);
+        Light(false);
         drop.AllowDrop = true;
         drop.DragEnter += (_, e) => Hover(e, true);
         drop.DragOver += (_, e) => Hover(e, true);
@@ -86,7 +96,10 @@ public sealed class MediaImportWindow : Window
         drop.Drop += async (_, e) =>
         {
             Light(false);
-            if (Dropped(e) is { } path) await Run(path, false);
+            if (cancellation != null || batching) return;
+            var files = DroppedFiles(e);
+            if (files.Length == 1) await Run(files[0], false);
+            else if (files.Length >= 2) await HandleMultiDropAsync(files);
         };
         // The dashed outline over the card (a Border can't dash).
         var target = new Grid();
@@ -104,7 +117,8 @@ public sealed class MediaImportWindow : Window
         Grid.SetColumn(orText, 1);
         foreach (var col in new[] { 0, 2 })
         {
-            var line = new Border { Height = 1, Background = Theme.Line, VerticalAlignment = VerticalAlignment.Center };
+            var line = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Center };
+            line.SetResourceReference(Border.BackgroundProperty, "Line");
             Grid.SetColumn(line, col);
             or.Children.Add(line);
         }
@@ -117,7 +131,7 @@ public sealed class MediaImportWindow : Window
         linkRow.Children.Add(download);
         link.Style = (Style)FindResource("Field");
         UiText.Set(link, "Tag", () => L.T("B 站、YouTube 等视频页面的链接"));
-        link.TextChanged += (_, _) => download.IsEnabled = cancellation == null && link.Text.Trim().Length > 0;
+        link.TextChanged += (_, _) => download.IsEnabled = cancellation == null && !batching && link.Text.Trim().Length > 0;
         link.KeyDown += async (_, e) => { if (e.Key == System.Windows.Input.Key.Enter && download.IsEnabled) await Run(link.Text.Trim(), true); };
         linkRow.Children.Add(link);
         panel.Children.Add(linkRow);
@@ -144,13 +158,45 @@ public sealed class MediaImportWindow : Window
             if (picker.ShowDialog(this) == true) await Run(picker.FileName, false);
         };
         download.Click += async (_, _) => await Run(link.Text.Trim(), true);
-        cancel.Click += (_, _) => { if (cancellation != null) cancellation.Cancel(); else Close(); };
+        cancel.Click += (_, _) => { if (cancellation != null) cancellation.Cancel(); else if (!batching) Close(); };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            if (cancellation != null)
+            {
+                if (cancel.IsEnabled) cancellation.Cancel();
+            }
+            else if (!batching)
+            {
+                Close();
+            }
+        };
         Closing += (_, e) =>
         {
+            if (batching) { e.Cancel = true; return; }
             if (cancellation == null) return;
             e.Cancel = true;
             if (cancel.IsEnabled) cancellation.Cancel();
         };
+        if (!string.IsNullOrWhiteSpace(initialFile))
+        {
+            var pendingFile = initialFile;
+            Loaded += async (_, _) =>
+            {
+                if (initialFileHandled) return;
+                initialFileHandled = true;
+                if (IsSupportedSingleFile(pendingFile))
+                {
+                    await Run(pendingFile, false);
+                }
+                else
+                {
+                    status.Visibility = Visibility.Visible;
+                    UiText.Set(status, "Text", () => L.T("无法导入该文件，请检查文件格式和权限。"));
+                }
+            };
+        }
     }
 
     private void UpdateEngineHint()
@@ -168,22 +214,122 @@ public sealed class MediaImportWindow : Window
 
     private void Light(bool on)
     {
-        drop.Background = on ? Theme.PrimarySoft : Theme.Surface;
-        outline.Stroke = on ? Theme.Primary : Theme.Line;
+        drop.SetResourceReference(Border.BackgroundProperty, on ? "PrimarySoft" : "Surface");
+        outline.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, on ? "Primary" : "Line");
     }
 
     private void Hover(DragEventArgs e, bool on)
     {
-        var ok = cancellation == null && Dropped(e) != null;
+        var ok = cancellation == null && !batching && DroppedFiles(e).Length > 0;
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
         Light(ok && on);
     }
 
-    /// The one media file being dropped, or null.
-    private static string? Dropped(DragEventArgs e) =>
-        e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files && File.Exists(files[0])
-        && Kinds.Contains(Path.GetExtension(files[0]).ToLowerInvariant()) ? files[0] : null;
+    private static bool IsValidDroppedFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            if (Directory.Exists(full) || !File.Exists(full)) return false;
+            var attrs = File.GetAttributes(full);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+            var parent = Path.GetDirectoryName(full);
+            for (var dir = parent != null ? new DirectoryInfo(parent) : null; dir != null; dir = dir.Parent)
+            {
+                if ((File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) != 0)
+                    return false;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool IsSupportedSingleFile(string path) =>
+        IsValidDroppedFile(path) && Kinds.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    /// Supported media files being dropped (1 file -> direct import; >=2 files -> inbox queue).
+    private string[] DroppedFiles(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] raw || raw.Length == 0)
+            return [];
+        var supported = raw.Where(p =>
+        {
+            if (!IsValidDroppedFile(p)) return false;
+            var ext = Path.GetExtension(p).ToLowerInvariant();
+            return Kinds.Contains(ext) || (model.Inbox != null && InboxKinds.Contains(ext));
+        }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (supported.Length == 1 && !Kinds.Contains(Path.GetExtension(supported[0]).ToLowerInvariant()))
+            return [];
+        return supported;
+    }
+
+    private async Task HandleMultiDropAsync(string[] files)
+    {
+        if (model.Inbox is { } inbox)
+        {
+            batching = true;
+            UseQwen.IsEnabled = SeparateVoices.IsEnabled = false;
+            file.IsEnabled = download.IsEnabled = link.IsEnabled = keepAudio.IsEnabled = cancel.IsEnabled = false;
+            drop.AllowDrop = false;
+            status.Visibility = Visibility.Visible;
+            UiText.Set(status, "Text", () => L.T("正在加入录音收件箱队列…"));
+            progress.IsIndeterminate = true;
+            progress.Visibility = Visibility.Visible;
+            int added = 0;
+            int failed = 0;
+            try
+            {
+                foreach (var path in files)
+                {
+                    try
+                    {
+                        await Task.Run(() => inbox.Queue.AddAsync(path));
+                        added++;
+                    }
+                    catch { failed++; }
+                }
+            }
+            finally
+            {
+                batching = false;
+                progress.IsIndeterminate = false;
+                progress.Visibility = Visibility.Collapsed;
+            }
+            if (added > 0)
+            {
+                model.Say(failed == 0
+                    ? L.F("已将 {0} 个文件加入录音收件箱队列", added)
+                    : L.F("已将 {0} 个文件加入录音收件箱队列（{1} 个失败或不支持）", added, failed));
+                var targetOwner = Owner
+                    ?? Application.Current?.MainWindow
+                    ?? Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => !ReferenceEquals(w, this) && w.IsLoaded);
+                Close();
+                if (targetOwner != null && !ReferenceEquals(targetOwner, this))
+                    InboxWindow.ShowFor(targetOwner, model);
+                return;
+            }
+            cancel.IsEnabled = UseQwen.IsEnabled = SeparateVoices.IsEnabled = file.IsEnabled = link.IsEnabled = keepAudio.IsEnabled = true;
+            download.IsEnabled = link.Text.Trim().Length > 0;
+            drop.AllowDrop = true;
+            UiText.Set(status, "Text", () => L.T("所拖文件均无法加入录音收件箱，请改用单文件导入或检查文件格式。"));
+            return;
+        }
+
+        var first = files.FirstOrDefault(p => Kinds.Contains(Path.GetExtension(p).ToLowerInvariant()));
+        if (first == null)
+        {
+            status.Visibility = Visibility.Visible;
+            UiText.Set(status, "Text", () => L.T("录音收件箱暂不可用，且所拖文件格式不支持直接导入。"));
+            return;
+        }
+        status.Visibility = Visibility.Visible;
+        UiText.Set(status, "Text", () => L.F("录音收件箱暂不可用，将仅导入首个文件（共拖入 {0} 个）。", files.Length));
+        model.Say(L.F("录音收件箱暂不可用，将仅导入首个文件（共 {0} 个）。", files.Length));
+        await Run(first, false);
+    }
 
     private async Task Run(string input, bool remote)
     {

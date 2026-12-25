@@ -2,6 +2,7 @@ using System.IO;
 using Flora.Localization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Flora.Speak;
 using Flora.Speech;
@@ -37,6 +38,7 @@ public partial class SettingsWindow : Window
     {
         this.model = model;
         InitializeComponent();
+        PreviewKeyDown += Window_PreviewKeyDown;
         UiText.Set(this, "Title", () => L.F("{0} · 设置", L.T("拾声 · EchoNote")));
         Icon = Icons.Mark(64, false);
         var s = model.Settings;
@@ -2458,5 +2460,41 @@ public partial class SettingsWindow : Window
     private void ForgetCoach_Click(object sender, RoutedEventArgs e)
     {
         if (model.SaveAutoCoach(null, false)) ForgetCoach.Visibility = Visibility.Collapsed;
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject node) =>
+        node is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node)
+            : LogicalTreeHelper.GetParent(node);
+
+    private static bool HasOpenComboBox(DependencyObject? root)
+    {
+        if (root == null) return false;
+        if (root is ComboBox { IsDropDownOpen: true }) return true;
+        if (root is not Visual && root is not System.Windows.Media.Media3D.Visual3D) return false;
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+            if (HasOpenComboBox(VisualTreeHelper.GetChild(root, i))) return true;
+        return false;
+    }
+
+    private bool IsAnyDropDownOpen(DependencyObject? source)
+    {
+        if (HasOpenComboBox(this)) return true;
+        for (var cur = source; cur != null; cur = ParentOf(cur))
+        {
+            if (cur is ComboBox { IsDropDownOpen: true }) return true;
+            if (cur is ComboBoxItem item && ItemsControl.ItemsControlFromItemContainer(item) is ComboBox { IsDropDownOpen: true })
+                return true;
+        }
+        return false;
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (IsAnyDropDownOpen(e.OriginalSource as DependencyObject)) return;
+        e.Handled = true;
+        Close();
     }
 }

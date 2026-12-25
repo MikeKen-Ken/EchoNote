@@ -2,7 +2,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Flora.App"
         Title="{local:Loc Key='录音收件箱'}" WindowStartupLocation="CenterOwner" Width="740" Height="650"
         MinWidth="540" MinHeight="540" Background="{DynamicResource Ground}" Foreground="{DynamicResource Ink}"
-        FontFamily="Microsoft YaHei UI, Segoe UI">
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        AllowDrop="True" DragEnter="Window_DragEnter" DragOver="Window_DragOver" DragLeave="Window_DragLeave" Drop="Window_Drop"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <DockPanel Margin="22">
         <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="{local:Loc Key='录音收件箱'}" FontSize="22" FontWeight="SemiBold"/>
@@ -45,6 +47,14 @@
                 </ListBox.ItemTemplate>
             </ListBox>
             <TextBlock x:Name="Empty" Text="{local:Loc Key='添加一段录音，或用手机发送到这台电脑。'}" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Border x:Name="DropHintBanner" Visibility="Collapsed" IsHitTestVisible="False"
+                    Background="{DynamicResource PrimarySoft}" BorderBrush="{DynamicResource Primary}"
+                    BorderThickness="1.5" CornerRadius="8" Padding="14,10" Margin="8"
+                    VerticalAlignment="Top">
+                <TextBlock x:Name="DropHintText" Text="{local:Loc Key='松开鼠标，将音视频文件加入转写队列'}"
+                           Foreground="{DynamicResource Primary}" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" TextWrapping="Wrap"/>
+            </Border>
         </Grid>
     </DockPanel>
 </Window>

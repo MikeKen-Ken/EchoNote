@@ -1,10 +1,15 @@
 using Flora.Localization;
 using Flora.Sync;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace Flora.App;
@@ -15,6 +20,8 @@ public partial class MainWindow : Window
 {
     private readonly AppModel model;
     private readonly ObservableCollection<LineVM> lines = [];
+    private readonly ICollectionView linesView;
+    private readonly LineTimeList lineTimes;
     private string? selected;
     private bool refreshingList;
     private int searchRevision;
@@ -24,6 +31,16 @@ public partial class MainWindow : Window
     {
         public bool Notes => Box != null;
     }
+    private sealed class LineTimeList(ObservableCollection<LineVM> items) : IReadOnlyList<double>
+    {
+        public double this[int index] => items[index].T;
+        public int Count => items.Count;
+        public IEnumerator<double> GetEnumerator()
+        {
+            for (var i = 0; i < items.Count; i++) yield return items[i].T;
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
     private readonly List<SearchMatch> searchMatches = [];
     /// What the transcript's lines highlight as they come into view.
     private string highlighted = "";
@@ -31,6 +48,7 @@ public partial class MainWindow : Window
     private string appliedQuery = "";
     private string? appliedSession;
     private readonly System.Windows.Threading.DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
+    private readonly System.Windows.Threading.DispatcherTimer inMeetingSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     /// While a meeting runs the store changes several times a second (each line, each translation).
     /// Redrawing the list and the details for each kept the window busy most of the time and every
     /// click waited (issue #1): the list follows at most once a second, and not while minimised.
@@ -58,11 +76,37 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer audioTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private string? currentAudioPath;
     private bool draggingAudioSlider;
+    private bool lineFilterStarredOnly;
+    private string? lineFilterSpeaker;
+    private string? lineSpeakerFilterKey;
+    private bool fillingLineSpeakerFilter;
+    private LineVM? editingLine;
+    private bool editingLineNeedsInitialFocus;
+    private string? playingLineId;
+    private string? pendingPlayLineId;
+    private double pendingPlayLineTargetT;
+    private int dragOverlayGen;
+    private bool dropping;
+    private static readonly HashSet<string> SupportedDropMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".wav", ".mp3", ".m4a", ".mp4", ".wma", ".aac", ".flac", ".wmv", ".avi", ".mov", ".mkv", ".webm",
+    };
+    private static readonly HashSet<string> SupportedInboxMediaExtensions = new(
+        RecordingInbox.Formats.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(f => f.TrimStart('*')),
+        StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> SupportedDropImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg",
+    };
+    private const long MaxDropImageBytes = 25L * 1024 * 1024;
 
     public MainWindow(AppModel model)
     {
         this.model = model;
         InitializeComponent();
+        lineTimes = new LineTimeList(lines);
+        linesView = CollectionViewSource.GetDefaultView(lines);
+        linesView.Filter = FilterTranscriptLine;
         SourceInitialized += (_, _) => Native.InstallMeetingFocusHook(this);
         model.FollowCaptureSetting(this, RefreshCapture);
         if (model.Inbox != null)
@@ -71,10 +115,13 @@ public partial class MainWindow : Window
             Closed += (_, _) => model.Inbox.Queue.MediaReceived -= MediaReceived;
         }
         searchTimer.Tick += (_, _) => { searchTimer.Stop(); RefreshList(); };
+        inMeetingSearchTimer.Tick += (_, _) => { inMeetingSearchTimer.Stop(); QueueSearch(); };
         listTimer.Tick += (_, _) => { listTimer.Stop(); RefreshList(); };
         audioTimer.Tick += (_, _) => RefreshAudioBar();
         audioPlayer.StateChanged += () => Dispatcher.BeginInvoke(RefreshAudioBar);
-        Closed += (_, _) => { searchTimer.Stop(); listTimer.Stop(); audioTimer.Stop(); audioPlayer.Dispose(); Theme.Changed -= OnThemeChanged; };
+        Closed += (_, _) => { searchTimer.Stop(); inMeetingSearchTimer.Stop(); listTimer.Stop(); audioTimer.Stop(); audioPlayer.Dispose(); Theme.Changed -= OnThemeChanged; };
+        Deactivated += (_, _) => HideDropOverlay();
+        PreviewKeyDown += MainWindow_PreviewKeyDown;
         StateChanged += (_, _) => { if (WindowState != WindowState.Minimized && listPending) RefreshList(); };
         UiText.Set(this, "Title", () => L.F("{0} · 对话记录", L.T("拾声 · EchoNote")));
         Icon = Icons.Mark(64, false);
@@ -84,7 +131,8 @@ public partial class MainWindow : Window
         var area = SystemParameters.WorkArea;
         Width = Math.Min(Width, area.Width * 0.92);
         Height = Math.Min(Height, area.Height * 0.92);
-        LinesList.ItemsSource = lines;
+        LinesList.ItemsSource = linesView;
+        UpdateAudioSpeedButton();
         FocusHistory.Open = OpenHighlight;
         SpeechTimeline.Locate = LocateTurn;
         PropertyChangedEventManager.AddHandler(L.Instance, LanguageChanged, "Item[]");
@@ -107,6 +155,16 @@ public partial class MainWindow : Window
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
         };
         Detail.SizeChanged += (_, e) => DetailHeader.MaxHeight = e.NewSize.Height * .34;
+        Detail.IsVisibleChanged += (_, _) =>
+        {
+            if (Detail.IsVisible) return;
+            CancelInlineEdit();
+            if (Detail.Visibility != Visibility.Visible)
+            {
+                CloseInMeetingSearch(refresh: false);
+                ResetLineFilter(refreshView: false);
+            }
+        };
         SessionList.PreviewMouseLeftButtonDown += (_, _) => ShowLibrary();
         SessionList.PreviewMouseRightButtonDown += (_, _) => ShowLibrary();
         // Restoring keyboard focus on activation must not navigate away from a live meeting.
@@ -163,6 +221,11 @@ public partial class MainWindow : Window
         UiText.Set(ListenBtn, "Content", () => model.IsListening ? L.T("● 收听中 · 点击结束") : L.T("开始收听"));
         ListenBtn.Style = (Style)FindResource(model.IsListening ? "OnAirBtn" : "PrimaryBtn");
         if (model.IsListening && audioPlayer.IsPlaying) audioPlayer.Pause();
+        if (model.IsListening)
+        {
+            pendingPlayLineId = null;
+            ClearPlayingLine();
+        }
         AudioReplayBar.IsEnabled = !model.IsListening;
         FocusHistory.AllowReplay(currentAudioPath != null && !model.IsListening);
         LiveBtn.Visibility = model.IsListening ? Visibility.Visible : Visibility.Collapsed;
@@ -292,6 +355,7 @@ public partial class MainWindow : Window
         listShown = DateTime.Now;
         var q = SearchBox.Text.Trim();
         SearchHint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearchBtn.Visibility = SearchBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (liveOnly && !treeDirty && treeGroups.Count > 0 && q.Length == 0 && treeQuery.Length == 0 &&
             treeScope == archiveScope && model.LiveSessionId is { } liveId &&
             model.Store.All.Count == lastSessionCount && model.Store.Snapshot(liveId) is { } liveSession)
@@ -367,6 +431,13 @@ public partial class MainWindow : Window
         var s = model.Store.Get(id);
         if (s == null) { Detail.Visibility = Visibility.Collapsed; return; }
         var switched = selected != id;
+        if (switched)
+        {
+            CancelInlineEdit();
+            pendingPlayLineId = null;
+            ClearPlayingLine();
+            ResetLineFilter(refreshView: false);
+        }
         FocusHistory.ShowFor(model.Store, id);
         if (switched) NotesScroll.ScrollToTop();
         if (switched && (TitleBox.IsKeyboardFocused || UserNotesBox.IsKeyboardFocused)) SearchBox.Focus();
@@ -379,9 +450,7 @@ public partial class MainWindow : Window
         if (!TitleBox.IsKeyboardFocused) TitleBox.Text = DisplayTitle(s);
         if (!UserNotesBox.IsKeyboardFocused) UserNotesBox.Text = s.UserNotes ?? "";
         UserNotesPlaceholder.Visibility = string.IsNullOrEmpty(UserNotesBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-        var starredCount = s.Lines.Count(l => l.Starred == true);
-        UserNotesStarBadge.Visibility = starredCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (starredCount > 0) UiText.Set(UserNotesStarText, "Text", () => L.F("★ {0} 句已标星", starredCount));
+        UpdateStarBadgeCount(s.Lines.Count(l => l.Starred == true));
         UserNotesSavedHint.Foreground = Theme.Grey2;
         UiText.Set(UserNotesSavedHint, "Text", () => L.T("AI 整理纪要时会优先纳入"));
         UiText.Set(MetaText, "Text", () => L.F("{0:yyyy年M月d日 HH:mm} · 时长 {1} · {2} 句{3}", s.StartedAt.ToLocalTime(), Minutes(s), s.Lines.Count, (s.Id == model.LiveSessionId ? " · 正在记录" : "")) + LibraryMeta(s.Id));
@@ -391,6 +460,23 @@ public partial class MainWindow : Window
         {
             RenderAudioSection(snap);
             LineVM.Sync(lines, snap, displayMode: displayMode, canReplay: currentAudioPath != null && !model.IsListening);
+            if (editingLine != null)
+            {
+                var matched = lines.FirstOrDefault(l => l.Id == editingLine.Id);
+                if (matched == null) CancelInlineEdit();
+                else
+                {
+                    editingLine = matched;
+                    if (!editingLine.IsEditing) editingLine.IsEditing = true;
+                }
+            }
+            RenderLineSpeakerFilter();
+            if (IsLineFilterActive && FilteredLinesMembershipChanged())
+            {
+                linesView.Refresh();
+                CancelEditingIfHiddenFromView();
+            }
+            UpdateLinesToolbarSummary();
             SpeechTimeline.Show(snap, lines);
             RenderSpeakers(snap);
             RenderSnapshots(snap);
@@ -732,17 +818,117 @@ public partial class MainWindow : Window
             return;
         }
         speakersWindow?.Close();
-        speakersWindow = new SpeakersWindow(model, selected) { Owner = this };
+        speakersWindow = new SpeakersWindow(model, selected, onPreviewStarting: () =>
+        {
+            if (audioPlayer.IsPlaying) audioPlayer.Pause();
+        }) { Owner = this };
         speakersWindow.Show();
     }
 
     private void Search_Changed(object sender, TextChangedEventArgs e)
     {
         treeDirty = true;
+        var text = SearchBox.Text;
+        SearchHint.Visibility = text.Trim().Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearchBtn.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (SearchBox.IsKeyboardFocused) ShowLibrary();
         searchTimer.Stop();
-        if (SearchBox.Text.Trim().Length == 0) RefreshList();
+        if (text.Trim().Length == 0) RefreshList();
         else searchTimer.Start();
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Clear();
+        SearchBox.Focus();
+    }
+
+    private bool IsUsingInMeetingSearch() =>
+        InMeetingSearchBar.Visibility == Visibility.Visible && InMeetingSearchBox.Text.Trim().Length > 0;
+
+    internal static string ResolveMeetingSearchQuery(string sidebarQuery, bool inMeetingBarOpen, string inMeetingQuery)
+    {
+        if (inMeetingBarOpen)
+        {
+            var local = (inMeetingQuery ?? "").Trim();
+            if (local.Length > 0) return local;
+        }
+        var sidebar = (sidebarQuery ?? "").Trim();
+        if (sidebar.StartsWith('#')) return "";
+        return sidebar;
+    }
+
+    private string EffectiveMeetingSearchQuery() =>
+        ResolveMeetingSearchQuery(SearchBox.Text, InMeetingSearchBar.Visibility == Visibility.Visible, InMeetingSearchBox.Text);
+
+    private void OpenInMeetingSearch()
+    {
+        if (!Detail.IsVisible) return;
+        InMeetingSearchBar.Visibility = Visibility.Visible;
+        SearchNavigation.Visibility = Visibility.Collapsed;
+        if (InMeetingSearchBox.Text.Trim().Length == 0)
+        {
+            InMeetingSearchCount.Text = "";
+            InMeetingPrevBtn.IsEnabled = InMeetingNextBtn.IsEnabled = false;
+        }
+        InMeetingSearchBox.Focus();
+        InMeetingSearchBox.SelectAll();
+        QueueSearch();
+    }
+
+    private void CloseInMeetingSearch(bool refresh = true)
+    {
+        inMeetingSearchTimer.Stop();
+        var wasOpen = InMeetingSearchBar.Visibility == Visibility.Visible || InMeetingSearchBox.Text.Length > 0;
+        InMeetingSearchBar.Visibility = Visibility.Collapsed;
+        if (InMeetingSearchBox.Text.Length > 0) InMeetingSearchBox.Clear();
+        InMeetingSearchCount.Text = "";
+        InMeetingPrevBtn.IsEnabled = InMeetingNextBtn.IsEnabled = false;
+        if (refresh && wasOpen) QueueSearch();
+    }
+
+    private void CloseInMeetingSearch_Click(object sender, RoutedEventArgs e) => CloseInMeetingSearch();
+
+    private void InMeetingSearch_Changed(object sender, TextChangedEventArgs e)
+    {
+        inMeetingSearchTimer.Stop();
+        if (InMeetingSearchBox.Text.Trim().Length == 0)
+        {
+            InMeetingSearchCount.Text = "";
+            InMeetingPrevBtn.IsEnabled = InMeetingNextBtn.IsEnabled = false;
+            QueueSearch();
+        }
+        else inMeetingSearchTimer.Start();
+    }
+
+    private void InMeetingSearch_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CloseInMeetingSearch();
+            return;
+        }
+        if (e.Key != Key.Enter) return;
+        if (inMeetingSearchTimer.IsEnabled)
+        {
+            inMeetingSearchTimer.Stop();
+            QueueSearch();
+        }
+        else if (IsUsingInMeetingSearch())
+        {
+            int step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1;
+            MoveSearch(step);
+        }
+        e.Handled = true;
+    }
+
+    private void UpdateSearchCountText(string text)
+    {
+        SearchCount.Text = text;
+        var hasLocalQuery = IsUsingInMeetingSearch();
+        InMeetingSearchCount.Text = hasLocalQuery ? text : "";
+        InMeetingPrevBtn.IsEnabled = InMeetingNextBtn.IsEnabled = hasLocalQuery && searchMatches.Count > 0;
     }
 
     private void QueueSearch()
@@ -751,7 +937,8 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
         {
             if (revision != searchRevision) return;
-            var query = SearchBox.Text.Trim();
+            var inMeetingOpen = InMeetingSearchBar.Visibility == Visibility.Visible;
+            var query = EffectiveMeetingSearchQuery();
             var relocate = query != appliedQuery || selected != appliedSession;
             var previousIndex = searchIndex;
             if (query.Length == 0)
@@ -762,6 +949,7 @@ public partial class MainWindow : Window
                 appliedQuery = query;
                 appliedSession = selected;
                 SearchNavigation.Visibility = Visibility.Collapsed;
+                UpdateSearchCountText("");
                 return;
             }
             searchMatches.Clear();
@@ -784,12 +972,12 @@ public partial class MainWindow : Window
             foreach (var box in SelectableText.Descendants(LinesList)) box.Highlight(query);
             appliedQuery = query;
             appliedSession = selected;
-            SearchNavigation.Visibility = Visibility.Visible;
+            SearchNavigation.Visibility = inMeetingOpen ? Visibility.Collapsed : Visibility.Visible;
             if (searchMatches.Count > 0 && relocate) MoveSearch(1);
             else
             {
                 searchIndex = searchMatches.Count == 0 ? -1 : Math.Clamp(previousIndex, 0, searchMatches.Count - 1);
-                SearchCount.Text = searchMatches.Count == 0 ? "0 / 0" : $"{searchIndex + 1} / {searchMatches.Count}";
+                UpdateSearchCountText(searchMatches.Count == 0 ? "0 / 0" : $"{searchIndex + 1} / {searchMatches.Count}");
             }
         }));
     }
@@ -807,16 +995,17 @@ public partial class MainWindow : Window
             if (rect.IsEmpty) box.BringIntoView();
             else box.BringIntoView(rect);
         }
-        SearchCount.Text = $"{searchIndex + 1} / {searchMatches.Count}";
+        UpdateSearchCountText($"{searchIndex + 1} / {searchMatches.Count}");
     }
 
     /// A transcript hit's box and range: its line is brought into view first, which makes it.
     private (SelectableText? Box, System.Windows.Documents.TextRange? Range) LineHit(SearchMatch match)
     {
         if (match.Line < 0 || match.Line >= lines.Count) return (null, null);
-        if (FindChild<VirtualizingStackPanel>(LinesList) is { } panel) panel.BringIndexIntoViewPublic(match.Line);
-        LinesList.UpdateLayout();
-        if (LinesList.ItemContainerGenerator.ContainerFromIndex(match.Line) is not DependencyObject item) return (null, null);
+        var vm = lines[match.Line];
+        var viewIndex = ScrollToLineInView(vm, resetFilterIfHidden: true);
+        if (viewIndex < 0) return (null, null);
+        if (LinesList.ItemContainerGenerator.ContainerFromIndex(viewIndex) is not DependencyObject item) return (null, null);
         var boxes = SelectableText.Descendants(item).ToList();
         var box = match.InDst ? boxes.ElementAtOrDefault(1) : boxes.FirstOrDefault();
         var ranges = box?.Highlight(highlighted);
@@ -1072,9 +1261,15 @@ public partial class MainWindow : Window
         if (box.DataContext is LineVM vm && selected != null)
         {
             menu.Items.Add(new Separator());
-            var edit = new MenuItem { Header = L.T("编辑此句…") };
-            edit.Click += (_, _) => EditLine(vm);
+            var edit = new MenuItem { Header = L.T("编辑此句") };
+            edit.Click += (_, _) => BeginInlineEdit(vm);
             menu.Items.Add(edit);
+            if (vm.DstVisibility == Visibility.Visible)
+            {
+                var editModal = new MenuItem { Header = L.T("编辑原文与译文…") };
+                editModal.Click += (_, _) => EditLine(vm);
+                menu.Items.Add(editModal);
+            }
             var del = new MenuItem
             {
                 Header = L.T("删除此句"),
@@ -1090,7 +1285,133 @@ public partial class MainWindow : Window
     {
         if (sender is not FrameworkElement { DataContext: LineVM vm }) return;
         e.Handled = true;
-        EditLine(vm);
+        BeginInlineEdit(vm);
+    }
+
+    private void LineRow_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || sender is not FrameworkElement { DataContext: LineVM vm }) return;
+        if (vm.IsEditing || IsInteractiveLineRowElement(e.OriginalSource as DependencyObject, sender as DependencyObject)) return;
+        e.Handled = true;
+        BeginInlineEdit(vm);
+    }
+
+    private static bool IsInteractiveLineRowElement(DependencyObject? source, DependencyObject? stopAt)
+    {
+        var cur = source;
+        while (cur != null && !ReferenceEquals(cur, stopAt))
+        {
+            if (cur is SelectableText or TextBoxBase or ButtonBase)
+                return true;
+            if (cur is FrameworkElement fe && fe.Name is "whoChip" or "replayChip" or "starChip" or "editLineBtn" or "lineEditPanel")
+                return true;
+            cur = cur is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(cur)
+                : LogicalTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
+    private void BeginInlineEdit(LineVM vm)
+    {
+        if (selected == null) return;
+        if (editingLine != null && !ReferenceEquals(editingLine, vm)) CancelInlineEdit();
+        if (ReferenceEquals(editingLine, vm) && vm.IsEditing) return;
+        vm.EditDraft = vm.Src;
+        vm.IsEditing = true;
+        editingLine = vm;
+        editingLineNeedsInitialFocus = true;
+    }
+
+    private bool CancelInlineEdit()
+    {
+        var cancelled = false;
+        editingLineNeedsInitialFocus = false;
+        if (editingLine != null)
+        {
+            var vm = editingLine;
+            editingLine = null;
+            vm.IsEditing = false;
+            vm.EditDraft = "";
+            cancelled = true;
+        }
+        foreach (var line in lines)
+        {
+            if (!line.IsEditing) continue;
+            line.IsEditing = false;
+            line.EditDraft = "";
+            cancelled = true;
+        }
+        return cancelled;
+    }
+
+    private void CommitInlineEdit(LineVM? vm = null)
+    {
+        vm ??= editingLine;
+        if (vm == null) return;
+        var trimmed = (vm.EditDraft ?? "").Trim();
+        if (trimmed.Length == 0)
+        {
+            model.Say(L.T("原文不能为空"));
+            return;
+        }
+        var id = selected;
+        editingLine = null;
+        editingLineNeedsInitialFocus = false;
+        vm.IsEditing = false;
+        vm.EditDraft = "";
+        if (id == null || string.Equals(trimmed, vm.Src, StringComparison.Ordinal)) return;
+        if (model.UpdateLineText(id, vm.Id, trimmed))
+        {
+            vm.Src = trimmed;
+            vm.Fixes = null;
+            if (model.Store.Get(id) is { EndedAt: not null } &&
+                model.Store.GroupOf(id) is { } gid &&
+                model.Store.GroupExportFolder(gid) != null)
+                _ = model.TryAutoExportAsync(id, quiet: true);
+            ShowDetail(id);
+            model.Say(L.T("已保存修改"));
+        }
+    }
+
+    private void SaveInlineEdit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: LineVM vm }) CommitInlineEdit(vm);
+    }
+
+    private void CancelInlineEdit_Click(object sender, RoutedEventArgs e) => CancelInlineEdit();
+
+    private void InlineEditor_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not TextBox tb || !tb.IsVisible || !editingLineNeedsInitialFocus) return;
+        if (!ReferenceEquals(tb.DataContext, editingLine) || !editingLine.IsEditing) return;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (!editingLineNeedsInitialFocus || !tb.IsVisible || !ReferenceEquals(tb.DataContext, editingLine) || !editingLine.IsEditing)
+                return;
+            editingLineNeedsInitialFocus = false;
+            if (!tb.IsKeyboardFocusWithin)
+            {
+                tb.Focus();
+                tb.CaretIndex = tb.Text.Length;
+            }
+        });
+    }
+
+    private void InlineEditor_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox tb) return;
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelInlineEdit();
+            return;
+        }
+        if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            e.Handled = true;
+            CommitInlineEdit(tb.DataContext as LineVM);
+        }
     }
 
     private void EditLine(LineVM vm)
@@ -1600,6 +1921,8 @@ public partial class MainWindow : Window
         {
             audioTimer.Stop();
             audioPlayer.Unload();
+            pendingPlayLineId = null;
+            ClearPlayingLine();
         }
         currentAudioPath = path;
         FocusHistory.AllowReplay(path != null && !model.IsListening);
@@ -1615,11 +1938,42 @@ public partial class MainWindow : Window
         }
     }
 
+    private static string FormatPlaybackRate(float rate) =>
+        Math.Abs(rate - MathF.Round(rate)) < 0.01f
+            ? $"{MathF.Round(rate).ToString("0", CultureInfo.InvariantCulture)}x"
+            : $"{rate.ToString("0.##", CultureInfo.InvariantCulture)}x";
+
+    private void UpdateAudioSpeedButton()
+    {
+        if (AudioSpeedBtn == null) return;
+        AudioSpeedBtn.Content = FormatPlaybackRate(audioPlayer.PlaybackRate);
+    }
+
+    private void ClearPlayingLine()
+    {
+        if (playingLineId == null) return;
+        playingLineId = null;
+        LineVM.MarkPlaying(lines, null);
+    }
+
+    private void SetPlayingLine(LineVM? target, bool scrollIfFollowing)
+    {
+        var nextId = target?.Id;
+        if (string.Equals(playingLineId, nextId, StringComparison.Ordinal)) return;
+        playingLineId = nextId;
+        LineVM.MarkPlaying(lines, nextId);
+        if (scrollIfFollowing && target != null && AudioFollowToggle?.IsChecked == true)
+            ScrollToLineInView(target, resetFilterIfHidden: false);
+    }
+
     private void RefreshAudioBar()
     {
+        UpdateAudioSpeedButton();
         if (currentAudioPath == null || !audioPlayer.IsLoaded)
         {
             audioTimer.Stop();
+            pendingPlayLineId = null;
+            ClearPlayingLine();
             return;
         }
         AudioPlayBtn.Content = audioPlayer.IsPlaying ? "⏸" : "▶";
@@ -1631,8 +1985,208 @@ public partial class MainWindow : Window
             AudioSlider.Maximum = dur;
             AudioSlider.Value = Math.Clamp(pos, 0, dur);
         }
-        if (audioPlayer.IsPlaying && !audioTimer.IsEnabled) audioTimer.Start();
-        else if (!audioPlayer.IsPlaying && audioTimer.IsEnabled) audioTimer.Stop();
+        if (audioPlayer.IsPlaying)
+        {
+            if (lines.Count > 0)
+            {
+                LineVM? active = null;
+                if (pendingPlayLineId != null)
+                {
+                    if (pos >= pendingPlayLineTargetT - 0.05 || pos < pendingPlayLineTargetT - 1.0)
+                        pendingPlayLineId = null;
+                    else
+                        active = lines.FirstOrDefault(l => l.Id == pendingPlayLineId);
+                }
+                if (active == null)
+                {
+                    var idx = LocalAudioPlayer.FindLineIndexAtTime(lineTimes, pos);
+                    if (idx >= 0 && idx < lines.Count) active = lines[idx];
+                }
+                SetPlayingLine(active, scrollIfFollowing: true);
+            }
+            else
+            {
+                ClearPlayingLine();
+            }
+            if (!audioTimer.IsEnabled) audioTimer.Start();
+        }
+        else
+        {
+            if (audioTimer.IsEnabled) audioTimer.Stop();
+            pendingPlayLineId = null;
+            ClearPlayingLine();
+        }
+    }
+
+    private bool IsLineFilterActive => lineFilterStarredOnly || !string.IsNullOrEmpty(lineFilterSpeaker);
+
+    private static string SpeakerFilterKey(LineVM vm) =>
+        vm.IsMe ? "me" : vm.Voice is { } v ? $"v:{v}" : $"who:{vm.Who}";
+
+    private bool FilterTranscriptLine(object item)
+    {
+        if (item is not LineVM vm) return false;
+        if (lineFilterStarredOnly && !vm.Starred) return false;
+        if (!string.IsNullOrEmpty(lineFilterSpeaker) &&
+            !string.Equals(SpeakerFilterKey(vm), lineFilterSpeaker, StringComparison.Ordinal))
+            return false;
+        return true;
+    }
+
+    private void RenderLineSpeakerFilter()
+    {
+        if (LineSpeakerFilterBox == null || LineSpeakerFilterBox.IsDropDownOpen) return;
+        var speakers = new List<(string Key, string Label)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var vm in lines)
+        {
+            var key = SpeakerFilterKey(vm);
+            if (seen.Add(key)) speakers.Add((key, vm.Who));
+        }
+        var speakerCleared = !string.IsNullOrEmpty(lineFilterSpeaker) && !seen.Contains(lineFilterSpeaker);
+        if (speakerCleared) lineFilterSpeaker = null;
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append(L.Language).Append('|').Append(lineFilterSpeaker ?? "");
+        foreach (var (key, label) in speakers)
+            sb.Append('|').Append(key).Append('\u001F').Append(label);
+        var nextKey = sb.ToString();
+        if (LineSpeakerFilterBox.Items.Count > 0 && string.Equals(lineSpeakerFilterKey, nextKey, StringComparison.Ordinal))
+            return;
+
+        fillingLineSpeakerFilter = true;
+        LineSpeakerFilterBox.Items.Clear();
+        var allItem = new ComboBoxItem { Content = L.T("全部发言人"), Tag = "" };
+        LineSpeakerFilterBox.Items.Add(allItem);
+        ComboBoxItem? matched = null;
+        foreach (var (key, label) in speakers)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = key, ToolTip = label };
+            LineSpeakerFilterBox.Items.Add(item);
+            if (string.Equals(key, lineFilterSpeaker, StringComparison.Ordinal))
+                matched = item;
+        }
+        LineSpeakerFilterBox.SelectedItem = matched ?? allItem;
+        lineSpeakerFilterKey = nextKey;
+        fillingLineSpeakerFilter = false;
+        if (speakerCleared) linesView.Refresh();
+    }
+
+    private void UpdateLinesToolbarSummary()
+    {
+        if (LinesToolbarHint == null) return;
+        if (!IsLineFilterActive)
+        {
+            UiText.Set(LinesToolbarHint, "Text", () => L.T("逐字稿"));
+            return;
+        }
+        var shownCount = LinesList.Items.Count;
+        var totalCount = lines.Count;
+        UiText.Set(LinesToolbarHint, "Text", () => L.F("逐字稿 ({0}/{1})", shownCount, totalCount));
+    }
+
+    private void UpdateStarBadgeCount(int starredCount)
+    {
+        UserNotesStarBadge.Visibility = starredCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (starredCount > 0) UiText.Set(UserNotesStarText, "Text", () => L.F("★ {0} 句已标星", starredCount));
+    }
+
+    private void ResetLineFilter(bool refreshView = true)
+    {
+        var wasActive = IsLineFilterActive;
+        fillingLineSpeakerFilter = true;
+        lineFilterStarredOnly = false;
+        lineFilterSpeaker = null;
+        lineSpeakerFilterKey = null;
+        if (LineFilterAllBtn != null) LineFilterAllBtn.IsChecked = true;
+        if (LineFilterStarredBtn != null) LineFilterStarredBtn.IsChecked = false;
+        if (LineSpeakerFilterBox != null && LineSpeakerFilterBox.Items.Count > 0)
+            LineSpeakerFilterBox.SelectedIndex = 0;
+        fillingLineSpeakerFilter = false;
+        if (refreshView && wasActive)
+        {
+            linesView.Refresh();
+            UpdateLinesToolbarSummary();
+        }
+    }
+
+    private bool FilteredLinesMembershipChanged()
+    {
+        var shown = LinesList.Items;
+        var expectedIndex = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var vm = lines[i];
+            if (!FilterTranscriptLine(vm)) continue;
+            if (expectedIndex >= shown.Count || !ReferenceEquals(shown[expectedIndex], vm))
+                return true;
+            expectedIndex++;
+        }
+        return expectedIndex != shown.Count;
+    }
+
+    private void CancelEditingIfHiddenFromView()
+    {
+        if (editingLine != null && LinesList.Items.IndexOf(editingLine) < 0)
+            CancelInlineEdit();
+    }
+
+    private void ApplyLineFilter(bool starredOnly, string? speakerKey)
+    {
+        fillingLineSpeakerFilter = true;
+        lineFilterStarredOnly = starredOnly;
+        lineFilterSpeaker = string.IsNullOrEmpty(speakerKey) ? null : speakerKey;
+        if (LineFilterAllBtn != null) LineFilterAllBtn.IsChecked = !starredOnly;
+        if (LineFilterStarredBtn != null) LineFilterStarredBtn.IsChecked = starredOnly;
+        if (LineSpeakerFilterBox != null && LineSpeakerFilterBox.Items.Count > 0)
+        {
+            var targetTag = lineFilterSpeaker ?? "";
+            var matched = LineSpeakerFilterBox.Items.Cast<ComboBoxItem>()
+                .FirstOrDefault(i => string.Equals(i.Tag as string, targetTag, StringComparison.Ordinal));
+            LineSpeakerFilterBox.SelectedItem = matched ?? LineSpeakerFilterBox.Items[0];
+        }
+        lineSpeakerFilterKey = null;
+        fillingLineSpeakerFilter = false;
+        linesView.Refresh();
+        CancelEditingIfHiddenFromView();
+        UpdateLinesToolbarSummary();
+    }
+
+    private void LineFilterAll_Click(object sender, RoutedEventArgs e) =>
+        ApplyLineFilter(starredOnly: false, speakerKey: lineFilterSpeaker);
+
+    private void LineFilterStarred_Click(object sender, RoutedEventArgs e) =>
+        ApplyLineFilter(starredOnly: true, speakerKey: lineFilterSpeaker);
+
+    private void LineSpeakerFilter_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (fillingLineSpeakerFilter || LineSpeakerFilterBox?.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        ApplyLineFilter(starredOnly: lineFilterStarredOnly, speakerKey: string.IsNullOrEmpty(tag) ? null : tag);
+    }
+
+    private void UserNotesStarBadge_Click(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        ApplyLineFilter(starredOnly: true, speakerKey: null);
+        if (LinesList.Items.Count > 0 && LinesList.Items[0] is LineVM first)
+            ScrollToLineInView(first, resetFilterIfHidden: false);
+    }
+
+    private int ScrollToLineInView(LineVM vm, bool resetFilterIfHidden)
+    {
+        var viewIndex = LinesList.Items.IndexOf(vm);
+        if (viewIndex < 0)
+        {
+            if (!resetFilterIfHidden) return -1;
+            ResetLineFilter();
+            viewIndex = LinesList.Items.IndexOf(vm);
+            if (viewIndex < 0) return -1;
+        }
+        UpdateLayout();
+        if (FindChild<VirtualizingStackPanel>(LinesList) is { } panel) panel.BringIndexIntoViewPublic(viewIndex);
+        LinesList.UpdateLayout();
+        if (LinesList.ItemContainerGenerator.ContainerFromIndex(viewIndex) is FrameworkElement row) row.BringIntoView();
+        return viewIndex;
     }
 
     internal int QuoteIndex(double seconds, string exactText, string? lineId = null)
@@ -1653,23 +2207,34 @@ public partial class MainWindow : Window
         LineVM.Locate(lines, lines[at].Id);
         ShowTranscriptAt(at);
         // Even meetings whose audio has expired can take the reader to the spoken line.
-        if (currentAudioPath != null) PlayEvidence(id, lines[at].T);
+        if (currentAudioPath != null)
+        {
+            pendingPlayLineId = lines[at].Id;
+            pendingPlayLineTargetT = lines[at].T;
+            PlayEvidence(id, lines[at].T);
+        }
         return true;
     }
 
     private void ShowTranscriptAt(int at)
     {
-        UpdateLayout();
-        if (FindChild<VirtualizingStackPanel>(LinesList) is { } panel) panel.BringIndexIntoViewPublic(at);
-        LinesList.UpdateLayout();
-        if (LinesList.ItemContainerGenerator.ContainerFromIndex(at) is FrameworkElement row) row.BringIntoView();
+        if (at < 0 || at >= lines.Count) return;
+        ScrollToLineInView(lines[at], resetFilterIfHidden: true);
     }
 
     private void PlayLine_Click(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: LineVM vm } || selected is not { } id) return;
         e.Handled = true;
-        PlayEvidence(id, vm.T);
+        pendingPlayLineId = vm.Id;
+        pendingPlayLineTargetT = vm.T;
+        if (TryReplay(id, vm.T) is { } warning)
+        {
+            pendingPlayLineId = null;
+            model.Say(L.T(warning));
+            return;
+        }
+        SetPlayingLine(vm, scrollIfFollowing: false);
     }
 
     private bool LocateTurn(string id, string lineId, double seconds)
@@ -1688,7 +2253,16 @@ public partial class MainWindow : Window
             entry.Resolve(session) is not { } target)
             return "原话已删除或无法唯一定位。";
         if (!LocateTurn(id, target.Id, target.T)) return "原话已删除或无法唯一定位。";
-        if (replay && TryReplay(id, target.T) is { } warning) return warning;
+        if (replay)
+        {
+            pendingPlayLineId = target.Id;
+            pendingPlayLineTargetT = target.T;
+            if (TryReplay(id, target.T) is { } warning)
+            {
+                pendingPlayLineId = null;
+                return warning;
+            }
+        }
         return entry.MatchesQuote(target.Src) ? null : "逐字稿已修改，重点保留当时的原话。";
     }
 
@@ -1732,19 +2306,70 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AudioPlay_Click(object sender, RoutedEventArgs e)
+    private void ToggleAudioPlayback()
     {
         if (model.IsListening || currentAudioPath == null) return;
-        if (!audioPlayer.IsLoaded) audioPlayer.Load(currentAudioPath);
+        if (!audioPlayer.IsLoaded && !audioPlayer.Load(currentAudioPath)) return;
+        pendingPlayLineId = null;
         audioPlayer.Toggle();
         RefreshAudioBar();
+    }
+
+    private void SkipAudio(double deltaSeconds)
+    {
+        if (model.IsListening || currentAudioPath == null) return;
+        if (!audioPlayer.IsLoaded && !audioPlayer.Load(currentAudioPath)) return;
+        pendingPlayLineId = null;
+        audioPlayer.Skip(deltaSeconds);
+        RefreshAudioBar();
+    }
+
+    private void AudioPlay_Click(object sender, RoutedEventArgs e) => ToggleAudioPlayback();
+
+    private void AudioBack_Click(object sender, RoutedEventArgs e) => SkipAudio(-5);
+
+    private void AudioFwd_Click(object sender, RoutedEventArgs e) => SkipAudio(5);
+
+    private void AudioFollow_Checked(object sender, RoutedEventArgs e)
+    {
+        if (playingLineId != null && lines.FirstOrDefault(l => l.Id == playingLineId) is { } current)
+            ScrollToLineInView(current, resetFilterIfHidden: false);
+    }
+
+    private void AudioSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        var speeds = LocalAudioPlayer.SupportedSpeeds;
+        if (speeds.Length == 0) return;
+        var current = audioPlayer.PlaybackRate;
+        var idx = -1;
+        for (var i = 0; i < speeds.Length; i++)
+        {
+            if (Math.Abs(speeds[i] - current) < 0.02f) { idx = i; break; }
+        }
+        var next = idx >= 0 ? speeds[(idx + 1) % speeds.Length] : 1.0f;
+        audioPlayer.PlaybackRate = next;
+        UpdateAudioSpeedButton();
     }
 
     private void AudioSlider_Down(object sender, MouseButtonEventArgs e) => draggingAudioSlider = true;
 
     private void AudioSlider_Up(object sender, MouseButtonEventArgs e)
     {
+        if (!draggingAudioSlider) return;
         draggingAudioSlider = false;
+        pendingPlayLineId = null;
+        if (audioPlayer.IsLoaded)
+        {
+            audioPlayer.Seek(AudioSlider.Value);
+            RefreshAudioBar();
+        }
+    }
+
+    private void AudioSlider_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (!draggingAudioSlider) return;
+        draggingAudioSlider = false;
+        pendingPlayLineId = null;
         if (audioPlayer.IsLoaded)
         {
             audioPlayer.Seek(AudioSlider.Value);
@@ -1765,6 +2390,8 @@ public partial class MainWindow : Window
             return;
         audioTimer.Stop();
         audioPlayer.Unload();
+        pendingPlayLineId = null;
+        ClearPlayingLine();
         currentAudioPath = null;
         var folder = model.Store.SessionFolder(id);
         AudioArchive.DeleteAudioFiles(folder);
@@ -1778,6 +2405,13 @@ public partial class MainWindow : Window
         if (sender is not FrameworkElement { DataContext: LineVM vm } || selected is not { } id) return;
         e.Handled = true;
         vm.Starred = model.Store.ToggleLineStar(id, vm.Id);
+        UpdateStarBadgeCount(lines.Count(l => l.Starred));
+        if (lineFilterStarredOnly)
+        {
+            linesView.Refresh();
+            CancelEditingIfHiddenFromView();
+            UpdateLinesToolbarSummary();
+        }
     }
 
     private void LineSpeaker_Click(object sender, MouseButtonEventArgs e)
@@ -1785,6 +2419,471 @@ public partial class MainWindow : Window
         if (sender is not FrameworkElement { DataContext: LineVM vm } chip || selected is not { } id) return;
         e.Handled = true;
         LineSpeakerMenu.Open(chip, this, model, id, vm, () => ShowDetail(id));
+    }
+
+    private static DependencyObject? VisualOrLogicalParent(DependencyObject cur) =>
+        cur is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(cur)
+            : LogicalTreeHelper.GetParent(cur);
+
+    private static bool IsTextOrDropdownFocused(DependencyObject? source)
+    {
+        var cur = source ?? Keyboard.FocusedElement as DependencyObject;
+        while (cur != null)
+        {
+            if (cur is TextBox tb && !tb.IsReadOnly) return true;
+            if (cur is RichTextBox rtb && !rtb.IsReadOnly) return true;
+            if (cur is PasswordBox or ComboBox or ComboBoxItem) return true;
+            cur = VisualOrLogicalParent(cur);
+        }
+        return false;
+    }
+
+    private static bool IsInsideButtonBase(DependencyObject? source)
+    {
+        var cur = source ?? Keyboard.FocusedElement as DependencyObject;
+        while (cur != null)
+        {
+            if (cur is ButtonBase) return true;
+            cur = VisualOrLogicalParent(cur);
+        }
+        return false;
+    }
+
+    private bool IsInsideTreeViewOrOtherSlider(DependencyObject? source)
+    {
+        var cur = source ?? Keyboard.FocusedElement as DependencyObject;
+        while (cur != null)
+        {
+            if (cur is TreeViewItem or TreeView) return true;
+            if (cur is Slider slider && !ReferenceEquals(slider, AudioSlider)) return true;
+            cur = VisualOrLogicalParent(cur);
+        }
+        return false;
+    }
+
+    private static bool IsComboBoxDropDownOpen(DependencyObject? source)
+    {
+        var cur = source ?? Keyboard.FocusedElement as DependencyObject;
+        while (cur != null)
+        {
+            if (cur is ComboBox { IsDropDownOpen: true }) return true;
+            cur = VisualOrLogicalParent(cur);
+        }
+        return false;
+    }
+
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var mods = Keyboard.Modifiers;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if ((mods & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.Control)
+        {
+            if (key == Key.F && mods == ModifierKeys.Control)
+            {
+                if (LibraryBody.Visibility != Visibility.Visible) return;
+                if (Detail.IsVisible)
+                    OpenInMeetingSearch();
+                else
+                {
+                    SearchBox.Focus();
+                    SearchBox.SelectAll();
+                }
+                e.Handled = true;
+                return;
+            }
+            if (key is Key.OemPlus or Key.Add)
+            {
+                StepReadingScale(0.1);
+                e.Handled = true;
+                return;
+            }
+            if (key is Key.OemMinus or Key.Subtract)
+            {
+                StepReadingScale(-0.1);
+                e.Handled = true;
+                return;
+            }
+            if (key is Key.D0 or Key.NumPad0)
+            {
+                ResetReadingScale();
+                e.Handled = true;
+                return;
+            }
+            return;
+        }
+
+        if (mods != ModifierKeys.None || LibraryBody.Visibility != Visibility.Visible) return;
+
+        if (key == Key.Escape)
+        {
+            if (DropOverlay.Visibility == Visibility.Visible) HideDropOverlay();
+            if (TextSizePopup.IsOpen)
+            {
+                TextSizePopup.IsOpen = false;
+                e.Handled = true;
+                return;
+            }
+            if (IsComboBoxDropDownOpen(e.OriginalSource as DependencyObject)) return;
+            if (CancelInlineEdit())
+            {
+                e.Handled = true;
+                return;
+            }
+            if (TagForm.Visibility == Visibility.Visible)
+            {
+                EndTags();
+                e.Handled = true;
+                return;
+            }
+            if (TitleBox.IsKeyboardFocusWithin)
+            {
+                if (selected is { } sid && model.Store.Get(sid) is { } currentSession)
+                    TitleBox.Text = DisplayTitle(currentSession);
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
+            if (UserNotesBox.IsKeyboardFocusWithin)
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
+            if (InMeetingSearchBar.Visibility == Visibility.Visible)
+            {
+                CloseInMeetingSearch();
+                e.Handled = true;
+                return;
+            }
+            if (SearchBox.Text.Length > 0)
+            {
+                SearchBox.Clear();
+                e.Handled = true;
+                return;
+            }
+            if (mergeMode)
+            {
+                SetMergeMode(false);
+                e.Handled = true;
+            }
+            return;
+        }
+
+        var origin = e.OriginalSource as DependencyObject;
+        if (IsTextOrDropdownFocused(origin)) return;
+
+        var audioReady = Detail.IsVisible && AudioReplayBar.IsVisible && AudioReplayBar.IsEnabled &&
+                         currentAudioPath != null && !model.IsListening;
+        if (key == Key.Space && audioReady && !IsInsideButtonBase(origin))
+        {
+            ToggleAudioPlayback();
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Left && audioReady && !IsInsideTreeViewOrOtherSlider(origin))
+        {
+            SkipAudio(-5);
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Right && audioReady && !IsInsideTreeViewOrOtherSlider(origin))
+        {
+            SkipAudio(5);
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.F2 && Detail.IsVisible && selected != null)
+        {
+            TitleBox.Focus();
+            TitleBox.SelectAll();
+            e.Handled = true;
+        }
+    }
+
+    internal static bool IsSafeDropFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (Directory.Exists(fullPath) || !File.Exists(fullPath)) return false;
+            var attrs = File.GetAttributes(fullPath);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+            var dir = Path.GetDirectoryName(fullPath);
+            while (!string.IsNullOrEmpty(dir))
+            {
+                var dirAttrs = File.GetAttributes(dir);
+                if ((dirAttrs & FileAttributes.ReparsePoint) != 0) return false;
+                var parent = Path.GetDirectoryName(dir);
+                if (string.Equals(parent, dir, StringComparison.OrdinalIgnoreCase)) break;
+                dir = parent;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private (List<string> Media, List<string> Images) ClassifyDroppedFiles(DragEventArgs e)
+    {
+        var media = new List<string>();
+        var images = new List<string>();
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return (media, images);
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] raw || raw.Length == 0) return (media, images);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in raw)
+        {
+            if (!IsSafeDropFile(path) || !seen.Add(path)) continue;
+            var ext = Path.GetExtension(path);
+            if (SupportedDropMediaExtensions.Contains(ext)) media.Add(path);
+            else if (SupportedDropImageExtensions.Contains(ext)) images.Add(path);
+        }
+        return (media, images);
+    }
+
+    private bool CanAttachDroppedImages() =>
+        LibraryBody.Visibility == Visibility.Visible &&
+        Detail.Visibility == Visibility.Visible &&
+        selected is { } sid &&
+        sid != model.LiveSessionId &&
+        model.Store.Get(sid) is { EndedAt: not null };
+
+    private void ShowDropOverlay(int mediaCount, int imageCount)
+    {
+        if (DropOverlay == null) return;
+        dragOverlayGen++;
+        if (mediaCount > 0 && imageCount > 0)
+        {
+            DropOverlayIcon.Text = "\uE8B5";
+            DropOverlayTitle.Text = L.F("松开鼠标导入 {0} 个音视频并添加 {1} 张截图", mediaCount, imageCount);
+            DropOverlayHint.Text = L.T("音视频将进入导入流程，图片将附到当前会议截图区");
+        }
+        else if (mediaCount > 0)
+        {
+            DropOverlayIcon.Text = "\uE8B5";
+            DropOverlayTitle.Text = mediaCount == 1
+                ? L.T("松开鼠标导入音视频")
+                : L.F("松开鼠标批量导入 {0} 个音视频", mediaCount);
+            DropOverlayHint.Text = model.Inbox != null
+                ? L.T("将自动加入录音收件箱队列并后台转写")
+                : L.T("将打开导入音视频窗口继续导入");
+        }
+        else if (imageCount > 0)
+        {
+            DropOverlayIcon.Text = "\uE722";
+            DropOverlayTitle.Text = imageCount == 1
+                ? L.T("松开鼠标添加会议截图")
+                : L.F("松开鼠标添加 {0} 张会议截图", imageCount);
+            DropOverlayHint.Text = L.T("图片将保存到当前已结束会议的截图区");
+        }
+        DropOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void HideDropOverlay()
+    {
+        dragOverlayGen++;
+        if (DropOverlay != null) DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void MainWindow_DragEnter(object sender, DragEventArgs e) => HandleWindowDrag(e);
+
+    private void MainWindow_DragOver(object sender, DragEventArgs e) => HandleWindowDrag(e);
+
+    private void HandleWindowDrag(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (dropping || LiveHost.Visibility == Visibility.Visible)
+        {
+            e.Effects = DragDropEffects.None;
+            HideDropOverlay();
+            e.Handled = true;
+            return;
+        }
+        var (media, images) = ClassifyDroppedFiles(e);
+        var validImages = CanAttachDroppedImages() ? images.Count : 0;
+        if (media.Count > 0 || validImages > 0)
+        {
+            e.Effects = DragDropEffects.Copy;
+            ShowDropOverlay(media.Count, validImages);
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+            HideDropOverlay();
+        }
+        e.Handled = true;
+    }
+
+    private void MainWindow_DragLeave(object sender, DragEventArgs e)
+    {
+        if (DropOverlay == null || DropOverlay.Visibility != Visibility.Visible) return;
+        var gen = dragOverlayGen;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (dragOverlayGen == gen) HideDropOverlay();
+        });
+    }
+
+    private async void MainWindow_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        HideDropOverlay();
+        e.Handled = true;
+        if (dropping || LiveHost.Visibility == Visibility.Visible) return;
+        var (media, images) = ClassifyDroppedFiles(e);
+        var attachImages = CanAttachDroppedImages() && images.Count > 0 ? selected : null;
+        if (media.Count == 0 && attachImages == null) return;
+
+        dropping = true;
+        try
+        {
+            if (media.Count > 0)
+                await HandleDroppedMediaAsync(media);
+            if (attachImages != null)
+                await HandleDroppedImagesAsync(attachImages, images);
+        }
+        finally
+        {
+            dropping = false;
+        }
+    }
+
+    private async Task HandleDroppedMediaAsync(List<string> mediaFiles)
+    {
+        if (model.Inbox is { } inbox)
+        {
+            var inboxReady = new List<string>();
+            var fallbackOnly = new List<string>();
+            foreach (var path in mediaFiles)
+            {
+                if (SupportedInboxMediaExtensions.Contains(Path.GetExtension(path))) inboxReady.Add(path);
+                else fallbackOnly.Add(path);
+            }
+
+            if (inboxReady.Count > 0)
+            {
+                var (added, failed) = await Task.Run(async () =>
+                {
+                    var ok = 0;
+                    var err = 0;
+                    foreach (var path in inboxReady)
+                    {
+                        try
+                        {
+                            await inbox.Queue.AddAsync(path).ConfigureAwait(false);
+                            ok++;
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException)
+                        {
+                            Log.Debug($"drop: inbox add failed ({ex.GetType().Name})");
+                            err++;
+                        }
+                    }
+                    return (ok, err);
+                });
+                if (libraryClosed) return;
+                var totalFailed = failed + fallbackOnly.Count;
+                if (added > 0)
+                {
+                    InboxWindow.ShowFor(this, model);
+                    model.Say(totalFailed == 0
+                        ? L.F("已将 {0} 个文件加入录音收件箱队列", added)
+                        : L.F("已加入录音收件箱 {0} 个文件，{1} 个未能导入", added, totalFailed));
+                }
+                else
+                {
+                    model.Say(L.T("未能加入录音收件箱，请检查录音格式、磁盘空间和权限。"));
+                }
+                return;
+            }
+
+            if (fallbackOnly.Count > 1)
+                model.Say(L.T("所选视频格式暂不支持批量入队，请在「导入音视频」中单个导入。"));
+            OpenMediaImportWindow(fallbackOnly[0]);
+            return;
+        }
+
+        if (mediaFiles.Count > 1)
+            model.Say(L.T("录音收件箱暂不可用，请在「导入音视频」中逐个导入文件。"));
+        OpenMediaImportWindow(mediaFiles[0]);
+    }
+
+    private void OpenMediaImportWindow(string? initialFile = null)
+    {
+        if (libraryClosed) return;
+        var window = new MediaImportWindow(model, initialFile: initialFile) { Owner = this };
+        if (window.ShowDialog() == true && window.ImportedId is { } id)
+            OpenSearchMeeting(id, "");
+    }
+
+    private static bool LooksLikeImageBytes(byte[] bytes, string ext)
+    {
+        if (bytes.Length < 4) return false;
+        if (string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+            return bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+                && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A;
+        return bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+    }
+
+    private async Task HandleDroppedImagesAsync(string sessionId, List<string> imageFiles)
+    {
+        var snap = model.Store.Snapshot(sessionId);
+        if (snap == null || snap.EndedAt == null || sessionId == model.LiveSessionId) return;
+        var t = snap.Lines.LastOrDefault()?.T ?? 0;
+
+        var (attached, failed, addedSnaps) = await Task.Run(() =>
+        {
+            var ok = 0;
+            var err = 0;
+            var created = new List<(MeetingSnapshot Snap, byte[] Bytes)>();
+            foreach (var path in imageFiles)
+            {
+                try
+                {
+                    if (!IsSafeDropFile(path)) { err++; continue; }
+                    var info = new FileInfo(path);
+                    if (info.Length is <= 0 or > MaxDropImageBytes) { err++; continue; }
+                    var ext = Path.GetExtension(path).ToLowerInvariant();
+                    var bytes = File.ReadAllBytes(path);
+                    if (!LooksLikeImageBytes(bytes, ext)) { err++; continue; }
+                    var addedSnap = model.Store.AddSnapshot(sessionId, t, bytes, ext);
+                    if (addedSnap != null)
+                    {
+                        ok++;
+                        created.Add((addedSnap, bytes));
+                    }
+                    else err++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    Log.Debug($"drop: image attach failed ({ex.GetType().Name})");
+                    err++;
+                }
+            }
+            return (ok, err, created);
+        });
+
+        if (libraryClosed) return;
+        if (attached > 0)
+        {
+            if (model.Settings.SnapshotVisionOn && model.Ai.HasKey)
+            {
+                foreach (var item in addedSnaps)
+                    _ = model.DescribeSnapshotAsync(sessionId, item.Snap.Id, item.Bytes);
+            }
+            if (selected == sessionId) ShowDetail(sessionId);
+            model.Say(failed == 0
+                ? (attached == 1 ? L.T("已保存会议截图") : L.F("已添加 {0} 张会议截图", attached))
+                : L.F("已添加 {0} 张会议截图，{1} 张读取失败", attached, failed));
+        }
+        else if (failed > 0)
+        {
+            model.Say(L.T("图片格式无效、体积过大或无法读取，未添加截图"));
+        }
     }
 
     private void Title_KeyDown(object sender, KeyEventArgs e)

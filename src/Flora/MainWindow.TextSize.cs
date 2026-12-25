@@ -31,4 +31,18 @@ public partial class MainWindow
         if (syncingTextSize || !IsLoaded) return;
         model.SetReadingScale(QuickTextSizeSlider.Value / 100.0);
     }
+
+    private void StepReadingScale(double delta)
+    {
+        var current = AppSettings.ClampReadingScale(model.Settings.ReadingScale);
+        var next = Math.Round((current + delta) * 10.0) / 10.0;
+        model.SetReadingScale(next);
+        SyncQuickTextSizeSlider();
+    }
+
+    private void ResetReadingScale()
+    {
+        model.SetReadingScale(1.0);
+        SyncQuickTextSizeSlider();
+    }
 }

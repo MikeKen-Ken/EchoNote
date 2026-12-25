@@ -16,6 +16,12 @@ public sealed class LineVM : INotifyPropertyChanged
     public double T { get; }
     private bool located;
     public bool Located { get => located; set => Set(ref located, value); }
+    private bool playing;
+    public bool Playing { get => playing; set => Set(ref playing, value); }
+    private bool isEditing;
+    public bool IsEditing { get => isEditing; set => Set(ref isEditing, value); }
+    private string editDraft = "";
+    public string EditDraft { get => editDraft; set => Set(ref editDraft, value); }
     public static int Locate(IList<LineVM> items, string? id)
     {
         int index = -1;
@@ -23,6 +29,17 @@ public sealed class LineVM : INotifyPropertyChanged
         {
             items[i].Located = items[i].Id == id;
             if (items[i].Located) index = i;
+        }
+        return index;
+    }
+    public static int MarkPlaying(IList<LineVM> items, string? id)
+    {
+        int index = -1;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var match = id != null && items[i].Id == id;
+            items[i].Playing = match;
+            if (match) index = i;
         }
         return index;
     }
@@ -214,7 +231,14 @@ public sealed class LineVM : INotifyPropertyChanged
             {
                 // Post-processing can insert a turn or move a boundary inside the transcript.
                 if (list[i] != vm) list.Move(list.IndexOf(vm), i);
-                if (vm.T != l.T) list[i] = vm = new LineVM(l, s.StartedAt) { Located = vm.Located };
+                if (vm.T != l.T)
+                    list[i] = vm = new LineVM(l, s.StartedAt)
+                    {
+                        Located = vm.Located,
+                        Playing = vm.Playing,
+                        IsEditing = vm.IsEditing,
+                        EditDraft = vm.EditDraft,
+                    };
             }
             var number = numbers.TryGetValue(l.Id, out var n) ? n : (int?)null;
             var rawName = number is { } speaker && names.TryGetValue(speaker, out var nm) ? nm : null;

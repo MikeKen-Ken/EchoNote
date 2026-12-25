@@ -3,6 +3,7 @@ using System.Xml.Linq;
 
 namespace Flora.Tests;
 
+[Collection("ProjectMemory")]
 public sealed class Wave2AMemoryLoopTests : IDisposable
 {
     private readonly string temp = Directory.CreateTempSubdirectory("wave2a-memory-loop-").FullName;

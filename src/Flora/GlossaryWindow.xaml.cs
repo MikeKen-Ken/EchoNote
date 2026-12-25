@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using Flora.Localization;
@@ -19,6 +20,7 @@ public partial class GlossaryWindow : Window
     {
         this.model = model;
         InitializeComponent();
+        PreviewKeyDown += Window_PreviewKeyDown;
         model.Glossary.Changed += OnGlossaryChanged;
         L.Changed += Refresh;
         Closed += (_, _) =>
@@ -238,6 +240,54 @@ public partial class GlossaryWindow : Window
     }
 
     private void Search_Changed(object sender, TextChangedEventArgs e) => RenderList();
+
+    private bool ConfirmDiscardUnsaved()
+    {
+        if (!dirty) return true;
+        return Dialog.Confirm(this,
+            L.T("放弃未保存的词条修改？"),
+            L.T("当前词条有尚未保存的改动，关闭将丢失这些修改。按 Ctrl+S 可先保存。"),
+            L.T("放弃并关闭"),
+            danger: true);
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (SaveBtn.IsEnabled && TextBox.Text.Trim().Length > 0)
+                UiWatch.Time("glossary save", Save);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (GroupBox.IsDropDownOpen) return;
+            if (Keyboard.FocusedElement is TextBoxBase focusedBox && !ReferenceEquals(focusedBox, SearchBox))
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
+            if (SearchBox.Text.Length > 0)
+            {
+                SearchBox.Clear();
+                SearchBox.Focus();
+                e.Handled = true;
+                return;
+            }
+            e.Handled = true;
+            if (!ConfirmDiscardUnsaved()) return;
+            Close();
+        }
+    }
 
     private void Candidates_Click(object sender, RoutedEventArgs e) =>
         new GlossaryCandidatesWindow(model) { Owner = this }.ShowDialog();

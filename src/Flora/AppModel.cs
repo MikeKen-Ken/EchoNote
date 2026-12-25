@@ -783,15 +783,16 @@ public sealed partial class AppModel
         if (!Ai.HasKey) return false;
         try
         {
+            var snap = Store.Snapshot(sessionId)?.Snapshots?.FirstOrDefault(x => x.Id == snapshotId);
+            var mime = SnapshotMimeType(snap?.FileName);
             if (pngBytes == null)
             {
-                var snap = Store.Snapshot(sessionId)?.Snapshots?.FirstOrDefault(x => x.Id == snapshotId);
                 if (snap == null) return false;
                 var path = Path.Combine(Store.SessionFolder(sessionId), "snapshots", snap.FileName);
                 if (!File.Exists(path)) return false;
                 pngBytes = await File.ReadAllBytesAsync(path);
             }
-            var caption = await Ai.DescribeImageAsync(pngBytes, "image/png");
+            var caption = await Ai.DescribeImageAsync(pngBytes, mime);
             if (string.IsNullOrWhiteSpace(caption)) return false;
             Store.SetSnapshotCaption(sessionId, snapshotId, caption);
             Ui(() => NotesChanged?.Invoke());
@@ -802,6 +803,14 @@ public sealed partial class AppModel
             Log.Debug($"snapshot: vision failed ({ex.GetType().Name})");
             return false;
         }
+    }
+
+    internal static string SnapshotMimeType(string? fileName)
+    {
+        var ext = Path.GetExtension(fileName ?? "");
+        return ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            ? "image/jpeg"
+            : "image/png";
     }
 
     /// Whether this speaker has a saved or live voiceprint centroid that can be enrolled in the global library.

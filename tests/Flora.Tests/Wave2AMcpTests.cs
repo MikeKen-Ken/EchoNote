@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Flora.Tests;
 
+[Collection("ProjectMemory")]
 public sealed class Wave2AMcpTests : IDisposable
 {
     private readonly string profile = Directory.CreateTempSubdirectory("echo-w2a-mcp-").FullName;
