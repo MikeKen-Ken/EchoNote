@@ -460,68 +460,6 @@
             app:cornerRadius="16dp" />
       </LinearLayout>
 
-      <!-- Optional local audio replay bar (shown only when audio file exists locally) -->
-      <LinearLayout
-          android:id="@+id/detailAudioBar"
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:background="@color/flora_ground"
-          android:gravity="center_vertical"
-          android:orientation="horizontal"
-          android:paddingHorizontal="14dp"
-          android:paddingVertical="8dp"
-          android:visibility="gone">
-
-        <TextView
-            android:id="@+id/detailAudioPlayBtn"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="▶"
-            android:textColor="@color/flora_surface"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <SeekBar
-            android:id="@+id/detailAudioSeekBar"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="8dp"
-            android:layout_weight="1"
-            android:max="1000" />
-
-        <TextView
-            android:id="@+id/detailAudioTimeText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFeatureSettings="tnum"
-            android:text="00:00 / 00:00"
-            android:textColor="@color/flora_muted"
-            android:textSize="11.5sp" />
-
-        <TextView
-            android:id="@+id/detailAudioDeleteBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="4dp"
-            android:text="✕"
-            android:textColor="@color/flora_muted"
-            android:textSize="13sp" />
-      </LinearLayout>
-
-      <View
-          android:id="@+id/detailAudioDivider"
-          android:layout_width="match_parent"
-          android:layout_height="1dp"
-          android:background="@color/flora_line"
-          android:visibility="gone" />
-
       <FrameLayout
           android:layout_width="match_parent"
           android:layout_height="0dp"
@@ -550,5 +488,140 @@
       </FrameLayout>
     </LinearLayout>
   </FrameLayout>
+
+  <!-- Persistent cross-tab bottom audio replay bar (shown only when audio file exists locally) -->
+  <View
+      android:id="@+id/detailAudioDivider"
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:background="@color/flora_line"
+      android:visibility="gone" />
+
+  <LinearLayout
+      android:id="@+id/detailAudioBar"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:background="@color/flora_surface"
+      android:orientation="vertical"
+      android:paddingHorizontal="14dp"
+      android:paddingTop="6dp"
+      android:paddingBottom="10dp"
+      android:visibility="gone">
+
+    <!-- Row 1: Scrubbing bar + tabular clock -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+      <SeekBar
+          android:id="@+id/detailAudioSeekBar"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:max="1000"
+          android:paddingStart="4dp"
+          android:paddingEnd="8dp" />
+
+      <TextView
+          android:id="@+id/detailAudioTimeText"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:fontFeatureSettings="tnum"
+          android:text="00:00 / 00:00"
+          android:textColor="@color/flora_muted"
+          android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Row 2: Speed capsule, -10s / Play / +10s transport controls, delete audio -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+      <TextView
+          android:id="@+id/detailAudioSpeedBtn"
+          android:layout_width="wrap_content"
+          android:layout_height="34dp"
+          android:clickable="true"
+          android:focusable="true"
+          android:fontFeatureSettings="tnum"
+          android:gravity="center"
+          android:minWidth="48dp"
+          android:paddingHorizontal="10dp"
+          android:text="1x"
+          android:textColor="@color/flora_primary"
+          android:textSize="12sp"
+          android:textStyle="bold" />
+
+      <View
+          android:layout_width="0dp"
+          android:layout_height="1dp"
+          android:layout_weight="1" />
+
+      <TextView
+          android:id="@+id/detailAudioBackBtn"
+          android:layout_width="wrap_content"
+          android:layout_height="34dp"
+          android:clickable="true"
+          android:focusable="true"
+          android:fontFeatureSettings="tnum"
+          android:gravity="center"
+          android:minWidth="46dp"
+          android:paddingHorizontal="10dp"
+          android:text="-10s"
+          android:textColor="@color/flora_ink"
+          android:textSize="12sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/detailAudioPlayBtn"
+          android:layout_width="38dp"
+          android:layout_height="38dp"
+          android:layout_marginHorizontal="12dp"
+          android:clickable="true"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="▶"
+          android:textColor="@color/flora_surface"
+          android:textSize="14sp"
+          android:textStyle="bold" />
+
+      <TextView
+          android:id="@+id/detailAudioFwdBtn"
+          android:layout_width="wrap_content"
+          android:layout_height="34dp"
+          android:clickable="true"
+          android:focusable="true"
+          android:fontFeatureSettings="tnum"
+          android:gravity="center"
+          android:minWidth="46dp"
+          android:paddingHorizontal="10dp"
+          android:text="+10s"
+          android:textColor="@color/flora_ink"
+          android:textSize="12sp"
+          android:textStyle="bold" />
+
+      <View
+          android:layout_width="0dp"
+          android:layout_height="1dp"
+          android:layout_weight="1" />
+
+      <TextView
+          android:id="@+id/detailAudioDeleteBtn"
+          android:layout_width="36dp"
+          android:layout_height="34dp"
+          android:background="?attr/selectableItemBackgroundBorderless"
+          android:clickable="true"
+          android:focusable="true"
+          android:gravity="center"
+          android:text="✕"
+          android:textColor="@color/flora_muted"
+          android:textSize="14sp" />
+    </LinearLayout>
+  </LinearLayout>
 
 </LinearLayout>

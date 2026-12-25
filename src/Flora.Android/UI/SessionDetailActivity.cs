@@ -57,6 +57,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private const string StateSearchIndex = "detail_search_index";
     private const string StateUserPickedTab = "detail_user_picked_tab";
     private const string StateSearchSwitched = "detail_search_switched";
+    private const string StateAudioPlaybackRate = "detail_audio_playback_rate";
+    private const int AudioSeekStepMs = 10_000;
+    private static readonly float[] AudioPlaybackRates = [1.0f, 1.25f, 1.5f, 2.0f, 0.75f];
 
     private int ColorInk => AndroidTheme.ColorOf(this, Resource.Color.flora_ink);
     private int ColorSurface => AndroidTheme.ColorOf(this, Resource.Color.flora_surface);
@@ -121,6 +124,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private LinearLayout? audioBar;
     private View? audioDivider;
     private TextView? audioPlayBtn;
+    private TextView? audioBackBtn;
+    private TextView? audioFwdBtn;
+    private TextView? audioSpeedBtn;
     private SeekBar? audioSeekBar;
     private TextView? audioTimeText;
     private TextView? audioDeleteBtn;
@@ -128,6 +134,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private LinearLayoutManager? linesLayoutManager;
     private DetailLineAdapter? linesAdapter;
     private TextView? linesEmptyText;
+    private DetailInsetsListener? insetsListener;
 
     private static readonly SnapshotBitmapLruCache SnapshotBitmapCache = new(maxBytes: 12 * 1024 * 1024, maxEntries: 32);
     private static readonly object AudioProbeCacheLock = new();
@@ -148,8 +155,18 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private int audioPlayerGeneration;
     private volatile bool audioPlayerPrepared;
     private bool audioPlayerPreparing;
+    private bool audioPlayerEverStarted;
+    private bool audioPlaybackCompleted;
     private bool pendingPlayAfterPrepare;
     private int? pendingSeekMsAfterPrepare;
+    private int pendingSeekSeq;
+    private int completedSeekSeq;
+    private int? pendingSeekUiMs;
+    private long pendingSeekUiSetAtMs;
+    private float audioPlaybackRate = 1.0f;
+    private float appliedPlaybackRate = 1.0f;
+    private bool audioFollowPausedByUser;
+    private double currentAudioStart;
     private int notesRenderGeneration;
 
     private AndroidX.AppCompat.App.AlertDialog? activeDialog;
@@ -188,6 +205,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
             searchMatchIndex = savedInstanceState.GetInt(StateSearchIndex, -1);
             tabChosenByUser = savedInstanceState.GetBoolean(StateUserPickedTab, false);
             searchAutoSwitched = savedInstanceState.GetBoolean(StateSearchSwitched, false);
+            var savedRate = savedInstanceState.GetFloat(StateAudioPlaybackRate, 1.0f);
+            if (AudioPlaybackRates.Any(r => Math.Abs(r - savedRate) < 0.01f))
+                audioPlaybackRate = savedRate;
         }
         else if (Intent?.GetBooleanExtra(ExtraPreferNotes, false) == true)
         {
@@ -244,6 +264,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         outState.PutInt(StateSearchIndex, searchMatchIndex);
         outState.PutBoolean(StateUserPickedTab, tabChosenByUser);
         outState.PutBoolean(StateSearchSwitched, searchAutoSwitched);
+        outState.PutFloat(StateAudioPlaybackRate, audioPlaybackRate);
     }
 
     protected override void OnDestroy()
@@ -295,6 +316,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
         audioBar = FindViewById<LinearLayout>(Resource.Id.detailAudioBar);
         audioDivider = FindViewById<View>(Resource.Id.detailAudioDivider);
         audioPlayBtn = FindViewById<TextView>(Resource.Id.detailAudioPlayBtn);
+        audioBackBtn = FindViewById<TextView>(Resource.Id.detailAudioBackBtn);
+        audioFwdBtn = FindViewById<TextView>(Resource.Id.detailAudioFwdBtn);
+        audioSpeedBtn = FindViewById<TextView>(Resource.Id.detailAudioSpeedBtn);
         audioSeekBar = FindViewById<SeekBar>(Resource.Id.detailAudioSeekBar);
         audioTimeText = FindViewById<TextView>(Resource.Id.detailAudioTimeText);
         audioDeleteBtn = FindViewById<TextView>(Resource.Id.detailAudioDeleteBtn);
@@ -319,6 +343,24 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             audioPlayBtn.Background = LiveNotesViewBuilder.MakeCircle(ColorPrimary);
         }
+        if (audioSpeedBtn != null)
+        {
+            var bg = LiveNotesViewBuilder.MakeRounded(ColorPrimarySoft, 17 * dp);
+            bg.SetStroke((int)Math.Max(1, dp), new Color(ColorPrimaryStroke));
+            audioSpeedBtn.Background = bg;
+        }
+        if (audioBackBtn != null)
+        {
+            var bg = LiveNotesViewBuilder.MakeRounded(ColorGround, 17 * dp);
+            bg.SetStroke((int)Math.Max(1, dp), new Color(ColorLine));
+            audioBackBtn.Background = bg;
+        }
+        if (audioFwdBtn != null)
+        {
+            var bg = LiveNotesViewBuilder.MakeRounded(ColorGround, 17 * dp);
+            bg.SetStroke((int)Math.Max(1, dp), new Color(ColorLine));
+            audioFwdBtn.Background = bg;
+        }
     }
 
     private void SetupInsets()
@@ -328,8 +370,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
         var controlsBar = FindViewById<View>(Resource.Id.detailControlsBar);
         if (root == null) return;
 
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new DetailInsetsListener(
-            topBar, controlsBar, progressStrip, searchBar, notesScroll, linesRecycler));
+        insetsListener = new DetailInsetsListener(
+            topBar, controlsBar, progressStrip, searchBar, notesScroll, linesRecycler, audioBar);
+        ViewCompat.SetOnApplyWindowInsetsListener(root, insetsListener);
         ViewCompat.RequestApplyInsets(root);
     }
 
@@ -342,6 +385,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         linesAdapter = new DetailLineAdapter(OnSpeakerPillClicked, OnGlossaryLineClicked, OnLineLongClicked, OnDetailStarClicked, OnDetailPlayClicked, ShowEditLineDialog);
         linesRecycler.SetLayoutManager(linesLayoutManager);
         linesRecycler.SetAdapter(linesAdapter);
+        linesRecycler.AddOnScrollListener(new LinesScrollListener(this));
         if (linesRecycler.GetItemAnimator() is SimpleItemAnimator animator)
         {
             animator.SupportsChangeAnimations = false;
@@ -371,23 +415,35 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (searchNextBtn != null) searchNextBtn.Click += (_, _) => MoveSearch(1);
         if (searchClearBtn != null) searchClearBtn.Click += (_, _) => ClearSearch();
         if (audioPlayBtn != null) audioPlayBtn.Click += (_, _) => ToggleAudioPlayback();
+        if (audioBackBtn != null) audioBackBtn.Click += (_, _) => SeekAudioByDeltaMs(-AudioSeekStepMs);
+        if (audioFwdBtn != null) audioFwdBtn.Click += (_, _) => SeekAudioByDeltaMs(AudioSeekStepMs);
+        if (audioSpeedBtn != null) audioSpeedBtn.Click += (_, _) => CycleAudioPlaybackRate();
         if (audioDeleteBtn != null) audioDeleteBtn.Click += (_, _) => ConfirmDeleteLocalAudio();
         if (audioSeekBar != null)
         {
-            audioSeekBar.StartTrackingTouch += (_, _) => audioSeeking = true;
+            audioSeekBar.StartTrackingTouch += (_, _) =>
+            {
+                audioSeeking = true;
+                completedSeekSeq = pendingSeekSeq;
+                pendingSeekUiMs = null;
+            };
             audioSeekBar.StopTrackingTouch += (_, args) =>
             {
                 audioSeeking = false;
                 if (args.SeekBar == null) return;
+                audioPlaybackCompleted = false;
                 if (audioPlayer != null && audioPlayerPrepared)
                 {
+                    int? seekTargetMs = null;
                     try
                     {
                         var dur = audioPlayer.Duration;
                         if (dur > 0)
                         {
-                            var targetMs = (int)((long)dur * args.SeekBar.Progress / 1000L);
-                            audioPlayer.SeekTo(targetMs);
+                            var targetMs = (int)Math.Clamp((long)dur * args.SeekBar.Progress / 1000L, 0L, dur);
+                            SeekPlayerTo(audioPlayer, targetMs);
+                            seekTargetMs = targetMs;
+                            SyncPlayingLineHighlight(targetMs, allowAutoScroll: true);
                         }
                     }
                     catch (Exception ex)
@@ -395,11 +451,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
                         Log.Debug($"audio: seekbar failed ({ex.GetType().Name})");
                         ReleaseAudioPlayer(clearLoadedPath: false);
                     }
-                    UpdateAudioBarUi();
+                    UpdateAudioBarUi(overridePosMs: seekTargetMs);
                 }
                 else if (!string.IsNullOrEmpty(loadedAudioPath) && probedAudioDurationMs > 0)
                 {
-                    var targetMs = (int)((long)probedAudioDurationMs * args.SeekBar.Progress / 1000L);
+                    var targetMs = (int)Math.Clamp((long)probedAudioDurationMs * args.SeekBar.Progress / 1000L, 0L, probedAudioDurationMs);
                     if (audioPlayerPreparing)
                         pendingSeekMsAfterPrepare = targetMs;
                     else
@@ -509,6 +565,14 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (searchNextBtn != null) searchNextBtn.ContentDescription = L.T("下一个匹配");
         if (searchClearBtn != null) searchClearBtn.ContentDescription = L.T("清除搜索");
         if (linesEmptyText != null) linesEmptyText.Text = L.T("这场会议还没有逐字稿内容。");
+        if (audioBackBtn != null) audioBackBtn.ContentDescription = L.T("快退 10 秒");
+        if (audioFwdBtn != null) audioFwdBtn.ContentDescription = L.T("快进 10 秒");
+        if (audioSpeedBtn != null)
+        {
+            var rateLabel = FormatPlaybackRate(audioPlaybackRate);
+            audioSpeedBtn.Text = rateLabel;
+            audioSpeedBtn.ContentDescription = L.F("播放倍速 {0}", rateLabel);
+        }
     }
 
     private void RenderHeader(Session session)
@@ -1100,11 +1164,16 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (currentLineItems.Count > 0)
         {
             SelectTab(notes: false, byUser: true);
-            ScrollLinesToPosition(Math.Max(0, currentLineItems.FindLastIndex(line => line.Seconds <= seconds)));
+            var idx = Math.Max(0, currentLineItems.FindLastIndex(line => line.Seconds <= seconds));
+            linesAdapter?.SetLocatedLine(currentLineItems[idx].Id);
+            ScrollLinesToPosition(idx);
         }
         var offset = seconds - (Model.Store.Get(sessionId)?.AudioStart ?? 0);
         if (loadedAudioPath != null && offset >= 0 && offset * 1000 < probedAudioDurationMs)
+        {
+            audioFollowPausedByUser = false;
             PlayAudioFrom(offset);
+        }
     }
 
     private void ShowVideo(PocketMedia video)
@@ -1557,10 +1626,22 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void OnDetailPlayClicked(DetailLineItem item)
     {
         if (!item.CanReplay) return;
+        audioFollowPausedByUser = false;
+        audioPlaybackCompleted = false;
         PlayAudioFrom(item.Seconds - (Model.Store.Get(sessionId)?.AudioStart ?? 0));
     }
 
-    private void RefreshAudioBar()
+    private void SetAudioBarVisible(bool visible)
+    {
+        if (audioBar == null || audioDivider == null) return;
+        var next = visible ? ViewStates.Visible : ViewStates.Gone;
+        var changed = audioBar.Visibility != next || audioDivider.Visibility != next;
+        audioBar.Visibility = next;
+        audioDivider.Visibility = next;
+        if (changed) insetsListener?.Reapply();
+    }
+
+    private void RefreshAudioBar(bool updateUi = true)
     {
         if (audioBar == null || audioDivider == null) return;
         var isLive = Model.Store.LiveId == sessionId;
@@ -1569,8 +1650,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             lastAudioWasLive = true;
             audioProbeSessionId = null;
             audioProbeGeneration++;
-            audioBar.Visibility = ViewStates.Gone;
-            audioDivider.Visibility = ViewStates.Gone;
+            SetAudioBarVisible(false);
             ReleaseAudioPlayer();
             return;
         }
@@ -1584,9 +1664,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (string.Equals(audioProbeSessionId, sessionId, StringComparison.Ordinal))
         {
             var hasLoaded = !string.IsNullOrEmpty(loadedAudioPath);
-            audioBar.Visibility = hasLoaded ? ViewStates.Visible : ViewStates.Gone;
-            audioDivider.Visibility = hasLoaded ? ViewStates.Visible : ViewStates.Gone;
-            UpdateAudioBarUi();
+            SetAudioBarVisible(hasLoaded);
+            if (updateUi) UpdateAudioBarUi();
             return;
         }
 
@@ -1594,8 +1673,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (TryGetCachedAudioProbe(sessionId, out var cached))
         {
             var hasCached = !string.IsNullOrEmpty(cached.Path);
-            audioBar.Visibility = hasCached ? ViewStates.Visible : ViewStates.Gone;
-            audioDivider.Visibility = hasCached ? ViewStates.Visible : ViewStates.Gone;
+            SetAudioBarVisible(hasCached);
             if (!hasCached)
             {
                 ReleaseAudioPlayer();
@@ -1609,13 +1687,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 }
                 probedAudioDurationMs = cached.DurationMs;
             }
-            UpdateAudioBarUi();
+            if (updateUi) UpdateAudioBarUi();
         }
         else
         {
             var hasCurrent = !string.IsNullOrEmpty(loadedAudioPath);
-            audioBar.Visibility = hasCurrent ? ViewStates.Visible : ViewStates.Gone;
-            audioDivider.Visibility = hasCurrent ? ViewStates.Visible : ViewStates.Gone;
+            SetAudioBarVisible(hasCurrent);
         }
 
         var probeGen = ++audioProbeGeneration;
@@ -1670,8 +1747,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (audioBar == null || audioDivider == null) return;
         var hadAudio = !string.IsNullOrEmpty(loadedAudioPath);
         var hasAudio = !string.IsNullOrEmpty(path);
-        audioBar.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
-        audioDivider.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
+        SetAudioBarVisible(hasAudio);
 
         if (!hasAudio)
         {
@@ -1688,8 +1764,6 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 probedAudioDurationMs = durationMs;
         }
 
-        UpdateAudioBarUi();
-
         if (hadAudio != hasAudio && isStarted && Model.Store.Snapshot(sessionId) is { } session)
         {
             var items = BuildLineItems(session);
@@ -1700,6 +1774,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
             if (!string.IsNullOrEmpty(searchQuery))
                 RebuildSearchMatches(jumpToActive: false);
         }
+
+        UpdateAudioBarUi();
     }
 
     private static bool TryGetCachedAudioProbe(string id, out AudioProbeCacheEntry entry)
@@ -1816,6 +1892,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     pendingPlayAfterPrepare = false;
                     pendingSeekMsAfterPrepare = null;
 
+                    int? seekTargetMs = null;
                     try
                     {
                         if (mp.Duration > 0)
@@ -1823,11 +1900,15 @@ public sealed class SessionDetailActivity : AppCompatActivity
                         if (wantSeek is { } ms)
                         {
                             var clamped = (int)Math.Clamp(ms, 0, Math.Max(0, mp.Duration - 200));
-                            mp.SeekTo(clamped);
+                            SeekPlayerTo(mp, clamped);
+                            seekTargetMs = clamped;
                         }
+                        audioPlaybackCompleted = false;
                         if (wantPlay && isStarted)
                         {
                             mp.Start();
+                            audioPlayerEverStarted = true;
+                            ApplyAudioPlaybackRate(mp);
                             StartAudioTicker();
                         }
                     }
@@ -1835,6 +1916,28 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     {
                         Log.Debug($"audio: start after prepare failed ({ex.GetType().Name})");
                         ReleaseAudioPlayer(clearLoadedPath: false);
+                    }
+                    UpdateAudioBarUi(overridePosMs: seekTargetMs);
+                });
+            };
+            mp.SeekComplete += (_, _) =>
+            {
+                RunOnUiThread(() =>
+                {
+                    if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                        return;
+                    if (completedSeekSeq < pendingSeekSeq)
+                        completedSeekSeq++;
+                    var reachedTarget = false;
+                    if (pendingSeekUiMs is { } expectedMs)
+                    {
+                        try { reachedTarget = Math.Abs(mp.CurrentPosition - expectedMs) <= 600; }
+                        catch { reachedTarget = true; }
+                    }
+                    if (completedSeekSeq >= pendingSeekSeq || reachedTarget)
+                    {
+                        completedSeekSeq = pendingSeekSeq;
+                        pendingSeekUiMs = null;
                     }
                     UpdateAudioBarUi();
                 });
@@ -1846,6 +1949,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
                         return;
                     StopAudioTicker();
+                    completedSeekSeq = pendingSeekSeq;
+                    pendingSeekUiMs = null;
+                    audioPlaybackCompleted = true;
+                    linesAdapter?.SetActivePlayingLine(null);
                     UpdateAudioBarUi();
                 });
             };
@@ -1881,6 +1988,104 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
     }
 
+    private static string FormatPlaybackRate(float rate) =>
+        Math.Abs(rate - MathF.Round(rate)) < 0.001f
+            ? $"{(int)MathF.Round(rate)}x"
+            : $"{rate.ToString("0.##", CultureInfo.InvariantCulture)}x";
+
+    private void CycleAudioPlaybackRate()
+    {
+        var idx = Array.FindIndex(AudioPlaybackRates, r => Math.Abs(r - audioPlaybackRate) < 0.01f);
+        audioPlaybackRate = AudioPlaybackRates[(idx + 1) % AudioPlaybackRates.Length];
+        if (audioPlayer != null && audioPlayerPrepared && !audioPlaybackCompleted)
+        {
+            ApplyAudioPlaybackRate(audioPlayer);
+        }
+        UpdateAudioBarUi();
+    }
+
+    private void ApplyAudioPlaybackRate(MediaPlayer mp)
+    {
+        try
+        {
+            // Never call setPlaybackParams while Prepared (!playing), Paused, or PlaybackCompleted:
+            // Android MediaPlayer.setPlaybackParams(speed > 0) can silently start playback.
+            if (!mp.IsPlaying || audioPlaybackCompleted) return;
+            var playbackParams = mp.PlaybackParams ?? new PlaybackParams();
+            mp.PlaybackParams = playbackParams.SetSpeed(audioPlaybackRate) ?? playbackParams;
+            appliedPlaybackRate = audioPlaybackRate;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"audio: playback rate failed ({ex.GetType().Name})");
+            audioPlaybackRate = appliedPlaybackRate;
+        }
+    }
+
+    private void SeekPlayerTo(MediaPlayer mp, int targetMs)
+    {
+        pendingSeekSeq++;
+        pendingSeekUiMs = targetMs;
+        pendingSeekUiSetAtMs = SystemClock.UptimeMillis();
+        mp.SeekTo(targetMs);
+    }
+
+    private void SeekAudioByDeltaMs(int deltaMs)
+    {
+        audioPlaybackCompleted = false;
+        if (audioPlayer != null && audioPlayerPrepared)
+        {
+            int? seekTargetMs = null;
+            try
+            {
+                var dur = audioPlayer.Duration;
+                if (dur > 0)
+                {
+                    var basePos = GetPendingSeekUiMsOrNull() ?? Math.Max(0, audioPlayer.CurrentPosition);
+                    var targetMs = (int)Math.Clamp((long)basePos + deltaMs, 0L, dur);
+                    SeekPlayerTo(audioPlayer, targetMs);
+                    probedAudioDurationMs = dur;
+                    seekTargetMs = targetMs;
+                    SyncPlayingLineHighlight(targetMs, allowAutoScroll: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: delta seek failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+            }
+            UpdateAudioBarUi(overridePosMs: seekTargetMs);
+            return;
+        }
+
+        if (audioPlayerPreparing)
+        {
+            if (probedAudioDurationMs > 0)
+                pendingSeekMsAfterPrepare = (int)Math.Clamp((long)(pendingSeekMsAfterPrepare ?? 0) + deltaMs, 0L, probedAudioDurationMs);
+            UpdateAudioBarUi();
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(loadedAudioPath) && probedAudioDurationMs > 0)
+        {
+            var targetMs = (int)Math.Clamp((long)(pendingSeekMsAfterPrepare ?? 0) + deltaMs, 0L, probedAudioDurationMs);
+            StartPrepareAudioPlayer(playWhenReady: false, seekMsWhenReady: targetMs);
+            UpdateAudioBarUi();
+        }
+    }
+
+    private int? GetPendingSeekUiMsOrNull()
+    {
+        if (pendingSeekUiMs is not { } ms) return null;
+        if (SystemClock.UptimeMillis() - pendingSeekUiSetAtMs > 600)
+        {
+            completedSeekSeq = pendingSeekSeq;
+            pendingSeekUiMs = null;
+            return null;
+        }
+        return ms;
+    }
+
     private void ToggleAudioPlayback()
     {
         if (audioPlayer != null && audioPlayerPrepared)
@@ -1894,7 +2099,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 }
                 else
                 {
+                    audioFollowPausedByUser = false;
+                    audioPlaybackCompleted = false;
                     audioPlayer.Start();
+                    audioPlayerEverStarted = true;
+                    ApplyAudioPlaybackRate(audioPlayer);
                     StartAudioTicker();
                 }
             }
@@ -1910,24 +2119,37 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (audioPlayerPreparing)
         {
             pendingPlayAfterPrepare = !pendingPlayAfterPrepare;
+            if (pendingPlayAfterPrepare) audioFollowPausedByUser = false;
             UpdateAudioBarUi();
             return;
         }
 
         if (!string.IsNullOrEmpty(loadedAudioPath))
+        {
+            audioFollowPausedByUser = false;
             StartPrepareAudioPlayer(playWhenReady: true, seekMsWhenReady: null);
+        }
     }
 
     private void PlayAudioFrom(double seconds)
     {
+        audioFollowPausedByUser = false;
+        audioPlaybackCompleted = false;
         var targetMs = (int)Math.Max(0, seconds * 1000.0);
         if (audioPlayer != null && audioPlayerPrepared)
         {
+            int? seekTargetMs = null;
             try
             {
                 var clamped = (int)Math.Clamp(targetMs, 0, Math.Max(0, audioPlayer.Duration - 200));
-                audioPlayer.SeekTo(clamped);
-                if (!audioPlayer.IsPlaying) audioPlayer.Start();
+                SeekPlayerTo(audioPlayer, clamped);
+                seekTargetMs = clamped;
+                if (!audioPlayer.IsPlaying)
+                {
+                    audioPlayer.Start();
+                    audioPlayerEverStarted = true;
+                    ApplyAudioPlaybackRate(audioPlayer);
+                }
                 StartAudioTicker();
             }
             catch (Exception ex)
@@ -1935,7 +2157,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 Log.Debug($"audio: seek failed ({ex.GetType().Name})");
                 ReleaseAudioPlayer(clearLoadedPath: false);
             }
-            UpdateAudioBarUi();
+            UpdateAudioBarUi(overridePosMs: seekTargetMs);
             return;
         }
 
@@ -1977,8 +2199,14 @@ public sealed class SessionDetailActivity : AppCompatActivity
         audioPlayerGeneration++;
         audioPlayerPrepared = false;
         audioPlayerPreparing = false;
+        audioPlayerEverStarted = false;
+        audioPlaybackCompleted = false;
+        appliedPlaybackRate = 1.0f;
         pendingPlayAfterPrepare = false;
         pendingSeekMsAfterPrepare = null;
+        pendingSeekSeq++;
+        completedSeekSeq = pendingSeekSeq;
+        pendingSeekUiMs = null;
         StopAudioTicker();
         var mp = audioPlayer;
         audioPlayer = null;
@@ -1987,6 +2215,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             loadedAudioPath = null;
             probedAudioDurationMs = 0;
+            linesAdapter?.SetActivePlayingLine(null);
         }
     }
 
@@ -2036,7 +2265,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
     }
 
-    private void UpdateAudioBarUi()
+    private void UpdateAudioBarUi(int? overridePosMs = null)
     {
         if (audioPlayBtn == null || audioSeekBar == null || audioTimeText == null) return;
 
@@ -2053,7 +2282,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 dur = audioPlayer.Duration;
                 if (dur > 0)
                 {
-                    pos = Math.Max(0, audioPlayer.CurrentPosition);
+                    var rawPos = overridePosMs ?? GetPendingSeekUiMsOrNull() ?? Math.Max(0, audioPlayer.CurrentPosition);
+                    pos = Math.Clamp(rawPos, 0, dur);
                     probedAudioDurationMs = dur;
                     hasPlayerStats = true;
                 }
@@ -2069,6 +2299,14 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
         audioPlayBtn.Text = playing ? "❚❚" : "▶";
         audioPlayBtn.ContentDescription = L.T("播放 / 暂停本场录音");
+        if (audioBackBtn != null) audioBackBtn.ContentDescription = L.T("快退 10 秒");
+        if (audioFwdBtn != null) audioFwdBtn.ContentDescription = L.T("快进 10 秒");
+        if (audioSpeedBtn != null)
+        {
+            var rateLabel = FormatPlaybackRate(audioPlaybackRate);
+            audioSpeedBtn.Text = rateLabel;
+            audioSpeedBtn.ContentDescription = L.F("播放倍速 {0}", rateLabel);
+        }
         if (audioDeleteBtn != null) audioDeleteBtn.ContentDescription = L.T("删除录音");
 
         if (hasPlayerStats)
@@ -2076,6 +2314,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
             if (!audioSeeking)
                 audioSeekBar.Progress = (int)Math.Clamp(pos * 1000L / dur, 0, 1000);
             audioTimeText.Text = $"{TranscriptExport.Clock(pos / 1000.0)} / {TranscriptExport.Clock(dur / 1000.0)}";
+            if (audioPlaybackCompleted)
+                linesAdapter?.SetActivePlayingLine(null);
+            else if (playing || audioPlayerEverStarted || linesAdapter?.HasActivePlayingLine == true)
+                SyncPlayingLineHighlight(pos, allowAutoScroll: playing);
         }
         else if (probedAudioDurationMs > 0)
         {
@@ -2088,12 +2330,64 @@ public sealed class SessionDetailActivity : AppCompatActivity
             }
             var shownPos = pendingSeekMsAfterPrepare is { } ms ? TranscriptExport.Clock(ms / 1000.0) : "00:00";
             audioTimeText.Text = $"{shownPos} / {TranscriptExport.Clock(probedAudioDurationMs / 1000.0)}";
+            if (pendingSeekMsAfterPrepare is { } seekMs)
+                SyncPlayingLineHighlight(seekMs, allowAutoScroll: false);
+            else if (audioPlayer == null)
+                linesAdapter?.SetActivePlayingLine(null);
         }
         else
         {
             if (!audioSeeking) audioSeekBar.Progress = 0;
             audioTimeText.Text = "00:00 / 00:00";
+            linesAdapter?.SetActivePlayingLine(null);
         }
+    }
+
+    private int FindPlayingLineIndex(double transcriptSeconds)
+    {
+        var count = currentLineItems.Count;
+        if (count == 0) return -1;
+        int lo = 0, hi = count - 1, best = -1;
+        while (lo <= hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            if (currentLineItems[mid].Seconds <= transcriptSeconds + 0.05)
+            {
+                best = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        return best >= 0 && currentLineItems[best].CanReplay ? best : -1;
+    }
+
+    private void SyncPlayingLineHighlight(int posMs, bool allowAutoScroll)
+    {
+        if (linesAdapter == null) return;
+        var transcriptSec = posMs / 1000.0 + currentAudioStart;
+        var idx = FindPlayingLineIndex(transcriptSec);
+        var lineId = idx >= 0 ? currentLineItems[idx].Id : null;
+        var changed = linesAdapter.TrySetActivePlayingLine(lineId, out var activePos);
+        if (changed && allowAutoScroll && activePos >= 0)
+            SmoothScrollPlayingLineIntoView(activePos);
+    }
+
+    private void SmoothScrollPlayingLineIntoView(int position)
+    {
+        if (showNotes || audioFollowPausedByUser || linesRecycler == null || linesLayoutManager == null)
+            return;
+        if (position < 0 || position >= currentLineItems.Count)
+            return;
+
+        var first = linesLayoutManager.FindFirstCompletelyVisibleItemPosition();
+        var last = linesLayoutManager.FindLastCompletelyVisibleItemPosition();
+        if (first != RecyclerView.NoPosition && last != RecyclerView.NoPosition && position >= first && position <= last)
+            return;
+
+        linesRecycler.SmoothScrollToPosition(position);
     }
 
     private void ConfirmDeleteLocalAudio()
@@ -2166,10 +2460,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
     {
         if (linesAdapter == null) return;
 
-        RefreshAudioBar();
+        RefreshAudioBar(updateUi: false);
         var items = BuildLineItems(session);
         currentLineItems = items;
         linesAdapter.Submit(items);
+        UpdateAudioBarUi();
 
         if (linesEmptyText != null)
         {
@@ -2179,6 +2474,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private List<DetailLineItem> BuildLineItems(Session session)
     {
+        currentAudioStart = session.AudioStart;
         if (session.Lines.Count == 0) return [];
 
         var hasAudio = loadedAudioPath != null;
@@ -2236,6 +2532,27 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (byUser) tabChosenByUser = true;
         showNotes = notes;
         ApplyTabVisuals();
+        if (!notes && !audioFollowPausedByUser && audioPlayer != null && audioPlayerPrepared)
+        {
+            try
+            {
+                if (audioPlayer.IsPlaying)
+                {
+                    linesRecycler?.Post(() =>
+                    {
+                        if (IsAlive() && !showNotes && !audioFollowPausedByUser
+                            && linesAdapter?.ActivePlayingLinePosition is int pos and >= 0)
+                        {
+                            SmoothScrollPlayingLineIntoView(pos);
+                        }
+                    });
+                }
+            }
+            catch
+            {
+                // Ignore transient MediaPlayer state races during tab switch.
+            }
+        }
     }
 
     private void ApplyTabVisuals()
@@ -3410,18 +3727,64 @@ public sealed class SessionDetailActivity : AppCompatActivity
         Action<DetailLineItem> onEditClick) : RecyclerView.Adapter
     {
         private List<DetailLineItem> items = [];
+        private readonly Dictionary<string, int> idToPosition = new(StringComparer.Ordinal);
         private string? searchQuery;
         private int activeLinePos = -1;
         private bool activeInDst;
         private int activeOrdinal = -1;
+        private string? activePlayingLineId;
+        private string? locatedLineId;
 
         public override int ItemCount => items.Count;
+        public bool HasActivePlayingLine => !string.IsNullOrEmpty(activePlayingLineId);
+        public int ActivePlayingLinePosition => FindLinePosition(activePlayingLineId);
 
         public void Submit(List<DetailLineItem> next)
         {
             var diff = DiffUtil.CalculateDiff(new LineDiffCallback(items, next));
             items = next;
+            idToPosition.Clear();
+            for (var i = 0; i < items.Count; i++)
+                idToPosition[items[i].Id] = i;
+            if (!string.IsNullOrEmpty(activePlayingLineId) && !idToPosition.ContainsKey(activePlayingLineId))
+                activePlayingLineId = null;
+            if (!string.IsNullOrEmpty(locatedLineId) && !idToPosition.ContainsKey(locatedLineId))
+                locatedLineId = null;
             diff.DispatchUpdatesTo(this);
+        }
+
+        private int FindLinePosition(string? lineId) =>
+            !string.IsNullOrEmpty(lineId) && idToPosition.TryGetValue(lineId, out var pos) && pos >= 0 && pos < items.Count
+                ? pos
+                : -1;
+
+        public void SetActivePlayingLine(string? lineId) => TrySetActivePlayingLine(lineId, out _);
+
+        public bool TrySetActivePlayingLine(string? lineId, out int newPosition)
+        {
+            newPosition = FindLinePosition(lineId);
+            if (string.Equals(activePlayingLineId, lineId, StringComparison.Ordinal))
+                return false;
+
+            var oldPos = FindLinePosition(activePlayingLineId);
+            activePlayingLineId = lineId;
+
+            if (oldPos >= 0) NotifyItemChanged(oldPos);
+            if (newPosition >= 0 && newPosition != oldPos) NotifyItemChanged(newPosition);
+            return true;
+        }
+
+        public void SetLocatedLine(string? lineId)
+        {
+            if (string.Equals(locatedLineId, lineId, StringComparison.Ordinal))
+                return;
+
+            var oldPos = FindLinePosition(locatedLineId);
+            var newPos = FindLinePosition(lineId);
+            locatedLineId = lineId;
+
+            if (oldPos >= 0) NotifyItemChanged(oldPos);
+            if (newPos >= 0 && newPos != oldPos) NotifyItemChanged(newPos);
         }
 
         public void SetSearch(string? query, int linePos, bool inDst, int ordinal)
@@ -3462,12 +3825,19 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             if (holder is LineViewHolder vh && position >= 0 && position < items.Count)
             {
+                var item = items[position];
                 var isActiveLine = position == activeLinePos;
+                var isPlayingLine = !string.IsNullOrEmpty(activePlayingLineId)
+                    && string.Equals(item.Id, activePlayingLineId, StringComparison.Ordinal);
+                var isLocatedLine = !string.IsNullOrEmpty(locatedLineId)
+                    && string.Equals(item.Id, locatedLineId, StringComparison.Ordinal);
                 vh.Bind(
-                    items[position],
+                    item,
                     searchQuery,
                     isActiveLine && !activeInDst ? activeOrdinal : -1,
-                    isActiveLine && activeInDst ? activeOrdinal : -1);
+                    isActiveLine && activeInDst ? activeOrdinal : -1,
+                    isPlayingLine,
+                    isLocatedLine);
             }
         }
 
@@ -3485,6 +3855,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
             private readonly TextView dstText;
             private readonly GradientDrawable accentBarBg;
             private readonly GradientDrawable speakerPillBg;
+            private readonly GradientDrawable activePlayingBg;
+            private readonly GradientDrawable locatedBg;
 
             public LineViewHolder(
                 View itemView,
@@ -3508,10 +3880,14 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 dstText = itemView.FindViewById<TextView>(Resource.Id.detailLineDstText)!;
 
                 var dp = itemView.Resources!.DisplayMetrics!.Density;
+                var hPad = (int)(6 * dp);
+                itemView.SetPadding(hPad, itemView.PaddingTop, hPad, itemView.PaddingBottom);
                 accentBarBg = LiveNotesViewBuilder.MakeRounded(0, 2 * dp);
                 accentBar.Background = accentBarBg;
                 speakerPillBg = LiveNotesViewBuilder.MakeRounded(0, 9 * dp);
                 speakerPill.Background = speakerPillBg;
+                activePlayingBg = LiveNotesViewBuilder.MakeRounded(0, 10 * dp);
+                locatedBg = LiveNotesViewBuilder.MakeRounded(0, 10 * dp);
 
                 speakerPill.Click += (_, _) =>
                 {
@@ -3554,8 +3930,35 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 dstText.LongClick += (_, e) => { TriggerLongClick(); e.Handled = true; };
             }
 
-            public void Bind(DetailLineItem item, string? query, int activeSrcOrdinal, int activeDstOrdinal)
+            public void Bind(
+                DetailLineItem item,
+                string? query,
+                int activeSrcOrdinal,
+                int activeDstOrdinal,
+                bool isPlayingLine,
+                bool isLocatedLine)
             {
+                var ctx = ItemView.Context!;
+                var dp = ItemView.Resources!.DisplayMetrics!.Density;
+                if (isPlayingLine)
+                {
+                    activePlayingBg.SetColor(AndroidTheme.ColorOf(ctx, Resource.Color.flora_primary_soft));
+                    activePlayingBg.SetStroke(
+                        isLocatedLine ? (int)Math.Max(1, dp) : 0,
+                        new Color(AndroidTheme.ColorOf(ctx, Resource.Color.flora_primary_soft_border)));
+                    ItemView.Background = activePlayingBg;
+                }
+                else if (isLocatedLine)
+                {
+                    locatedBg.SetColor(AndroidTheme.ColorOf(ctx, Resource.Color.flora_warn_bg));
+                    locatedBg.SetStroke((int)Math.Max(1, dp), new Color(AndroidTheme.ColorOf(ctx, Resource.Color.flora_warn_border)));
+                    ItemView.Background = locatedBg;
+                }
+                else
+                {
+                    ItemView.Background = null;
+                }
+
                 var speakerColor = new Color(item.SpeakerColor);
 
                 accentBarBg.SetColor(item.SpeakerColor);
@@ -3576,7 +3979,6 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 playBtn.Visibility = item.CanReplay ? ViewStates.Visible : ViewStates.Gone;
                 playBtn.ContentDescription = L.T("点击从此句原声回听");
                 editBtn.ContentDescription = L.T("编辑逐字稿");
-                var ctx = ItemView.Context!;
                 starBtn.Text = item.Starred ? "★" : "☆";
                 starBtn.SetTextColor(new Color(AndroidTheme.ColorOf(ctx, item.Starred ? Resource.Color.flora_warn : Resource.Color.flora_faint)));
 
@@ -3612,13 +4014,24 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
     }
 
+    private sealed class LinesScrollListener(SessionDetailActivity owner) : RecyclerView.OnScrollListener
+    {
+        public override void OnScrollStateChanged(RecyclerView recyclerView, int newState)
+        {
+            base.OnScrollStateChanged(recyclerView, newState);
+            if (newState == RecyclerView.ScrollStateDragging)
+                owner.audioFollowPausedByUser = true;
+        }
+    }
+
     private sealed class DetailInsetsListener(
         View? topBar,
         View? controlsBar,
         View? progressStrip,
         View? searchBar,
         View? notesScroll,
-        View? linesRecycler)
+        View? linesRecycler,
+        View? audioBar)
         : Java.Lang.Object, IOnApplyWindowInsetsListener
     {
         private readonly int topPadLeft = topBar?.PaddingLeft ?? 0;
@@ -3651,19 +4064,49 @@ public sealed class SessionDetailActivity : AppCompatActivity
         private readonly int linesPadRight = linesRecycler?.PaddingRight ?? 0;
         private readonly int linesPadBottom = linesRecycler?.PaddingBottom ?? 0;
 
+        private readonly int audioPadLeft = audioBar?.PaddingLeft ?? 0;
+        private readonly int audioPadTop = audioBar?.PaddingTop ?? 0;
+        private readonly int audioPadRight = audioBar?.PaddingRight ?? 0;
+        private readonly int audioPadBottom = audioBar?.PaddingBottom ?? 0;
+
+        private bool hasInsets;
+        private int lastLeft;
+        private int lastTop;
+        private int lastRight;
+        private int lastBottom;
+
         public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
         {
             if (insets == null) return insets;
             var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
             if (bars == null) return insets;
 
-            topBar?.SetPadding(topPadLeft + bars.Left, topPadTop + bars.Top, topPadRight + bars.Right, topPadBottom);
-            controlsBar?.SetPadding(ctrlPadLeft + bars.Left, ctrlPadTop, ctrlPadRight + bars.Right, ctrlPadBottom);
-            progressStrip?.SetPadding(progPadLeft + bars.Left, progPadTop, progPadRight + bars.Right, progPadBottom);
-            searchBar?.SetPadding(searchPadLeft + bars.Left, searchPadTop, searchPadRight + bars.Right, searchPadBottom);
-            notesScroll?.SetPadding(notesPadLeft + bars.Left, notesPadTop, notesPadRight + bars.Right, notesPadBottom + bars.Bottom);
-            linesRecycler?.SetPadding(linesPadLeft + bars.Left, linesPadTop, linesPadRight + bars.Right, linesPadBottom + bars.Bottom);
+            hasInsets = true;
+            lastLeft = bars.Left;
+            lastTop = bars.Top;
+            lastRight = bars.Right;
+            lastBottom = bars.Bottom;
+            Apply();
             return insets;
+        }
+
+        public void Reapply()
+        {
+            if (hasInsets) Apply();
+        }
+
+        private void Apply()
+        {
+            var audioVisible = audioBar?.Visibility == ViewStates.Visible;
+            var scrollBottom = audioVisible ? 0 : lastBottom;
+
+            topBar?.SetPadding(topPadLeft + lastLeft, topPadTop + lastTop, topPadRight + lastRight, topPadBottom);
+            controlsBar?.SetPadding(ctrlPadLeft + lastLeft, ctrlPadTop, ctrlPadRight + lastRight, ctrlPadBottom);
+            progressStrip?.SetPadding(progPadLeft + lastLeft, progPadTop, progPadRight + lastRight, progPadBottom);
+            searchBar?.SetPadding(searchPadLeft + lastLeft, searchPadTop, searchPadRight + lastRight, searchPadBottom);
+            notesScroll?.SetPadding(notesPadLeft + lastLeft, notesPadTop, notesPadRight + lastRight, notesPadBottom + scrollBottom);
+            linesRecycler?.SetPadding(linesPadLeft + lastLeft, linesPadTop, linesPadRight + lastRight, linesPadBottom + scrollBottom);
+            audioBar?.SetPadding(audioPadLeft + lastLeft, audioPadTop, audioPadRight + lastRight, audioPadBottom + lastBottom);
         }
     }
 

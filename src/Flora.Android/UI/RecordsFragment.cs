@@ -295,11 +295,7 @@ public sealed class RecordsFragment : Fragment
     {
         if (recycler == null) return;
         layoutManager = new LinearLayoutManager(RequireContext());
-        adapter = new SessionCardAdapter(OnSessionCardClicked, OnSessionMoreClicked, item =>
-        {
-            if (mergeMode || !IsAlive()) return;
-            if (Model.Store.Snapshot(item.Id) is { } session) ShowDeleteSessionDialog(session);
-        });
+        adapter = new SessionCardAdapter(OnSessionCardClicked, OnSessionMoreClicked, OnSessionCardLongPressed);
         recycler.SetLayoutManager(layoutManager);
         recycler.SetAdapter(adapter);
         if (recycler.GetItemAnimator() is SimpleItemAnimator animator)
@@ -1179,6 +1175,52 @@ public sealed class RecordsFragment : Fragment
             return;
         }
         StartActivity(SessionDetailActivity.CreateIntent(RequireContext(), item.Id, searchQuery));
+    }
+
+    private void OnSessionCardLongPressed(SessionCardItem item)
+    {
+        if (mergeMode || !IsAlive()) return;
+        var session = Model.Store.Snapshot(item.Id);
+        if (session == null)
+        {
+            RefreshAll();
+            return;
+        }
+        ShowSessionLongPressMenu(session);
+    }
+
+    private void ShowSessionLongPressMenu(Session session)
+    {
+        if (!IsAlive()) return;
+        var isLive = session.Id == (Model.Store.LiveId ?? Model.LiveSessionId);
+        var isArchived = Model.Store.IsArchived(session.Id);
+
+        var actions = new List<(string Label, Action Run)>();
+        if (!isLive)
+        {
+            actions.Add((L.T("多选合并"), () => SetMergeMode(true, precheckId: session.Id)));
+        }
+        actions.Add((L.T("打开会议"), () => StartActivity(SessionDetailActivity.CreateIntent(RequireContext(), session.Id, searchQuery))));
+        actions.Add((L.T("移动到分组"), () => ShowMoveToGroupDialog(session)));
+        if (!isLive)
+        {
+            actions.Add((isArchived ? L.T("恢复") : L.T("归档"), () =>
+                TryStoreAction(
+                    () => Model.Store.SetArchived(session.Id, !isArchived),
+                    invalidOpFallback: L.T("会议结束后可归档"))));
+            actions.Add((L.T("删除整场会议"), () => ShowDeleteSessionDialog(session)));
+        }
+
+        activeDialog?.Dismiss();
+        activeDialog = new MaterialAlertDialogBuilder(RequireContext())
+            .SetTitle(LocalizedDisplayTitle(session))!
+            .SetItems(actions.Select(a => a.Label).ToArray(), (_, args) =>
+            {
+                if (args.Which >= 0 && args.Which < actions.Count)
+                    actions[args.Which].Run();
+            })!
+            .SetNegativeButton(L.T("取消"), (_, _) => { })!
+            .Show();
     }
 
     private void OnSessionMoreClicked(View anchor, SessionCardItem item)
@@ -2601,7 +2643,8 @@ public sealed class RecordsFragment : Fragment
                 card.LongClick += (_, args) =>
                 {
                     args.Handled = true;
-                    onLongPress(BindingAdapterPosition);
+                    var pos = BindingAdapterPosition;
+                    if (pos != RecyclerView.NoPosition) onLongPress(pos);
                 };
 
                 moreBtn.Click += (_, _) =>
