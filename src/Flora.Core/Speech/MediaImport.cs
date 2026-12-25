@@ -48,7 +48,10 @@ public static class MediaImport
             foreach (var line in result.Lines.Where(l => l.Voice == from)) line.Voice = into;
         };
         if (prints != null)
-            engine.Turns = (samples, heard) => new TurnFinder(prints.Embed, tagger.Nearest).Points(samples, heard.SentenceEnds());
+        {
+            var finder = new TurnFinder(prints.Embed, tagger.Nearest, () => tagger.HasKnownVoices);
+            engine.Turns = (samples, heard) => finder.Points(samples, heard.SentenceEnds());
+        }
         engine.Final += segment =>
         {
             token.ThrowIfCancellationRequested();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SherpaOnnx;
 
 namespace Flora.Speech;
@@ -135,9 +136,25 @@ public sealed class Recognizer : ISpeechRecognizer
         }
     }
 
+    private static readonly ConcurrentDictionary<Type, Func<object, string?>> LangGetters = new();
+
     /// The result's language tag ("<|zh|>"), on sherpa-onnx versions that report it.
-    private static string? LangTag(OfflineRecognizerResult r) =>
-        r.GetType().GetProperty("Lang")?.GetValue(r) as string;
+    private static string? LangTag(OfflineRecognizerResult r) => ReadLangTag(r);
+
+    internal static string? ReadLangTag(object r) =>
+        LangGetters.GetOrAdd(r.GetType(), static type =>
+        {
+            var prop = type.GetProperty("Lang");
+            if (prop?.GetMethod is not { } getMethod || getMethod.GetParameters().Length != 0)
+                return static _ => null;
+            if (!getMethod.IsStatic && type.IsClass && prop.PropertyType == typeof(string) && type == typeof(OfflineRecognizerResult))
+            {
+                var typed = (Func<OfflineRecognizerResult, string?>)Delegate.CreateDelegate(
+                    typeof(Func<OfflineRecognizerResult, string?>), getMethod);
+                return obj => typed((OfflineRecognizerResult)obj);
+            }
+            return obj => prop.GetValue(obj) as string;
+        })(r);
 
     // A decode still running on a listening thread finishes first: freeing the model under it crashes.
     public void Dispose()

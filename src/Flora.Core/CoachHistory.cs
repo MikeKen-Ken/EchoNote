@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -57,29 +56,57 @@ public sealed record CoachHistory(IReadOnlyList<CoachEntry> Entries, bool Pendin
 
 public sealed partial class SessionStore
 {
-    private readonly ConditionalWeakTable<Session, CoachJournal> coachLogs = new();
+    private readonly object coachIoGate = new();
+    // Indexed by sessionId under coachIoGate so UpsertSynced never splits journals across Session instances.
+    private readonly Dictionary<string, CoachJournal> coachLogs = new(StringComparer.Ordinal);
     public event Action<string>? CoachHistoryChanged;
 
     public CoachHistory GetCoachHistory(string id, bool retryPartial = false)
     {
-        lock (gate) return Journal(id, retryPartial)?.Snapshot ?? CoachHistory.Empty;
+        Session.SessionTombstone tombstone;
+        string sessionId;
+        string folder;
+        lock (gate)
+        {
+            var session = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
+            if (session == null) return CoachHistory.Empty;
+            tombstone = session.Tombstone;
+            sessionId = session.Id;
+            folder = Folder(sessionId);
+        }
+        lock (coachIoGate)
+        {
+            if (tombstone.Deleted) return CoachHistory.Empty;
+            return EnsureJournalLocked(sessionId, folder, retryPartial).Snapshot;
+        }
     }
 
-    // Resolve only existing meetings and serialize writes with deletion. Late completions cannot
-    // recreate a deleted meeting folder. A resumed meeting keeps the same journal.
+    // Called by SessionStore partials while holding `gate` (strict lock order: saveGate -> gate -> coachIoGate).
     private CoachJournal? Journal(string id, bool retryPartial = false)
     {
-        var session = Get(id);
+        var session = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
         if (session == null) return null;
-        var journal = coachLogs.GetValue(session, s => new CoachJournal(Folder(s.Id)));
+        var sessionId = session.Id;
+        var folder = Folder(sessionId);
+        lock (coachIoGate)
+            return EnsureJournalLocked(sessionId, folder, retryPartial);
+    }
+
+    // Caller holds coachIoGate (never acquires gate inside coachIoGate to keep lock order deadlock-free).
+    private CoachJournal EnsureJournalLocked(string sessionId, string folder, bool retryPartial)
+    {
+        if (!coachLogs.TryGetValue(sessionId, out var journal))
+        {
+            journal = new CoachJournal(folder);
+            coachLogs[sessionId] = journal;
+        }
         if (!retryPartial || journal.Snapshot is not { Partial: true, Pending: false }) return journal;
         // A sharing violation on first read is recoverable. Keep unsaved or damaged data
         // intact, and never publish a less complete replacement on an unsuccessful retry.
-        var recovered = new CoachJournal(Folder(id));
+        var recovered = new CoachJournal(folder);
         if (recovered.Snapshot.Partial || !journal.Snapshot.Entries.All(recovered.Snapshot.Entries.Contains) ||
             !journal.Snapshot.Favorites.IsSubsetOf(recovered.Snapshot.Favorites)) return journal;
-        coachLogs.Remove(session);
-        coachLogs.Add(session, recovered);
+        coachLogs[sessionId] = recovered;
         return recovered;
     }
 
@@ -90,20 +117,45 @@ public sealed partial class SessionStore
 
     private void WriteCoach(string id, CoachEntry? entry)
     {
+        Session.SessionTombstone tombstone;
+        string sessionId;
+        string folder;
         lock (gate)
         {
-            if (Journal(id) is not { } journal) return;
+            var session = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
+            if (session == null) return;
+            tombstone = session.Tombstone;
+            sessionId = session.Id;
+            folder = Folder(sessionId);
+        }
+        lock (coachIoGate)
+        {
+            if (tombstone.Deleted) return;
+            var journal = EnsureJournalLocked(sessionId, folder, retryPartial: false);
             journal.Write(entry);
-            if (entry == null) Journal(id, retryPartial: true);
+            if (entry == null) EnsureJournalLocked(sessionId, folder, retryPartial: true);
         }
         CoachHistoryChanged?.Invoke(id);
     }
 
     public bool SetCoachFavorite(string id, string entryId, bool favorite)
     {
+        Session.SessionTombstone tombstone;
+        string sessionId;
+        string folder;
         lock (gate)
         {
-            if (Journal(id, retryPartial: true) is not { } journal || !journal.Toggle(entryId, favorite)) return false;
+            var session = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
+            if (session == null) return false;
+            tombstone = session.Tombstone;
+            sessionId = session.Id;
+            folder = Folder(sessionId);
+        }
+        lock (coachIoGate)
+        {
+            if (tombstone.Deleted) return false;
+            var journal = EnsureJournalLocked(sessionId, folder, retryPartial: true);
+            if (!journal.Toggle(entryId, favorite)) return false;
         }
         CoachHistoryChanged?.Invoke(id);
         return true;
@@ -116,7 +168,8 @@ public sealed partial class SessionStore
         private FrozenSet<string> favorites = FrozenSet<string>.Empty;
         private int saved;
         private bool partial, favoritesUnreadable;
-        public CoachHistory Snapshot { get; private set; } = CoachHistory.Empty;
+        private volatile CoachHistory snapshot = CoachHistory.Empty;
+        public CoachHistory Snapshot => snapshot;
 
         public CoachJournal(string folder)
         {
@@ -226,20 +279,22 @@ public sealed partial class SessionStore
             if (stars.Count > 0) SaveFavorites(stars);
         }
 
-        private void Publish() => Snapshot = new CoachHistory(entries.ToArray(), saved < entries.Count, partial || favoritesUnreadable)
+        private void Publish() => snapshot = new CoachHistory(entries.ToArray(), saved < entries.Count, partial || favoritesUnreadable)
             { Favorites = favorites };
     }
 
     // The original folders are removed after a merge. Do not proceed if local material is
     // incomplete, locked, or has changed externally since the user opened it.
-    private void MergeCoachHistory(List<Session> sources, Session merged, Dictionary<(string, string), string> mapped)
+    // Caller holds saveGate -> gate -> coachIoGate so source deletion is atomic with coach history merge.
+    private void MergeCoachHistoryLocked(List<Session> sources, Session merged, Dictionary<(string, string), string> mapped)
     {
         var items = new List<CoachEntry>();
         var stars = new HashSet<string>();
         foreach (var src in sources)
         {
-            var history = Journal(src.Id, retryPartial: true)?.Snapshot;
-            var disk = new CoachJournal(Folder(src.Id)).Snapshot;
+            var srcFolder = Folder(src.Id);
+            var history = EnsureJournalLocked(src.Id, srcFolder, retryPartial: true).Snapshot;
+            var disk = new CoachJournal(srcFolder).Snapshot;
             if (history is not { Pending: false, Partial: false } || disk.Partial ||
                 !history.Entries.SequenceEqual(disk.Entries) || !history.Favorites.SetEquals(disk.Favorites))
                 throw new IOException("Coach history unavailable for merge.");

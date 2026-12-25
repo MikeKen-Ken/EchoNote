@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -24,8 +25,204 @@ public sealed record Evidence(string Key, EvidenceKind Kind, DateTime? LocalTime
         return (index > 0 ? "…" : "") + text[index..end] + (end < text.Length ? "…" : "");
     }
 
-    private static string Hash(params object?[] fields) =>
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fields)));
+    [ThreadStatic]
+    private static ArrayBufferWriter<byte>? hashBuffer;
+
+    [ThreadStatic]
+    private static Utf8JsonWriter? hashWriter;
+
+    private static Utf8JsonWriter BeginHashWriter(out ArrayBufferWriter<byte> buffer)
+    {
+        buffer = hashBuffer ??= new ArrayBufferWriter<byte>(512);
+        buffer.Clear();
+        var writer = hashWriter;
+        if (writer == null)
+        {
+            writer = new Utf8JsonWriter(buffer);
+            hashWriter = writer;
+        }
+        else
+        {
+            writer.Reset(buffer);
+        }
+        return writer;
+    }
+
+    private static string CompleteHash(ArrayBufferWriter<byte> buffer, Utf8JsonWriter writer)
+    {
+        writer.WriteEndArray();
+        writer.Flush();
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(buffer.WrittenSpan, digest);
+        return Convert.ToHexString(digest);
+    }
+
+    private static void ReleaseHashWriter(ArrayBufferWriter<byte> buffer, Utf8JsonWriter writer, bool failed)
+    {
+        if (failed || buffer.Capacity > 64 * 1024)
+        {
+            buffer.Clear();
+            hashBuffer = null;
+            hashWriter = null;
+            writer.Dispose();
+        }
+        else
+        {
+            buffer.Clear();
+        }
+    }
+
+    private static void WriteStringOrNull(Utf8JsonWriter writer, string? value)
+    {
+        if (value == null) writer.WriteNullValue();
+        else writer.WriteStringValue(value);
+    }
+
+    internal static string Hash(params object?[] fields)
+    {
+        var writer = BeginHashWriter(out var buffer);
+        var failed = false;
+        try
+        {
+            writer.WriteStartArray();
+            for (var i = 0; i < fields.Length; i++)
+            {
+                switch (fields[i])
+                {
+                    case null:
+                        writer.WriteNullValue();
+                        break;
+                    case string s:
+                        writer.WriteStringValue(s);
+                        break;
+                    case EvidenceKind kind:
+                        writer.WriteNumberValue((int)kind);
+                        break;
+                    case int n:
+                        writer.WriteNumberValue(n);
+                        break;
+                    case double d:
+                        writer.WriteNumberValue(d);
+                        break;
+                    case long l:
+                        writer.WriteNumberValue(l);
+                        break;
+                    case bool b:
+                        writer.WriteBooleanValue(b);
+                        break;
+                    case float f:
+                        writer.WriteNumberValue(f);
+                        break;
+                    case decimal m:
+                        writer.WriteNumberValue(m);
+                        break;
+                    case uint u:
+                        writer.WriteNumberValue(u);
+                        break;
+                    case ulong ul:
+                        writer.WriteNumberValue(ul);
+                        break;
+                    case short sh:
+                        writer.WriteNumberValue(sh);
+                        break;
+                    case ushort ush:
+                        writer.WriteNumberValue(ush);
+                        break;
+                    case byte by:
+                        writer.WriteNumberValue(by);
+                        break;
+                    case sbyte sb:
+                        writer.WriteNumberValue(sb);
+                        break;
+                    case object other:
+                        JsonSerializer.Serialize(writer, other, other.GetType());
+                        break;
+                }
+            }
+            return CompleteHash(buffer, writer);
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            ReleaseHashWriter(buffer, writer, failed);
+        }
+    }
+
+    private static string Hash(string? a, string? b)
+    {
+        var writer = BeginHashWriter(out var buffer);
+        var failed = false;
+        try
+        {
+            writer.WriteStartArray();
+            WriteStringOrNull(writer, a);
+            WriteStringOrNull(writer, b);
+            return CompleteHash(buffer, writer);
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            ReleaseHashWriter(buffer, writer, failed);
+        }
+    }
+
+    private static string Hash(string? a, EvidenceKind kind, double? t, string? text)
+    {
+        var writer = BeginHashWriter(out var buffer);
+        var failed = false;
+        try
+        {
+            writer.WriteStartArray();
+            WriteStringOrNull(writer, a);
+            writer.WriteNumberValue((int)kind);
+            if (t.HasValue) writer.WriteNumberValue(t.Value);
+            else writer.WriteNullValue();
+            WriteStringOrNull(writer, text);
+            return CompleteHash(buffer, writer);
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            ReleaseHashWriter(buffer, writer, failed);
+        }
+    }
+
+    private static string Hash(string? a, string? b, string? c, string? d, string? e)
+    {
+        var writer = BeginHashWriter(out var buffer);
+        var failed = false;
+        try
+        {
+            writer.WriteStartArray();
+            WriteStringOrNull(writer, a);
+            WriteStringOrNull(writer, b);
+            WriteStringOrNull(writer, c);
+            WriteStringOrNull(writer, d);
+            WriteStringOrNull(writer, e);
+            return CompleteHash(buffer, writer);
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            ReleaseHashWriter(buffer, writer, failed);
+        }
+    }
 
     internal static Evidence Quote(Session s, TranscriptLine line)
     {

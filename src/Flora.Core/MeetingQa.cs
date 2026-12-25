@@ -8,8 +8,8 @@ public sealed record QaTurn(string Question, string Answer, DateTime At);
 public sealed record QaQuickPrompt(string LabelKey, string PromptKey);
 
 /// Grounded AI Q&A over a single meeting or across a group of meetings.
-/// Every AI call goes through <see cref="AiClient.Chat"/> (no max_tokens, platform thinking-off,
-/// content in the system message, instruction in the user message).
+/// Every AI call goes through <see cref="AiClient.Chat"/> or <see cref="AiClient.ChatStreamAsync"/>
+/// (no max_tokens, platform thinking-off, content in the system message, instruction in the user message).
 public static class MeetingQa
 {
     public const int MaxSingleContextChars = 42_000;
@@ -222,7 +222,23 @@ public static class MeetingQa
         var q = (question ?? "").Trim();
         if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
         var systemContext = BuildSingleContext(session, q, history, defaultDisplay);
-        return ai.Chat(systemContext, q, AiClient.Priority.Notes, json: false, maxTokens: null,
+        return ai.Chat(systemContext, q, AiClient.Priority.Interactive, json: false, maxTokens: null,
+            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
+    }
+
+    public static Task<string> AskSessionStreamAsync(
+        AiClient ai,
+        Session session,
+        string question,
+        Action<string>? onDelta = null,
+        IReadOnlyList<QaTurn>? history = null,
+        SpeakerDisplayMode defaultDisplay = SpeakerDisplayMode.Name,
+        CancellationToken ct = default)
+    {
+        var q = (question ?? "").Trim();
+        if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
+        var systemContext = BuildSingleContext(session, q, history, defaultDisplay);
+        return ai.ChatStreamAsync(systemContext, q, AiClient.Priority.Interactive, onDelta,
             timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
     }
 
@@ -238,7 +254,24 @@ public static class MeetingQa
         var q = (question ?? "").Trim();
         if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
         var systemContext = BuildGroupContext(sessions, groupName, q, history, defaultDisplay);
-        return ai.Chat(systemContext, q, AiClient.Priority.Notes, json: false, maxTokens: null,
+        return ai.Chat(systemContext, q, AiClient.Priority.Interactive, json: false, maxTokens: null,
+            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
+    }
+
+    public static Task<string> AskGroupStreamAsync(
+        AiClient ai,
+        IReadOnlyList<Session> sessions,
+        string groupName,
+        string question,
+        Action<string>? onDelta = null,
+        IReadOnlyList<QaTurn>? history = null,
+        SpeakerDisplayMode defaultDisplay = SpeakerDisplayMode.Name,
+        CancellationToken ct = default)
+    {
+        var q = (question ?? "").Trim();
+        if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
+        var systemContext = BuildGroupContext(sessions, groupName, q, history, defaultDisplay);
+        return ai.ChatStreamAsync(systemContext, q, AiClient.Priority.Interactive, onDelta,
             timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
     }
 

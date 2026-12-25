@@ -35,6 +35,79 @@ public sealed class MeetingNotes
         new() { Key = "conclusions", Title = "已经定下的", Style = "check", Items = Conclusions },
         new() { Key = "todos", Title = "待办事项", Style = "todo", Items = Todos },
     ];
+
+    /// Returns a detached deep copy so finalizing or off-lock serialization never mutates a live snapshot in place.
+    internal MeetingNotes DeepClone(bool? finalOverride = null)
+    {
+        static NoteItem CloneItem(NoteItem i) => new()
+        {
+            Text = i.Text,
+            Owner = i.Owner,
+            Due = i.Due,
+            Support = i.Support,
+            T = i.T,
+            Done = i.Done,
+            Sources = [.. i.Sources],
+        };
+
+        var copy = new MeetingNotes
+        {
+            Title = Title,
+            Summary = Summary,
+            TemplateId = TemplateId,
+            Covered = Covered,
+            UpdatedAt = UpdatedAt,
+            Final = finalOverride ?? Final,
+            Topics = Topics.Select(t => new NoteTopic
+            {
+                Start = t.Start,
+                Title = t.Title,
+                Summary = t.Summary,
+                Points = [.. t.Points],
+                PointTimes = t.PointTimes == null ? null : [.. t.PointTimes],
+                PointSources = t.PointSources.Select(s => new HashSet<int>(s)).ToList(),
+                Fishbone = t.Fishbone == null ? null : new Fishbone
+                {
+                    Question = t.Fishbone.Question,
+                    Branches = t.Fishbone.Branches.Select(b => new FishboneBranch
+                    {
+                        Label = b.Label,
+                        Detail = b.Detail,
+                        T = b.T,
+                        Support = b.Support,
+                    }).ToList(),
+                },
+            }).ToList(),
+            Terms = Terms.Select(t => new NoteTerm
+            {
+                Name = t.Name,
+                Note = t.Note,
+                Heard = [.. t.Heard],
+            }).ToList(),
+        };
+
+        if (Sections != null)
+        {
+            copy.Sections = Sections.Select(s => new NoteSection
+            {
+                Key = s.Key,
+                Title = s.Title,
+                Style = s.Style,
+                Items = s.Items.Select(CloneItem).ToList(),
+            }).ToList();
+            copy.Conclusions = copy.Sections.FirstOrDefault(s => s.Key == "conclusions")?.Items
+                ?? Conclusions.Select(CloneItem).ToList();
+            copy.Todos = copy.Sections.FirstOrDefault(s => s.Key == "todos")?.Items
+                ?? Todos.Select(CloneItem).ToList();
+        }
+        else
+        {
+            copy.Conclusions = Conclusions.Select(CloneItem).ToList();
+            copy.Todos = Todos.Select(CloneItem).ToList();
+        }
+
+        return copy;
+    }
 }
 
 public sealed class NoteSection
@@ -156,34 +229,23 @@ public static class NotesPrompt
         }
         var current = Compact(notes, template);
         bool incremental = !final || from > 0;
-        var p = new StringBuilder();
-        p.Append($"You keep notes for a meeting {(final && incremental ? "that has just ended. Finalize the current notes using only the new lines" : final ? "that has just ended. Rewrite them from the whole transcript" : "that is still going on. Update them with the new lines")}.\n");
-        p.Append($"The meeting started {When(start)} (local time). Notes template: {template.Name}.\n");
-        p.Append($"Write the notes in {language}. Return JSON only.\n\n");
-        if (incremental)
-            p.Append($"Current notes (JSON):\n{current}\n\nPreserve earlier decisions and commitments unless the new lines correct them. Do not invent evidence ids for carried items.\n");
-        p.Append($"{(incremental ? "New lines" : "Transcript")} (id, mm:ss since the start, speaker 对方=the other side / 你=me / a name or 发言人N=one person on the other side, told apart by voice and possibly wrong / 未识别=someone on the other side not identified, text). Speech recognition makes mistakes, often in names: correct them from context, and write a public figure's name as the news spells it.\n");
         var selected = changed ?? Enumerable.Range(from, lines.Count - from).ToArray();
-        if (selected.Any(i => i < from))
-            p.Append("Some lines arrived late or extend earlier speech. Use timestamps for order and replace the older wording, without duplicating it.\n");
-        p.Append(transcript ?? string.Join("\n", selected.Select(Line)));
-        var hasStarred = selected.Any(i => lines[i].Starred == true);
-        if (hasStarred)
-            p.Append("\n\nUser highlights: lines marked with ★ were starred by the user as important. Always capture those points accurately in the notes, decisions, or action items.");
-        if (!string.IsNullOrWhiteSpace(userNotes))
-            p.Append($"\n\nUser's own scratchpad notes (HIGH PRIORITY — preserve and integrate these points, questions, and follow-ups while staying grounded in the transcript):\n{userNotes.Trim()}");
-        if (final && lines.Count > 0)
-            p.Append($"\n\nThis meeting ran {TranscriptExport.Clock(lines[^1].T - lines[0].T)}.");
-
         var owner = numbers.Count == 0 ? "\"对方\" or \"你\" or null"
             : "the person's label from the transcript (a name like \"George\", or \"发言人2\"), \"你\", or null when unclear";
         var due = "a real date resolved against the meeting date, like \"11月6日（周三）\" or \"11月30日前\", or null when no deadline was said";
 
+        // Static instructions, JSON schema, and rules come first to maximize provider Prompt Prefix Cache hits
+        // across repeated live updates and parallel batch chunks; dynamic current notes and transcript follow.
+        var p = new StringBuilder();
+        p.Append($"You keep notes for a meeting {(final && incremental ? "that has just ended. Finalize the current notes using only the new lines" : final ? "that has just ended. Rewrite them from the whole transcript" : "that is still going on. Update them with the new lines")}.\n");
+        p.Append($"The meeting started {When(start)} (local time). Notes template: {template.Name}.\n");
+        p.Append($"Write the notes in {language}. Return JSON only.\n\n");
+
         // The shape: title and summary, then the template's parts.
         if (from > 0)
-            p.Append("\n\nUpdate the overall title and summary. In the arrays return only new or changed details. Unmentioned entries are retained locally. Reuse exact topic titles when extending them. Return one JSON object with these keys:\n");
+            p.Append("Update the overall title and summary. In the arrays return only new or changed details. Unmentioned entries are retained locally. Reuse exact topic titles when extending them. Return one JSON object with these keys:\n");
         else
-            p.Append("\n\nReturn the full notes as one JSON object with exactly these keys:\n");
+            p.Append("Return the full notes as one JSON object with exactly these keys:\n");
         p.Append("{\"title\": \"the meeting's name: what it is about, a few words\",\n");
         p.Append(" \"summary\": \"overview of the whole meeting so far\",\n");
         if (from > 0 || transcript != null)
@@ -228,7 +290,21 @@ public static class NotesPrompt
             p.Append("- terms: include all names the transcript misspells (heard), then the people, places and jargon a reader would not know. Leave out what everyone knows unless it was misheard. name is the correct spelling in the transcript's language; heard lists only the wrong forms the transcript used; note is a few words.\n");
         p.Append($"- Write the meeting title and every summary, title, point, branch and item in {language}, even when the transcript is in another language. Only term names keep the transcript's spelling.\n");
         p.Append("- Write about what was said, never about the transcript or recognition quality.\n");
-        p.Append("- Use empty arrays when there is nothing. No markdown, no text outside the JSON.");
+        p.Append("- Use empty arrays when there is nothing. No markdown, no text outside the JSON.\n\n");
+
+        if (incremental)
+            p.Append($"Current notes (JSON):\n{current}\n\nPreserve earlier decisions and commitments unless the new lines correct them. Do not invent evidence ids for carried items.\n");
+        p.Append($"{(incremental ? "New lines" : "Transcript")} (id, mm:ss since the start, speaker 对方=the other side / 你=me / a name or 发言人N=one person on the other side, told apart by voice and possibly wrong / 未识别=someone on the other side not identified, text). Speech recognition makes mistakes, often in names: correct them from context, and write a public figure's name as the news spells it.\n");
+        if (selected.Any(i => i < from))
+            p.Append("Some lines arrived late or extend earlier speech. Use timestamps for order and replace the older wording, without duplicating it.\n");
+        p.Append(transcript ?? string.Join("\n", selected.Select(Line)));
+        var hasStarred = selected.Any(i => lines[i].Starred == true);
+        if (hasStarred)
+            p.Append("\n\nUser highlights: lines marked with ★ were starred by the user as important. Always capture those points accurately in the notes, decisions, or action items.");
+        if (!string.IsNullOrWhiteSpace(userNotes))
+            p.Append($"\n\nUser's own scratchpad notes (HIGH PRIORITY — preserve and integrate these points, questions, and follow-ups while staying grounded in the transcript):\n{userNotes.Trim()}");
+        if (final && lines.Count > 0)
+            p.Append($"\n\nThis meeting ran {TranscriptExport.Clock(lines[^1].T - lines[0].T)}.");
         return p.ToString();
     }
 
@@ -420,6 +496,19 @@ public sealed class NotesEngine
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MeetingNotes, HashSet<LineStamp>> checkpoints = new();
     // An unchanged scratchpad or caption must not trigger a second paid request on finish.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MeetingNotes, string> includedExtras = new();
+    // Fallback keyed by session id + notes fingerprint so deep-cloned MeetingNotes snapshots retain checkpoint continuity.
+    private readonly record struct NotesFingerprint(
+        int Covered, DateTime? UpdatedAt, string? TemplateId, bool Final,
+        string? Title, string Summary, int TopicsCount, int TodosCount, int ConclusionsCount)
+    {
+        public static NotesFingerprint Of(MeetingNotes n) => new(
+            n.Covered, n.UpdatedAt, n.TemplateId, n.Final,
+            n.Title, n.Summary, n.Topics.Count, n.Todos.Count, n.Conclusions.Count);
+    }
+    private sealed record SessionCheckpoint(NotesFingerprint Fingerprint, HashSet<LineStamp> Lines, string? Extras);
+    private readonly object checkpointGate = new();
+    private readonly Dictionary<string, SessionCheckpoint> sessionCheckpoints = new(StringComparer.Ordinal);
+    internal Func<DateTime> Now { get; set; } = static () => DateTime.Now;
     private readonly record struct LineStamp(string Id, string Text, double Time, bool Starred, int? Voice, string Speaker)
     {
         public static LineStamp Of(TranscriptLine l) => new(l.Id, l.Src, l.T, l.Starred == true, l.Voice, l.Speaker);
@@ -431,6 +520,9 @@ public sealed class NotesEngine
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
+    private sealed record IdleCheck(string SessionId, MeetingNotes Notes, int LineCount, long EditVersion);
+    private volatile IdleCheck? lastIdle;
+    private volatile string? disabledSessionId;
     private int inFlight;
     private readonly List<PendingFinalJob> pendingFinals = [];
     private TaskCompletionSource? idleTcs;
@@ -470,17 +562,83 @@ public sealed class NotesEngine
     public IReadOnlyList<string> Glossary => Notes.Terms.Take(30)
         .Select(t => t.Heard.Count == 0 ? $"{t.Name} ({t.Note})" : $"{t.Name} ({t.Note}; misheard as {string.Join(", ", t.Heard)})").ToList();
 
+    private void RecordCheckpoint(string id, MeetingNotes notes, HashSet<LineStamp> stamps, string? extras)
+    {
+        checkpoints.AddOrUpdate(notes, stamps);
+        if (extras != null) includedExtras.AddOrUpdate(notes, extras);
+        lock (checkpointGate)
+            sessionCheckpoints[id] = new SessionCheckpoint(NotesFingerprint.Of(notes), stamps, extras);
+    }
+
+    private bool TryGetLineCheckpoint(string id, MeetingNotes notes, out HashSet<LineStamp> stamps)
+    {
+        if (checkpoints.TryGetValue(notes, out var direct))
+        {
+            stamps = direct;
+            return true;
+        }
+        lock (checkpointGate)
+        {
+            if (sessionCheckpoints.TryGetValue(id, out var entry) && entry.Fingerprint == NotesFingerprint.Of(notes))
+            {
+                stamps = entry.Lines;
+                return true;
+            }
+        }
+        stamps = null!;
+        return false;
+    }
+
+    private bool TryGetIncludedExtras(string id, MeetingNotes notes, out string? extras)
+    {
+        if (includedExtras.TryGetValue(notes, out var direct))
+        {
+            extras = direct;
+            return true;
+        }
+        lock (checkpointGate)
+        {
+            if (sessionCheckpoints.TryGetValue(id, out var entry) && entry.Fingerprint == NotesFingerprint.Of(notes) && entry.Extras != null)
+            {
+                extras = entry.Extras;
+                return true;
+            }
+        }
+        extras = null;
+        return false;
+    }
+
+    private void CarryMetadata(string id, MeetingNotes fromNotes, MeetingNotes toNotes)
+    {
+        var hasLines = TryGetLineCheckpoint(id, fromNotes, out var lines);
+        var hasExtras = TryGetIncludedExtras(id, fromNotes, out var extras);
+        if (hasLines) checkpoints.AddOrUpdate(toNotes, lines);
+        if (hasExtras && extras != null) includedExtras.AddOrUpdate(toNotes, extras);
+        if (hasLines || hasExtras)
+        {
+            lock (checkpointGate)
+            {
+                sessionCheckpoints[id] = new SessionCheckpoint(
+                    NotesFingerprint.Of(toNotes),
+                    hasLines ? lines : [],
+                    hasExtras ? extras : null);
+            }
+        }
+    }
+
     public void Begin(string id)
     {
         sessionId = id;
         ShownId = id;
         var snap = store.Snapshot(id, freezeLines: true);
         Notes = snap?.Notes ?? new MeetingNotes();
-        if (Notes.Covered > 0 && !checkpoints.TryGetValue(Notes, out _))
-            checkpoints.Add(Notes, (snap?.Lines ?? []).Take(Notes.Covered).Select(LineStamp.Of).ToHashSet());
+        if (Notes.Covered > 0 && !TryGetLineCheckpoint(id, Notes, out _))
+            RecordCheckpoint(id, Notes, (snap?.Lines ?? []).Take(Notes.Covered).Select(LineStamp.Of).ToHashSet(), null);
         Status = ai.HasKey ? State.Idle : State.NoKey;
-        lastAttempt = DateTime.Now;
+        lastAttempt = Now();
         failures = 0;
+        lastIdle = null;
+        disabledSessionId = null;
         timer?.Dispose();
         timer = new Timer(_ => Tick(), null, 5000, 5000);
         Changed?.Invoke();
@@ -535,14 +693,27 @@ public sealed class NotesEngine
         if (Status is State.NoKey or State.InvalidKey && ai.Usable) Status = State.Idle;
         if (Status == State.Idle && !ai.HasKey) { Status = State.NoKey; Changed?.Invoke(); }
         var id = sessionId;
-        if (id == null || IsBusy || !Live()) return;
-        var s = store.Snapshot(id, freezeLines: true);
-        if (s == null || s.AutomaticNotesDisabled || s.Lines.Count == 0) return;
+        if (id == null || IsBusy || !Live() || id == disabledSessionId) return;
+        var lineCount = store.GetLineCount(id);
+        if (lineCount == 0) return;
         var interval = TimeSpan.FromSeconds(Math.Clamp(LiveIntervalSeconds(), 15, 120));
-        if (s.Lines.Count == Notes.Covered && (DateTime.Now - lastAttempt < interval ||
-            !checkpoints.TryGetValue(Notes, out var known) || s.Lines.All(l => known.Contains(LineStamp.Of(l))))) return;
-        var due = LiveUpdateDue(Notes.IsEmpty, s.Lines.Count, DateTime.Now - lastAttempt, interval, failures);
-        if (due) _ = Update(id, final: false);
+        var elapsed = Now() - lastAttempt;
+        var notes = Notes;
+        if (!LiveUpdateDue(notes.IsEmpty, lineCount, elapsed, interval, failures)) return;
+        var editVersion = store.GetEditVersion(id);
+        var idle = lastIdle;
+        if (lineCount == notes.Covered && idle != null && idle.SessionId == id
+            && ReferenceEquals(idle.Notes, notes) && idle.LineCount == lineCount && idle.EditVersion == editVersion)
+            return;
+        var s = store.Snapshot(id, freezeLines: true);
+        if (s == null || s.Lines.Count == 0) return;
+        if (s.AutomaticNotesDisabled) { disabledSessionId = id; return; }
+        if (s.Lines.Count == notes.Covered && (!TryGetLineCheckpoint(id, notes, out var known) || s.Lines.All(l => known.Contains(LineStamp.Of(l)))))
+        {
+            lastIdle = new IdleCheck(id, notes, lineCount, editVersion);
+            return;
+        }
+        _ = Update(id, final: false);
     }
 
     public Task Update(string id, bool final) => Update(id, final, automatic: false);
@@ -610,7 +781,7 @@ public sealed class NotesEngine
                 }
                 return;
             }
-            lastAttempt = DateTime.Now;
+            lastAttempt = Now();
             Status = State.Updating;
             if (final)
             {
@@ -628,7 +799,7 @@ public sealed class NotesEngine
             if (!based.IsEmpty && (based.TemplateId ?? NoteTemplates.DefaultId) != template.Id) based = new MeetingNotes();
             if (based.IsEmpty || based.Covered < 0 || based.Covered > lines.Count) based = new MeetingNotes();
             var from = based.Covered;
-            var changed = from > 0 && checkpoints.TryGetValue(based, out var previous)
+            var changed = from > 0 && TryGetLineCheckpoint(id, based, out var previous)
                 ? Enumerable.Range(0, lines.Count).Where(i => !previous.Contains(LineStamp.Of(lines[i]))).ToArray()
                 : Enumerable.Range(from, lines.Count - from).ToArray();
             var lang = Language();
@@ -660,15 +831,16 @@ public sealed class NotesEngine
             }
             var mergedUserNotes = userNotesParts.Count > 0 ? string.Join("\n\n", userNotesParts) : null;
             if (changed.Length == 0 && (mergedUserNotes == null ||
-                includedExtras.TryGetValue(based, out var included) && included == mergedUserNotes))
+                TryGetIncludedExtras(id, based, out var included) && included == mergedUserNotes))
             {
                 // Nothing new since the last successful update. Still run local end-of-meeting exports.
                 if (final)
                 {
                     if (based.Final) { Status = State.Idle; return; }
-                    based.Final = true;
-                    store.SetNotes(id, based);
-                    if (id == ShownId) Notes = based;
+                    var finalized = based.DeepClone(finalOverride: true);
+                    CarryMetadata(id, based, finalized);
+                    store.SetNotes(id, finalized);
+                    if (id == ShownId) Notes = finalized;
                     Status = State.Idle;
                     if (LastFailedId == id) { LastFailedId = null; LastError = null; }
                     if (OnFinalNotes is { } done)
@@ -729,11 +901,10 @@ public sealed class NotesEngine
             }
             if (!final) failures = 0;
             if (next.Title == null) next.Title = (id == ShownId ? Notes : session.Notes)?.Title;
-            if (mergedUserNotes != null) includedExtras.Add(next, mergedUserNotes);
-            checkpoints.Add(next, lines.Select(LineStamp.Of).ToHashSet());
             next.Covered = lines.Count;
             next.UpdatedAt = DateTime.UtcNow;
             next.Final = final;
+            RecordCheckpoint(id, next, lines.Select(LineStamp.Of).ToHashSet(), mergedUserNotes);
             if (id == ShownId) Notes = next;
             store.SetNotes(id, next);
             Status = State.Idle;

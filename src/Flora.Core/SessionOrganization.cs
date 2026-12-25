@@ -25,18 +25,20 @@ public sealed partial class SessionStore
 
     public string? GroupOf(string sessionId)
     {
+        if (string.IsNullOrEmpty(sessionId)) return null;
         lock (gate)
         {
-            if (!sessions.Any(s => s.Id == sessionId)) return null;
+            if (!byId.ContainsKey(sessionId)) return null;
             return organization.Sessions.GetValueOrDefault(sessionId)?.GroupId;
         }
     }
 
     public bool IsArchived(string sessionId)
     {
+        if (string.IsNullOrEmpty(sessionId)) return false;
         lock (gate)
         {
-            if (!sessions.Any(s => s.Id == sessionId)) return false;
+            if (!byId.ContainsKey(sessionId)) return false;
             return organization.Sessions.GetValueOrDefault(sessionId)?.Archived ?? false;
         }
     }
@@ -99,7 +101,7 @@ public sealed partial class SessionStore
 
     private void RequireSession(string sessionId)
     {
-        if (string.IsNullOrEmpty(sessionId) || !sessions.Any(s => s.Id == sessionId))
+        if (string.IsNullOrEmpty(sessionId) || !byId.ContainsKey(sessionId))
             throw new ArgumentException("Unknown meeting.", nameof(sessionId));
     }
 

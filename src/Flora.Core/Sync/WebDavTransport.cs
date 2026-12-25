@@ -18,6 +18,7 @@ public sealed class WebDavTransport : ISyncTransport
     private readonly string rootFolder;
     private readonly HashSet<string> knownDirs = new(StringComparer.Ordinal);
     private readonly object dirGate = new();
+    private readonly SemaphoreSlim mkcolGate = new(1, 1);
 
     public WebDavTransport(string serverUrl, string remoteFolder, string username, string password, HttpMessageHandler? handler = null)
     {
@@ -47,6 +48,7 @@ public sealed class WebDavTransport : ISyncTransport
     public void Dispose()
     {
         if (ownsHttp) http.Dispose();
+        mkcolGate.Dispose();
     }
 
     private Uri BuildUri(string relativePath, bool isDirectory = false)
@@ -104,41 +106,82 @@ public sealed class WebDavTransport : ISyncTransport
         }
     }
 
-    public async Task EnsureDirectoryAsync(string relativeDir, CancellationToken ct = default)
+    public Task EnsureDirectoryAsync(string relativeDir, CancellationToken ct = default) =>
+        EnsureDirectoryInternalAsync(relativeDir, allowRebuildOnConflict: true, ct);
+
+    private async Task EnsureDirectoryInternalAsync(string relativeDir, bool allowRebuildOnConflict, CancellationToken ct)
     {
         var clean = SyncPathValidator.ValidateRelativeDirectory(relativeDir);
         var segments = clean.Length == 0
             ? Array.Empty<string>()
             : clean.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
+        bool hadCachedDirs;
+        lock (dirGate) hadCachedDirs = knownDirs.Count > 0;
+
         // Always create from rootFolder downward so nested MKCOL never hits 409 Conflict.
-        await EnsureSingleDirAsync("", ct).ConfigureAwait(false);
+        await EnsureSingleDirAsync("", allowConflict: false, ct).ConfigureAwait(false);
         var current = "";
         foreach (var seg in segments)
         {
             current = current.Length == 0 ? seg : $"{current}/{seg}";
-            await EnsureSingleDirAsync(current, ct).ConfigureAwait(false);
+            var created = await EnsureSingleDirAsync(current, allowConflict: allowRebuildOnConflict && hadCachedDirs, ct).ConfigureAwait(false);
+            if (!created)
+            {
+                // A cached parent directory was removed externally on a reused transport; clear cache and rebuild from root once.
+                lock (dirGate) knownDirs.Clear();
+                await EnsureDirectoryInternalAsync(clean, allowRebuildOnConflict: false, ct).ConfigureAwait(false);
+                return;
+            }
         }
     }
 
-    private async Task EnsureSingleDirAsync(string relDir, CancellationToken ct)
+    private async Task<bool> EnsureSingleDirAsync(string relDir, bool allowConflict, CancellationToken ct)
     {
         lock (dirGate)
         {
-            if (knownDirs.Contains(relDir)) return;
+            if (knownDirs.Contains(relDir)) return true;
         }
 
-        using var req = new HttpRequestMessage(MkColMethod, BuildUri(relDir, isDirectory: true));
-        using var resp = await SendCheckedAsync(req, allowStatuses: [
-            HttpStatusCode.Created,
-            HttpStatusCode.OK,
-            HttpStatusCode.NoContent,
-            HttpStatusCode.MethodNotAllowed, // Directory already exists on standard WebDAV servers.
-            HttpStatusCode.MovedPermanently,
-            HttpStatusCode.Found,
-        ], ct).ConfigureAwait(false);
+        await mkcolGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (dirGate)
+            {
+                if (knownDirs.Contains(relDir)) return true;
+            }
 
-        lock (dirGate) knownDirs.Add(relDir);
+            HttpStatusCode[] allowed = allowConflict
+                ? [
+                    HttpStatusCode.Created,
+                    HttpStatusCode.OK,
+                    HttpStatusCode.NoContent,
+                    HttpStatusCode.MethodNotAllowed, // Directory already exists on standard WebDAV servers.
+                    HttpStatusCode.MovedPermanently,
+                    HttpStatusCode.Found,
+                    HttpStatusCode.Conflict,
+                ]
+                : [
+                    HttpStatusCode.Created,
+                    HttpStatusCode.OK,
+                    HttpStatusCode.NoContent,
+                    HttpStatusCode.MethodNotAllowed, // Directory already exists on standard WebDAV servers.
+                    HttpStatusCode.MovedPermanently,
+                    HttpStatusCode.Found,
+                ];
+
+            using var req = new HttpRequestMessage(MkColMethod, BuildUri(relDir, isDirectory: true));
+            using var resp = await SendCheckedAsync(req, allowStatuses: allowed, ct).ConfigureAwait(false);
+            if (resp.StatusCode == HttpStatusCode.Conflict)
+                return false;
+
+            lock (dirGate) knownDirs.Add(relDir);
+            return true;
+        }
+        finally
+        {
+            mkcolGate.Release();
+        }
     }
 
     public async Task<SyncBlobResult> GetAsync(string relativePath, string? ifNoneMatch = null, CancellationToken ct = default)
@@ -187,30 +230,43 @@ public sealed class WebDavTransport : ISyncTransport
     {
         var validated = SyncPathValidator.ValidateRelativePath(relativePath);
         var slash = validated.LastIndexOf('/');
-        if (slash > 0)
-            await EnsureDirectoryAsync(validated[..slash], ct).ConfigureAwait(false);
-        else
-            await EnsureDirectoryAsync("", ct).ConfigureAwait(false);
+        var parentDir = slash > 0 ? validated[..slash] : "";
 
-        using var req = new HttpRequestMessage(HttpMethod.Put, BuildUri(validated));
-        if (!string.IsNullOrEmpty(ifMatch))
-            req.Headers.TryAddWithoutValidation("If-Match", ifMatch);
-        if (!string.IsNullOrEmpty(ifNoneMatch))
-            req.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
-        req.Content = new ByteArrayContent(data);
-        req.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            bool hadCachedDir;
+            lock (dirGate) hadCachedDir = knownDirs.Contains(parentDir);
 
-        using var resp = await SendCheckedAsync(req, allowStatuses: [
-            HttpStatusCode.OK,
-            HttpStatusCode.Created,
-            HttpStatusCode.NoContent,
-            HttpStatusCode.PreconditionFailed,
-        ], ct).ConfigureAwait(false);
+            await EnsureDirectoryAsync(parentDir, ct).ConfigureAwait(false);
 
-        if (resp.StatusCode == HttpStatusCode.PreconditionFailed)
-            return new(SyncPutStatus.PreconditionFailed);
+            using var req = new HttpRequestMessage(HttpMethod.Put, BuildUri(validated));
+            if (!string.IsNullOrEmpty(ifMatch))
+                req.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            if (!string.IsNullOrEmpty(ifNoneMatch))
+                req.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            req.Content = new ByteArrayContent(data);
+            req.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
 
-        return new(SyncPutStatus.Ok, ReadRawETag(resp));
+            HttpStatusCode[] allowed = attempt == 0 && hadCachedDir
+                ? [HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.NoContent, HttpStatusCode.PreconditionFailed, HttpStatusCode.Conflict, HttpStatusCode.NotFound]
+                : [HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.NoContent, HttpStatusCode.PreconditionFailed];
+
+            using var resp = await SendCheckedAsync(req, allowStatuses: allowed, ct).ConfigureAwait(false);
+
+            if ((resp.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound) && attempt == 0 && hadCachedDir)
+            {
+                // A cached remote directory was removed externally on a reused transport; rebuild directories and retry once.
+                lock (dirGate) knownDirs.Clear();
+                continue;
+            }
+
+            if (resp.StatusCode == HttpStatusCode.PreconditionFailed)
+                return new(SyncPutStatus.PreconditionFailed);
+
+            return new(SyncPutStatus.Ok, ReadRawETag(resp));
+        }
+
+        throw new SyncTransportException(SyncFailure.ServerError, "WebDAV error (409)", 409);
     }
 
     public async Task DeleteAsync(string relativePath, CancellationToken ct = default)

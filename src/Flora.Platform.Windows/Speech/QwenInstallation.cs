@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Flora.Localization;
@@ -60,19 +61,130 @@ internal sealed record QwenInstallation(string Python, string Weights)
         ["vocab.json"] = "CA10D7E9FB3ED18575DD1E277A2579C16D108E32F27439684AFA0E10B1440910",
     };
 
-    internal async Task VerifyAsync(CancellationToken token)
+    private readonly record struct VerifiedEntry(long Length, long LastWriteTicksUtc, string Sha256);
+
+    // Process-local cache of SHA-256 verified files keyed by normalized full path.
+    // Any length, LastWriteTimeUtc, or expected-hash change forces immediate full re-hashing.
+    private static readonly ConcurrentDictionary<string, VerifiedEntry> VerifyCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ClearVerifyCache() => VerifyCache.Clear();
+
+    internal Task VerifyAsync(CancellationToken token) => VerifyAsync(Pinned, null, token);
+
+    private string? InstallRoot()
+    {
+        var pyDir = Path.GetDirectoryName(Path.GetFullPath(Python));
+        var weightsDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Weights));
+        if (string.IsNullOrEmpty(pyDir)) return weightsDir;
+        pyDir = Path.TrimEndingDirectorySeparator(pyDir);
+
+        var cur = weightsDir;
+        while (!string.IsNullOrEmpty(cur))
+        {
+            if (IsSameOrSubPath(pyDir, cur)) return cur;
+            var parent = Path.GetDirectoryName(cur);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase)) break;
+            cur = Path.TrimEndingDirectorySeparator(parent);
+        }
+        return weightsDir;
+    }
+
+    private static bool IsSameOrSubPath(string path, string root)
+    {
+        var cleanRoot = Path.TrimEndingDirectorySeparator(root);
+        if (string.Equals(path, cleanRoot, StringComparison.OrdinalIgnoreCase)) return true;
+        var prefix = cleanRoot.EndsWith(Path.DirectorySeparatorChar) ? cleanRoot : cleanRoot + Path.DirectorySeparatorChar;
+        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// Checks whether the leaf file or any intermediate directory up to `installRoot` is a reparse point
+    /// (symlink/junction). Reparse points bypass the verification cache so full SHA-256 hashing always runs.
+    internal static bool HasReparsePointOnPath(string fullFilePath, string? installRoot)
+    {
+        try
+        {
+            if ((File.GetAttributes(fullFilePath) & FileAttributes.ReparsePoint) != 0)
+                return true;
+
+            var stopAt = string.IsNullOrEmpty(installRoot)
+                ? null
+                : Path.TrimEndingDirectorySeparator(Path.GetFullPath(installRoot));
+            var dir = Path.GetDirectoryName(fullFilePath);
+            while (!string.IsNullOrEmpty(dir))
+            {
+                var cleanDir = Path.TrimEndingDirectorySeparator(dir);
+                if ((File.GetAttributes(cleanDir) & FileAttributes.ReparsePoint) != 0)
+                    return true;
+                if (stopAt != null && string.Equals(cleanDir, stopAt, StringComparison.OrdinalIgnoreCase))
+                    break;
+                var parent = Path.GetDirectoryName(cleanDir);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cleanDir, StringComparison.OrdinalIgnoreCase))
+                    break;
+                dir = parent;
+            }
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    internal async Task VerifyAsync(IReadOnlyDictionary<string, string> manifest, Action<string>? onHashed, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         try
         {
             if (File.Exists(Path.Combine(Weights, "model.safetensors"))) throw new InvalidDataException();
-            foreach (var (name, expected) in Pinned)
+            var installRoot = InstallRoot();
+            foreach (var (name, expected) in manifest)
             {
+                token.ThrowIfCancellationRequested();
                 string file = name == "python.exe" ? Python : Path.Combine(Weights, name);
-                await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                string fullPath = Path.GetFullPath(file);
+                var info = new FileInfo(fullPath);
+                if (!info.Exists)
+                {
+                    VerifyCache.TryRemove(fullPath, out _);
+                    throw new FileNotFoundException();
+                }
+
+                var isReparse = HasReparsePointOnPath(fullPath, installRoot);
+                var length = info.Length;
+                var lastWriteTicks = info.LastWriteTimeUtc.Ticks;
+                if (!isReparse
+                    && VerifyCache.TryGetValue(fullPath, out var cached)
+                    && cached.Length == length
+                    && cached.LastWriteTicksUtc == lastWriteTicks
+                    && string.Equals(cached.Sha256, expected, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                await using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete, 1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 var hash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
-                if (Convert.ToHexString(hash) != expected) throw new InvalidDataException();
+                var actual = Convert.ToHexString(hash);
+                onHashed?.Invoke(fullPath);
+                if (!string.Equals(actual, expected, StringComparison.Ordinal))
+                {
+                    VerifyCache.TryRemove(fullPath, out _);
+                    throw new InvalidDataException();
+                }
+
+                if (!isReparse)
+                {
+                    info.Refresh();
+                    if (info.Exists
+                        && !HasReparsePointOnPath(fullPath, installRoot)
+                        && info.Length == length
+                        && info.LastWriteTimeUtc.Ticks == lastWriteTicks)
+                    {
+                        if (VerifyCache.Count >= 256) VerifyCache.Clear();
+                        VerifyCache[fullPath] = new VerifiedEntry(length, lastWriteTicks, actual);
+                    }
+                }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)

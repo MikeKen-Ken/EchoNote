@@ -4,7 +4,7 @@ namespace Flora;
 
 /// The other side's finished lines before they are recorded and translated: tidied, and joined to
 /// the line before when a pause cut one sentence in two.
-public static class HeardText
+public static partial class HeardText
 {
     private static readonly HashSet<char> Lead =
         ['.', ',', ';', ':', '!', '?', '…', '、', '，', '。', '；', '：', '！', '？', '-', '–', '—'];
@@ -44,17 +44,35 @@ public static class HeardText
         return buf == null ? text : new string(buf);
     }
 
+    [GeneratedRegex(@"\s*[.。]{2,}|\s*…+")]
+    private static partial Regex EllipsisRunsRegex();
+
+    [GeneratedRegex(@"…(?:[\s,，]*…)+")]
+    private static partial Regex RepeatedEllipsisRegex();
+
+    [GeneratedRegex(@"([,，])(?:\s*[,，])+")]
+    private static partial Regex RepeatedCommaRegex();
+
+    [GeneratedRegex(@"[,，]\s*…|…\s*[,，]")]
+    private static partial Regex CommaEllipsisRegex();
+
+    [GeneratedRegex(@"\s+([,，.。…?？!！;；:：])")]
+    private static partial Regex SpaceBeforePunctRegex();
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex MultiSpaceRegex();
+
     /// Speech recognition leaves stray marks where it hears breaths and hesitations: "in..........",
     /// ", , that", or Whisper sound-effect markers like "[laughter]". Strip them before display/translation.
     public static string Clean(string text)
     {
         var s = WhisperTags.Replace(text, " ");
-        s = Regex.Replace(s, @"\s*[.。]{2,}|\s*…+", "…");
-        s = Regex.Replace(s, @"…(?:[\s,，]*…)+", "…");
-        s = Regex.Replace(s, @"([,，])(?:\s*[,，])+", "$1");
-        s = Regex.Replace(s, @"[,，]\s*…|…\s*[,，]", "…");
-        s = Regex.Replace(s, @"\s+([,，.。…?？!！;；:：])", "$1");
-        s = Regex.Replace(s, @"\s{2,}", " ");
+        s = EllipsisRunsRegex().Replace(s, "…");
+        s = RepeatedEllipsisRegex().Replace(s, "…");
+        s = RepeatedCommaRegex().Replace(s, "$1");
+        s = CommaEllipsisRegex().Replace(s, "…");
+        s = SpaceBeforePunctRegex().Replace(s, "$1");
+        s = MultiSpaceRegex().Replace(s, " ");
         var i = 0;
         while (i < s.Length && (Lead.Contains(s[i]) || char.IsWhiteSpace(s[i]))) i++;
         return s[i..].Trim();

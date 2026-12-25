@@ -73,11 +73,12 @@ public static class ConversationTimeline
     {
         var wanted = selected.Where(r => r.Chat).ToHashSet();
         if (wanted.Count == 0) return true;
-        var ids = wanted.Select(r => r.Entry.ConversationId).ToHashSet();
+        var ids = wanted.Select(r => r.Entry.ConversationId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) return false;
         try
         {
             if (source.Load() is not { } folder) return false;
-            foreach (var message in WeChatFolder.Scan(folder, token: ct).Messages)
+            foreach (var message in WeChatFolder.Scan(folder, token: ct, conversationIds: ids).Messages)
             {
                 ct.ThrowIfCancellationRequested();
                 if (ids.Contains(message.ConversationId))
@@ -131,7 +132,7 @@ public static class ConversationTimeline
         string question, string language, CancellationToken token)
     {
         var reply = await client.Chat(Prompt(rows, question, language), "Return the requested JSON only.",
-            AiClient.Priority.Notes, json: true, timeout: TimeSpan.FromSeconds(90), ct: token, approvedTarget: destination);
+            AiClient.Priority.Interactive, json: true, timeout: TimeSpan.FromSeconds(90), ct: token, approvedTarget: destination);
         token.ThrowIfCancellationRequested();
         return Parse(reply, rows.Length);
     }

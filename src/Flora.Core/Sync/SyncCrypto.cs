@@ -19,21 +19,90 @@ public static class SyncCodec
     private const int SaltSize = 16;
     private const int KeySize = 32;
     private const int Pbkdf2Iterations = 200_000;
+    private const int MaxDerivedKeyCacheEntries = 16;
     public const int MaxDecompressedBytes = 32 * 1024 * 1024;
     private static readonly byte[] CheckPlaintext = "FLORA-E2EE-OK-V1"u8.ToArray();
+
+    private static readonly object KeyCacheGate = new();
+    private static readonly Dictionary<(string PassphraseHash, string SaltBase64, int Iterations), LinkedListNode<((string PassphraseHash, string SaltBase64, int Iterations) Key, byte[] DerivedKey)>> KeyCache = new();
+    private static readonly LinkedList<((string PassphraseHash, string SaltBase64, int Iterations) Key, byte[] DerivedKey)> KeyCacheLru = new();
+
+    internal static int KeyCacheCount
+    {
+        get { lock (KeyCacheGate) return KeyCache.Count; }
+    }
+
+    internal static void ClearKeyCacheForTest()
+    {
+        lock (KeyCacheGate)
+        {
+            foreach (var entry in KeyCacheLru)
+                CryptographicOperations.ZeroMemory(entry.DerivedKey);
+            KeyCacheLru.Clear();
+            KeyCache.Clear();
+        }
+    }
 
     public static byte[] GenerateSalt() => RandomNumberGenerator.GetBytes(SaltSize);
 
     public static byte[] DeriveKey(string passphrase, byte[] salt)
     {
         ArgumentException.ThrowIfNullOrEmpty(passphrase);
+        ArgumentNullException.ThrowIfNull(salt);
         if (salt.Length < 8) throw new ArgumentException("Salt too short.", nameof(salt));
-        return Rfc2898DeriveBytes.Pbkdf2(
-            Encoding.UTF8.GetBytes(passphrase),
-            salt,
-            Pbkdf2Iterations,
-            HashAlgorithmName.SHA256,
-            KeySize);
+
+        var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
+        try
+        {
+            Span<byte> passDigest = stackalloc byte[SHA256.HashSizeInBytes];
+            SHA256.HashData(passphraseBytes, passDigest);
+            var cacheKey = (Convert.ToHexString(passDigest), Convert.ToBase64String(salt), Pbkdf2Iterations);
+
+            lock (KeyCacheGate)
+            {
+                if (KeyCache.TryGetValue(cacheKey, out var node))
+                {
+                    KeyCacheLru.Remove(node);
+                    KeyCacheLru.AddFirst(node);
+                    return (byte[])node.Value.DerivedKey.Clone();
+                }
+            }
+
+            var derived = Rfc2898DeriveBytes.Pbkdf2(
+                passphraseBytes,
+                salt,
+                Pbkdf2Iterations,
+                HashAlgorithmName.SHA256,
+                KeySize);
+
+            lock (KeyCacheGate)
+            {
+                if (KeyCache.TryGetValue(cacheKey, out var existing))
+                {
+                    KeyCacheLru.Remove(existing);
+                    KeyCacheLru.AddFirst(existing);
+                    CryptographicOperations.ZeroMemory(derived);
+                    return (byte[])existing.Value.DerivedKey.Clone();
+                }
+
+                while (KeyCache.Count >= MaxDerivedKeyCacheEntries && KeyCacheLru.Last is { } oldest)
+                {
+                    KeyCacheLru.RemoveLast();
+                    KeyCache.Remove(oldest.Value.Key);
+                    CryptographicOperations.ZeroMemory(oldest.Value.DerivedKey);
+                }
+
+                var stored = (byte[])derived.Clone();
+                var added = KeyCacheLru.AddFirst((cacheKey, stored));
+                KeyCache[cacheKey] = added;
+            }
+
+            return derived;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+        }
     }
 
     public static string CreateKeyCheck(byte[] key) => Convert.ToBase64String(EncryptRawV1(CheckPlaintext, key));

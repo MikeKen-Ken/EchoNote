@@ -329,7 +329,7 @@ public static class MeetingRedo
         }
         var voices = MeetingVoices.Group(theirs.Select(l => (prints[l.Id], l.End!.Value - l.T)).ToList());
         int? Who(float[]? p) => p == null ? null : voices.Closest(p);
-        var finder = new TurnFinder(embed, (v, sim, margin) => voices.Known >= 2 ? voices.Nearest(v, sim, margin) : null);
+        var finder = new TurnFinder(embed, (v, sim, margin) => voices.Known >= 2 ? voices.Nearest(v, sim, margin) : null, () => voices.Known >= 2);
 
         // 2. Each line again: cut where the voice changes, then whose each part is (cluster ids).
         var parts = new Dictionary<string, List<(double Start, double End, string Text, string Lang, int? Cluster)>>();

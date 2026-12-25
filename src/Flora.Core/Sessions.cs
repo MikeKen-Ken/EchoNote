@@ -9,7 +9,12 @@ namespace Flora;
 public sealed class TranscriptLine
 {
     // Keep the text and metadata as they were at request start, even when the ASR joins the next phrase.
-    internal TranscriptLine ForNotes() => (TranscriptLine)MemberwiseClone();
+    internal TranscriptLine ForNotes()
+    {
+        var clone = (TranscriptLine)MemberwiseClone();
+        if (clone.Fixes != null) clone.Fixes = clone.Fixes.ToList();
+        return clone;
+    }
     public string Id { get; set; } = "";
     /// Seconds from the start of the session.
     public double T { get; set; }
@@ -118,38 +123,63 @@ public sealed class MeetingSnapshot
 
 public sealed class Session
 {
+    internal sealed class SessionTombstone
+    {
+        public volatile bool Deleted;
+    }
+
+    private string title = "";
+    private DateTime startedAt;
+    private DateTime? endedAt;
+    private List<TranscriptLine> lines = [];
+    private bool hasAudio;
+    private double audioStart;
+    private bool automaticNotesDisabled;
+    private MeetingNotes? notes;
+    private bool? renamed;
+    private string? templateId;
+    private Dictionary<string, string>? voiceNames;
+    private Dictionary<string, VoiceGuess>? voiceGuesses;
+    private SpeakerDisplayMode? speakerDisplay;
+    private string? userNotes;
+    private Dictionary<string, float[]>? voiceVectors;
+    private List<MeetingSnapshot>? snapshots;
+
     [JsonIgnore] internal int NextLiveVoice { get; set; }
     [JsonIgnore] internal bool TagsUnreadable { get; set; }
     [JsonIgnore] internal long EditVersion { get; set; }
+    [JsonIgnore] internal long NotesVersion { get; set; } = 1;
+    [JsonIgnore] internal SessionTombstone Tombstone { get; set; } = new();
+    [JsonIgnore] internal bool Deleted { get => Tombstone.Deleted; set => Tombstone.Deleted = value; }
     public string Id { get; set; } = "";
-    public string Title { get; set; } = "";
-    public DateTime StartedAt { get; set; }
-    public DateTime? EndedAt { get; set; }
-    public List<TranscriptLine> Lines { get; set; } = [];
-    public bool HasAudio { get; set; }
+    public string Title { get => title; set { title = value; EditVersion++; NotesVersion++; } }
+    public DateTime StartedAt { get => startedAt; set { startedAt = value; EditVersion++; NotesVersion++; } }
+    public DateTime? EndedAt { get => endedAt; set { endedAt = value; EditVersion++; } }
+    public List<TranscriptLine> Lines { get => lines; set { lines = value; EditVersion++; } }
+    public bool HasAudio { get => hasAudio; set { hasAudio = value; EditVersion++; } }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public double AudioStart { get; set; }
+    public double AudioStart { get => audioStart; set { audioStart = value; EditVersion++; } }
     // Bound to this meeting, including late speaker correction and resume.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool AutomaticNotesDisabled { get; set; }
-    public MeetingNotes? Notes { get; set; }
-    public bool? Renamed { get; set; }
+    public bool AutomaticNotesDisabled { get => automaticNotesDisabled; set { automaticNotesDisabled = value; EditVersion++; } }
+    public MeetingNotes? Notes { get => notes; set { notes = value; EditVersion++; NotesVersion++; } }
+    public bool? Renamed { get => renamed; set { renamed = value; EditVersion++; NotesVersion++; } }
     /// The notes template picked for this meeting; nil follows the default.
-    public string? TemplateId { get; set; }
+    public string? TemplateId { get => templateId; set { templateId = value; EditVersion++; NotesVersion++; } }
     /// Names the user gave voices, keyed by voice id. An empty name means "not the AI's guess": the
     /// voice shows as 发言人 N.
-    public Dictionary<string, string>? VoiceNames { get; set; }
+    public Dictionary<string, string>? VoiceNames { get => voiceNames; set { voiceNames = value; EditVersion++; NotesVersion++; } }
     /// Names the AI read from the conversation, keyed by voice id; shown until the user says otherwise.
-    public Dictionary<string, VoiceGuess>? VoiceGuesses { get; set; }
+    public Dictionary<string, VoiceGuess>? VoiceGuesses { get => voiceGuesses; set { voiceGuesses = value; EditVersion++; NotesVersion++; } }
     /// Per-meeting speaker display override; null follows AppSettings.SpeakerDisplay.
-    public SpeakerDisplayMode? SpeakerDisplay { get; set; }
+    public SpeakerDisplayMode? SpeakerDisplay { get => speakerDisplay; set { speakerDisplay = value; EditVersion++; NotesVersion++; } }
     /// Personal scratchpad notes jotted by the user during or after the meeting; prioritized by AI notes.
-    public string? UserNotes { get; set; }
+    public string? UserNotes { get => userNotes; set { userNotes = value; EditVersion++; NotesVersion++; } }
     /// Normalized speaker voiceprint centroids keyed by voice id (embedding vectors only, never audio),
     /// enabling post-meeting enrollment into the global VoiceLibrary.
-    public Dictionary<string, float[]>? VoiceVectors { get; set; }
+    public Dictionary<string, float[]>? VoiceVectors { get => voiceVectors; set { voiceVectors = value; EditVersion++; } }
     /// Screen captures / PPT slides attached during or after the meeting (omitted when null).
-    public List<MeetingSnapshot>? Snapshots { get; set; }
+    public List<MeetingSnapshot>? Snapshots { get => snapshots; set { snapshots = value; EditVersion++; } }
 
     /// Times are stored in UTC: a live meeting is measured against UtcNow (against local Now it ran 8 h long in China).
     [JsonIgnore] public TimeSpan Duration => (EndedAt ?? DateTime.UtcNow).ToUniversalTime() - StartedAt.ToUniversalTime();
@@ -197,8 +227,73 @@ public static class Json
 /// live session is saved at most every 2 s.
 public sealed partial class SessionStore
 {
+    private sealed class IndexedSessionList(Dictionary<string, Session> index) : IReadOnlyList<Session>
+    {
+        private readonly List<Session> items = [];
+
+        public int Count => items.Count;
+        public Session this[int i] => items[i];
+
+        public void Add(Session s)
+        {
+            items.Add(s);
+            index[s.Id] = s;
+        }
+
+        public void Insert(int position, Session s)
+        {
+            items.Insert(position, s);
+            index[s.Id] = s;
+        }
+
+        public bool Remove(Session s)
+        {
+            if (!items.Remove(s)) return false;
+            if (index.TryGetValue(s.Id, out var cur) && ReferenceEquals(cur, s))
+            {
+                index.Remove(s.Id);
+                foreach (var other in items)
+                {
+                    if (string.Equals(other.Id, s.Id, StringComparison.Ordinal))
+                    {
+                        index[s.Id] = other;
+                        break;
+                    }
+                }
+            }
+            return true;
+        }
+
+        public int RemoveAll(Predicate<Session> match)
+        {
+            var removed = 0;
+            for (var i = items.Count - 1; i >= 0; i--)
+            {
+                var s = items[i];
+                if (!match(s)) continue;
+                items.RemoveAt(i);
+                if (index.TryGetValue(s.Id, out var cur) && ReferenceEquals(cur, s))
+                    index.Remove(s.Id);
+                removed++;
+            }
+            if (removed > 0 && index.Count != items.Count)
+            {
+                for (var i = items.Count - 1; i >= 0; i--)
+                    index[items[i].Id] = items[i];
+            }
+            return removed;
+        }
+
+        public void Sort(Comparison<Session> comparison) => items.Sort(comparison);
+        public List<Session> ToList() => new(items);
+        public List<Session>.Enumerator GetEnumerator() => items.GetEnumerator();
+        IEnumerator<Session> IEnumerable<Session>.GetEnumerator() => items.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
+    }
+
     private readonly object gate = new();
-    private readonly List<Session> sessions = [];
+    private readonly Dictionary<string, Session> byId = new(StringComparer.Ordinal);
+    private readonly IndexedSessionList sessions;
     private readonly string root;
     private readonly string fullRoot;
     private Timer? saveTimer;
@@ -209,6 +304,7 @@ public sealed partial class SessionStore
 
     public SessionStore(string? rootFolder = null)
     {
+        sessions = new IndexedSessionList(byId);
         root = rootFolder ?? Paths.Sessions;
         fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         Directory.CreateDirectory(root);
@@ -234,13 +330,141 @@ public sealed partial class SessionStore
 
     public Session? Get(string id)
     {
-        lock (gate) return sessions.FirstOrDefault(s => s.Id == id);
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (gate) return byId.GetValueOrDefault(id);
+    }
+
+    public bool HasSession(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        lock (gate) return byId.ContainsKey(id);
+    }
+
+    public int GetLineCount(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return 0;
+        lock (gate) return byId.TryGetValue(id, out var s) ? s.Lines.Count : 0;
+    }
+
+    public long GetEditVersion(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return 0;
+        lock (gate) return byId.TryGetValue(id, out var s) ? s.EditVersion : 0;
+    }
+
+    public long GetNotesRevision(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return 0;
+        lock (gate) return byId.TryGetValue(id, out var s) ? s.NotesVersion : 0;
+    }
+
+    public List<TranscriptLine> GetRecentLines(string id, int count)
+    {
+        if (string.IsNullOrEmpty(id) || count <= 0) return [];
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s) || s.Lines.Count == 0) return [];
+            var start = Math.Max(0, s.Lines.Count - count);
+            var result = new List<TranscriptLine>(s.Lines.Count - start);
+            for (var i = start; i < s.Lines.Count; i++)
+                result.Add(s.Lines[i].ForNotes());
+            return result;
+        }
+    }
+
+    public TranscriptLine? TryGetLine(string id, string lineId)
+    {
+        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(lineId)) return null;
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s)) return null;
+            for (var i = s.Lines.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(s.Lines[i].Id, lineId, StringComparison.Ordinal))
+                    return s.Lines[i].ForNotes();
+            }
+            return null;
+        }
+    }
+
+    public bool HasVoiceNameOrGuess(string id, int voice)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        var key = voice.ToString(CultureInfo.InvariantCulture);
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s)) return false;
+            return s.VoiceNames?.ContainsKey(key) == true || s.VoiceGuesses?.ContainsKey(key) == true;
+        }
+    }
+
+    internal Session? SnapshotNotesMetadata(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s)) return null;
+            return new Session
+            {
+                Id = s.Id,
+                Title = s.Title,
+                StartedAt = s.StartedAt,
+                EndedAt = s.EndedAt,
+                HasAudio = s.HasAudio,
+                AudioStart = s.AudioStart,
+                AutomaticNotesDisabled = s.AutomaticNotesDisabled,
+                Notes = s.Notes,
+                Renamed = s.Renamed,
+                TemplateId = s.TemplateId,
+                VoiceNames = s.VoiceNames == null ? null : new(s.VoiceNames),
+                VoiceGuesses = s.VoiceGuesses == null ? null : new(s.VoiceGuesses),
+                SpeakerDisplay = s.SpeakerDisplay,
+                UserNotes = s.UserNotes,
+            };
+        }
+    }
+
+    internal bool TryGetSyncFingerprint(
+        string id,
+        out long editVersion,
+        out long notesVersion,
+        out int lineCount,
+        out DateTime? endedAt,
+        out DateTime startedAt)
+    {
+        editVersion = 0;
+        notesVersion = 0;
+        lineCount = 0;
+        endedAt = null;
+        startedAt = default;
+        if (string.IsNullOrEmpty(id)) return false;
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s)) return false;
+            editVersion = s.EditVersion;
+            notesVersion = s.NotesVersion;
+            lineCount = s.Lines.Count;
+            endedAt = s.EndedAt;
+            startedAt = s.StartedAt;
+            return true;
+        }
+    }
+
+    internal (Session Snapshot, long EditVersion, long NotesVersion)? SnapshotWithVersion(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s)) return null;
+            return (SnapshotLocked(s, freezeLines: true), s.EditVersion, s.NotesVersion);
+        }
     }
 
     /// A copy of a meeting's lines, safe to read while the live meeting keeps adding to it.
     public List<TranscriptLine> LinesOf(string id)
     {
-        lock (gate) return sessions.FirstOrDefault(s => s.Id == id)?.Lines.ToList() ?? [];
+        if (string.IsNullOrEmpty(id)) return [];
+        lock (gate) return byId.TryGetValue(id, out var s) ? s.Lines.ToList() : [];
     }
 
     private void Load()
@@ -272,6 +496,9 @@ public sealed partial class SessionStore
             }
         }
         sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
+        byId.Clear();
+        for (var i = sessions.Count - 1; i >= 0; i--)
+            byId[sessions[i].Id] = sessions[i];
     }
 
     public Session Begin() => Begin(automaticNotes: true);
@@ -290,7 +517,7 @@ public sealed partial class SessionStore
         lock (gate)
         {
             // Two meetings in one second: keep ids unique.
-            while (sessions.Any(x => x.Id == s.Id)) s.Id += "b";
+            while (byId.ContainsKey(s.Id)) s.Id += "b";
             sessions.Insert(0, s);
             LiveId = s.Id;
         }
@@ -303,11 +530,12 @@ public sealed partial class SessionStore
     public void End(DateTime? at = null, bool keepRecording = false)
     {
         string? id;
+        lock (saveGate)
         lock (gate)
         {
             id = LiveId;
             LiveId = null;
-            var s = id == null ? null : sessions.FirstOrDefault(x => x.Id == id);
+            var s = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
             if (s == null) return;
             var now = DateTime.UtcNow;
             s.EndedAt = at is { } a ? new DateTime(Math.Min(now.Ticks, Math.Max(s.StartedAt.Ticks, a.ToUniversalTime().Ticks)), DateTimeKind.Utc) : now;
@@ -316,8 +544,14 @@ public sealed partial class SessionStore
                 !Directory.Exists(Path.Combine(Folder(s.Id), "pocket-media")))
             {
                 // A silent capture can still contain material saved by the user.
+                s.Deleted = true;
                 sessions.Remove(s);
-                try { Directory.Delete(Folder(s.Id), true); } catch { }
+                dirty.Remove(s.Id);
+                lock (coachIoGate)
+                {
+                    coachLogs.Remove(s.Id);
+                    try { Directory.Delete(Folder(s.Id), true); } catch { }
+                }
                 id = null;
                 try { RemoveOrganization(s.Id); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -333,10 +567,10 @@ public sealed partial class SessionStore
 
     public void Mutate(string id, Action<Session> change)
     {
+        if (string.IsNullOrEmpty(id)) return;
         lock (gate)
         {
-            var s = sessions.FirstOrDefault(x => x.Id == id);
-            if (s == null) return;
+            if (!byId.TryGetValue(id, out var s)) return;
             change(s);
             s.EditVersion++;
             dirty.Add(id);
@@ -383,12 +617,14 @@ public sealed partial class SessionStore
         Mutate(id, s =>
         {
             if (s.Notes == null) return;
+            // Copy-on-write clone prevents concurrent readers/off-lock serializers from seeing half-updated Notes.
+            var nextNotes = CloneNotes(s.Notes)!;
             var targets = new List<NoteItem>();
-            foreach (var t in s.Notes.Todos)
+            foreach (var t in nextNotes.Todos)
                 if (Matches(t)) targets.Add(t);
-            if (s.Notes.Sections != null)
+            if (nextNotes.Sections != null)
             {
-                foreach (var sec in s.Notes.Sections)
+                foreach (var sec in nextNotes.Sections)
                 {
                     if (!TodoCenter.IsTodoSection(sec)) continue;
                     foreach (var t in sec.Items)
@@ -398,6 +634,7 @@ public sealed partial class SessionStore
             if (targets.Count == 0) return;
             nowDone = !targets.Any(t => t.Done == true);
             foreach (var t in targets) t.Done = nowDone ? true : null;
+            s.Notes = nextNotes;
             changed = true;
         });
         if (changed) SaveNow(id);
@@ -524,6 +761,7 @@ public sealed partial class SessionStore
     public void SetVoiceName(string id, int voice, string name) => Mutate(id, s =>
     {
         SpeakerLabels.SetName(s, voice, name);
+        s.NotesVersion++;
     });
 
     /// Reassigns a single transcript line to another speaker ("me", an existing voice id, or a newly
@@ -566,6 +804,7 @@ public sealed partial class SessionStore
             line.ManualSpeaker = true;
             line.Speaker = targetSpeaker;
             line.Voice = targetVoice;
+            s.NotesVersion++;
             changed = true;
         });
         if (changed) SaveNow(id);
@@ -582,7 +821,7 @@ public sealed partial class SessionStore
         var changed = false;
         lock (gate)
         {
-            var s = sessions.FirstOrDefault(x => x.Id == id);
+            var s = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
             var line = s?.Lines.FirstOrDefault(l => l.Id == lineId);
             if (line == null) return false;
             if (!string.Equals(line.Src, cleanSrc, StringComparison.Ordinal))
@@ -618,12 +857,11 @@ public sealed partial class SessionStore
     /// Removes a single transcript line by id and persists immediately when removed.
     public bool DeleteLine(string id, string lineId)
     {
-        if (string.IsNullOrWhiteSpace(lineId)) return false;
+        if (string.IsNullOrWhiteSpace(lineId) || string.IsNullOrEmpty(id)) return false;
         var removed = false;
         lock (gate)
         {
-            var s = sessions.FirstOrDefault(x => x.Id == id);
-            if (s == null) return false;
+            if (!byId.TryGetValue(id, out var s)) return false;
             removed = s.Lines.RemoveAll(l => l.Id == lineId) > 0;
             if (removed)
             {
@@ -644,6 +882,7 @@ public sealed partial class SessionStore
         if (s.VoiceNames?.ContainsKey(key) == true || s.VoiceGuesses?.ContainsKey(key) == true ||
             SpeakerLabels.NamedAlike(s, voice, guess.Name) != null) return;
         (s.VoiceGuesses ??= new())[key] = guess;
+        s.NotesVersion++;
     });
 
     /// Stores the latest normalized voiceprint centroid for `voice` (never raw audio).
@@ -665,18 +904,100 @@ public sealed partial class SessionStore
 
     public Session? Snapshot(string id, bool freezeLines)
     {
+        if (string.IsNullOrEmpty(id)) return null;
         lock (gate)
         {
-            var s = sessions.FirstOrDefault(x => x.Id == id);
-            return s == null ? null : SnapshotLocked(s, freezeLines);
+            return byId.TryGetValue(id, out var s) ? SnapshotLocked(s, freezeLines) : null;
         }
+    }
+
+    private static List<NoteItem> CloneNoteItems(List<NoteItem> items)
+    {
+        var copy = new List<NoteItem>(items.Count);
+        foreach (var i in items)
+        {
+            copy.Add(new NoteItem
+            {
+                Text = i.Text,
+                Owner = i.Owner,
+                Due = i.Due,
+                Support = i.Support,
+                T = i.T,
+                Done = i.Done,
+            });
+        }
+        return copy;
+    }
+
+    private static MeetingNotes? CloneNotes(MeetingNotes? notes)
+    {
+        if (notes == null) return null;
+        var copy = new MeetingNotes
+        {
+            Title = notes.Title,
+            Summary = notes.Summary,
+            TemplateId = notes.TemplateId,
+            Covered = notes.Covered,
+            UpdatedAt = notes.UpdatedAt,
+            Final = notes.Final,
+            Topics = new List<NoteTopic>(notes.Topics.Count),
+            Conclusions = CloneNoteItems(notes.Conclusions),
+            Todos = CloneNoteItems(notes.Todos),
+            Terms = new List<NoteTerm>(notes.Terms.Count),
+        };
+        foreach (var t in notes.Topics)
+        {
+            copy.Topics.Add(new NoteTopic
+            {
+                Start = t.Start,
+                Title = t.Title,
+                Summary = t.Summary,
+                Points = new List<string>(t.Points),
+                PointTimes = t.PointTimes == null ? null : new List<double?>(t.PointTimes),
+                Fishbone = t.Fishbone == null ? null : new Fishbone
+                {
+                    Question = t.Fishbone.Question,
+                    Branches = t.Fishbone.Branches.Select(b => new FishboneBranch
+                    {
+                        Label = b.Label,
+                        Detail = b.Detail,
+                        T = b.T,
+                        Support = b.Support,
+                    }).ToList(),
+                },
+            });
+        }
+        foreach (var term in notes.Terms)
+        {
+            copy.Terms.Add(new NoteTerm
+            {
+                Name = term.Name,
+                Note = term.Note,
+                Heard = new List<string>(term.Heard),
+            });
+        }
+        if (notes.Sections != null)
+        {
+            copy.Sections = new List<NoteSection>(notes.Sections.Count);
+            foreach (var sec in notes.Sections)
+            {
+                copy.Sections.Add(new NoteSection
+                {
+                    Key = sec.Key,
+                    Title = sec.Title,
+                    Style = sec.Style,
+                    Items = CloneNoteItems(sec.Items),
+                });
+            }
+        }
+        return copy;
     }
 
     private static Session SnapshotLocked(Session s, bool freezeLines) => new()
     {
         Id = s.Id, Title = s.Title, StartedAt = s.StartedAt, EndedAt = s.EndedAt,
         Lines = freezeLines ? s.Lines.Select(l => l.ForNotes()).ToList() : s.Lines.ToList(),
-        HasAudio = s.HasAudio, AudioStart = s.AudioStart, Notes = s.Notes, Renamed = s.Renamed, TemplateId = s.TemplateId,
+        HasAudio = s.HasAudio, AudioStart = s.AudioStart, Notes = freezeLines ? CloneNotes(s.Notes) : s.Notes, Renamed = s.Renamed, TemplateId = s.TemplateId,
         VoiceNames = s.VoiceNames == null ? null : new(s.VoiceNames),
         VoiceGuesses = s.VoiceGuesses == null ? null : new(s.VoiceGuesses),
         SpeakerDisplay = s.SpeakerDisplay,
@@ -721,7 +1042,12 @@ public sealed partial class SessionStore
                 if (LiveId == id) throw new InvalidOperationException("The live meeting cannot be deleted.");
                 // Resolve the known meeting before touching any path or sidecar entry.
                 var folder = Folder(id);
-                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                if (byId.TryGetValue(id, out var victim)) victim.Deleted = true;
+                lock (coachIoGate)
+                {
+                    coachLogs.Remove(id);
+                    if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                }
                 sessions.RemoveAll(s => s.Id == id);
                 dirty.Remove(id);
                 removed = true;
@@ -754,15 +1080,21 @@ public sealed partial class SessionStore
         {
             if (LiveId == copy.Id) return false;
             if (MeetingSnapshot.IsReparsePoint(folder)) return false;
+            var prior = byId.GetValueOrDefault(copy.Id);
             // Deletion can occur while a remote download or conflict merge is in flight.
-            if (Get(copy.Id)?.VoiceVectors is { Count: 0 }) copy.VoiceVectors = new();
+            if (prior?.VoiceVectors is { Count: 0 }) copy.VoiceVectors = new();
             var json = JsonSerializer.Serialize(copy, Json.Options);
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, "session.json");
             File.WriteAllText(file + ".tmp", json);
             File.Move(file + ".tmp", file, true);
-            if (Get(copy.Id) is { } prior && coachLogs.TryGetValue(prior, out var journal))
-                coachLogs.Add(copy, journal);
+            if (prior != null)
+            {
+                copy.EditVersion = Math.Max(copy.EditVersion, prior.EditVersion) + 1;
+                copy.NotesVersion = Math.Max(copy.NotesVersion, prior.NotesVersion) + 1;
+                // Share the tombstone token so a subsequent Delete invalidates any pre-upsert Coach write too.
+                copy.Tombstone = prior.Tombstone;
+            }
             LoadTags(folder, copy);
             sessions.RemoveAll(s => s.Id == copy.Id);
             sessions.Add(copy);
@@ -785,8 +1117,13 @@ public sealed partial class SessionStore
         lock (gate)
         {
             if (LiveId == id) return false;
-            if (!sessions.Any(s => s.Id == id)) return false;
-            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            if (!byId.TryGetValue(id, out var victim)) return false;
+            victim.Deleted = true;
+            lock (coachIoGate)
+            {
+                coachLogs.Remove(id);
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
             sessions.RemoveAll(s => s.Id == id);
             dirty.Remove(id);
             RemoveOrganization(id);
@@ -824,27 +1161,85 @@ public sealed partial class SessionStore
         lock (saveGate) SaveSnapshot(id);
     }
 
-    private void SaveSnapshot(string id)
+    private static bool TryReadLineTagsOffLock(string folder, out Dictionary<(string Id, double At), LineTag>? index)
     {
-        string json;
-        List<LineTag>? tags;
-        lock (gate)
-        {
-            var s = sessions.FirstOrDefault(x => x.Id == id);
-            if (s == null) return;
-            json = JsonSerializer.Serialize(s, Json.Options);
-            if (s.TagsUnreadable) LoadTags(Folder(id), s);
-            tags = s.TagsUnreadable ? null : LineTags(s);
-            dirty.Remove(id);
-        }
+        index = null;
+        var file = Path.Combine(folder, "line-tags.json");
+        if (!File.Exists(file)) return false;
         try
         {
-            Directory.CreateDirectory(Folder(id));
-            var file = Path.Combine(Folder(id), "session.json");
+            var tags = JsonSerializer.Deserialize<LineTag[]>(File.ReadAllBytes(file), Json.Options);
+            if (tags == null || tags.Any(t => t == null || string.IsNullOrEmpty(t.Id))) throw new JsonException();
+            index = tags.ToDictionary(t => (t.Id, t.At));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            Log.Debug($"store: line tags unavailable ({ex.GetType().Name})");
+            return false;
+        }
+    }
+
+    private static void ApplyLineTags(Session session, Dictionary<(string Id, double At), LineTag> index)
+    {
+        foreach (var l in session.Lines)
+        {
+            if (index.TryGetValue((l.Id, l.T), out var tag))
+            {
+                l.ViaMicrophone = tag.Mic;
+                l.ManualText |= tag.Edited;
+                l.ManualSpeaker = tag.Manual && l.Speaker == tag.Speaker && l.Voice == tag.Voice;
+            }
+        }
+    }
+
+    private void SaveSnapshot(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return;
+        Session? snapshot;
+        string folder;
+        bool tagsUnreadable;
+        long version;
+        lock (gate)
+        {
+            if (!byId.TryGetValue(id, out var s)) return;
+            folder = Folder(id);
+            tagsUnreadable = s.TagsUnreadable;
+            version = s.EditVersion;
+            snapshot = SnapshotLocked(s, freezeLines: true);
+            dirty.Remove(id);
+        }
+
+        if (tagsUnreadable && TryReadLineTagsOffLock(folder, out var tagIndex) && tagIndex != null)
+        {
+            bool versionChanged = false;
+            lock (gate)
+            {
+                if (!byId.TryGetValue(id, out var live)) return;
+                ApplyLineTags(live, tagIndex);
+                live.TagsUnreadable = false;
+                if (live.EditVersion != version)
+                {
+                    snapshot = SnapshotLocked(live, freezeLines: true);
+                    dirty.Remove(id);
+                    versionChanged = true;
+                }
+            }
+            if (!versionChanged)
+                ApplyLineTags(snapshot, tagIndex);
+            tagsUnreadable = false;
+        }
+
+        try
+        {
+            var json = JsonSerializer.Serialize(snapshot, Json.Options);
+            var tags = tagsUnreadable ? null : LineTags(snapshot);
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "session.json");
             // Write then swap, so a crash mid-save never leaves half a file.
             File.WriteAllText(file + ".tmp", json);
             File.Move(file + ".tmp", file, true);
-            if (tags != null) SaveTags(Folder(id), tags);
+            if (tags != null) SaveTags(folder, tags);
         }
         catch (Exception e)
         {
@@ -852,7 +1247,7 @@ public sealed partial class SessionStore
             var retry = false;
             lock (gate)
             {
-                if (sessions.Any(x => x.Id == id))
+                if (byId.ContainsKey(id))
                 {
                     dirty.Add(id);
                     retry = true;

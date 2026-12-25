@@ -35,7 +35,8 @@ public static partial class TodoCenter
         foreach (var live in store.All)
         {
             if (!includeArchived && store.IsArchived(live.Id)) continue;
-            var s = store.SnapshotForSearch(live);
+            var s = store.SnapshotNotesMetadata(live.Id);
+            if (s == null) continue;
             var notes = s.Notes;
             if (notes == null) continue;
 

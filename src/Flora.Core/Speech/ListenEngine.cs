@@ -405,7 +405,7 @@ public sealed class ListenEngine : IDisposable
 
     /// Slices an already-decoded result down to its leading `chars` / `cutSec` without running the
     /// recognizer a second time.
-    private static Recognized TrimRecognizedHead(Recognized whole, int chars, double cutSec)
+    internal static Recognized TrimRecognizedHead(Recognized whole, int chars, double cutSec)
     {
         var text = whole.Text[..Math.Clamp(chars, 0, whole.Text.Length)].Trim();
         string[]? tokens = null;
@@ -418,6 +418,26 @@ public sealed class ListenEngine : IDisposable
             times = whole.Times[..count];
         }
         return new Recognized(text, whole.Lang, tokens, times, whole.Fixes);
+    }
+
+    /// Reuses an already-decoded result for an energy-valley cut when it accurately covers `head`,
+    /// avoiding a redundant ASR pass after `FindSmartCut` finds no punctuation boundary.
+    internal static Recognized? TryReuseForEnergyCut(Recognized whole, int cutSamples, int fullLength, int sampleRate)
+    {
+        if (cutSamples >= fullLength) return whole;
+        if (string.IsNullOrWhiteSpace(whole.Text) && (whole.Tokens == null || whole.Tokens.Length == 0))
+            return whole;
+        if (whole.Tokens == null || whole.Times == null || whole.Tokens.Length != whole.Times.Length || whole.Tokens.Length == 0)
+            return null;
+        var cutSec = cutSamples / (double)sampleRate;
+        var count = 0;
+        while (count < whole.Times.Length && whole.Times[count] <= cutSec) count++;
+        if (count == whole.Tokens.Length) return whole;
+        if (count == 0 || whole.Fixes != null) return null;
+        if (!string.Equals(string.Concat(whole.Tokens).Trim(), whole.Text, StringComparison.Ordinal))
+            return null;
+        var headText = string.Concat(whole.Tokens[..count]).Trim();
+        return new Recognized(headText, whole.Lang, whole.Tokens[..count], whole.Times[..count], null);
     }
 
     /// The channel whose words the live line shows, and what the PC said last (its echo comes in on the
@@ -614,7 +634,8 @@ public sealed class ListenEngine : IDisposable
                             {
                                 var cutSamples = FindEnergyValley(full, rate);
                                 var head = cutSamples < full.Length ? full[..cutSamples] : full;
-                                Finish(c, head, runStart, cut: true);
+                                var headRec = TryReuseForEnergyCut(whole, cutSamples, full.Length, rate);
+                                Finish(c, head, runStart, cut: true, predecoded: headRec);
                                 cutAt = runStart + head.Length;
                             }
                         }
@@ -682,7 +703,10 @@ public sealed class ListenEngine : IDisposable
                                 // Back off 40 ms before the next token's onset so its initial consonant is not clipped.
                                 var cutAt = Math.Max(speechStart + rate, from + (long)(end.Seconds * rate) - rate / 25);
                                 var rest = HeardText.Clean(r.Text[end.Chars..]);
-                                Finish(c, Slice(history, speechStart, cutAt), speechStart, cut: !sentence);
+                                var predecoded = from == speechStart && kept.Length == 0
+                                    ? TrimRecognizedHead(r, end.Chars, Math.Max(0, end.Seconds - 1e-4))
+                                    : null;
+                                Finish(c, Slice(history, speechStart, cutAt), speechStart, cut: !sentence, predecoded: predecoded);
                                 consumed = Math.Max(consumed, cutAt);
                                 runStart = speechStart = cutAt;
                                 keptTo = -1;

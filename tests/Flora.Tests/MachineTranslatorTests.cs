@@ -51,7 +51,7 @@ public class MachineTranslatorTests
             Catalog = [Fake("a", _ => throw new HttpRequestException("429"), calls), Fake("b", _ => "translated", calls)],
         };
         Assert.Equal("translated", await t.Translate("hello", "en", "zh-CN", TranslationService.Kind.Draft));
-        Assert.Equal("translated", await t.Translate("hello", "en", "zh-CN", TranslationService.Kind.Draft));
+        Assert.Equal("translated", await t.Translate("world", "en", "zh-CN", TranslationService.Kind.Draft));
         // The one that failed rests: the second time only b is asked.
         Assert.Equal(["a", "b", "b"], calls);
         Assert.False(t.MachineResting);

@@ -316,8 +316,10 @@ public static class TurnSplitter
 /// 3. Long stretches with no sentence end: 1.5 s windows matched to known voices, where a voice must
 ///    hold for 1.5 s to count (a stray window doesn't flip it); with no known voices yet, the
 ///    neighbour comparison of TurnSplitter.
-public sealed class TurnFinder(Func<float[], float[]?> embed, Func<float[], float, float, int?> nearest)
+public sealed class TurnFinder(Func<float[], float[]?> embed, Func<float[], float, float, int?> nearest, Func<bool>? hasKnownVoices = null)
 {
+    private readonly Func<bool>? knownVoices = hasKnownVoices
+        ?? (nearest?.Target is SpeakerTagger tagger ? () => tagger.HasKnownVoices : null);
     /// A sentence shorter than this is judged with its neighbour, not alone.
     public const double MinSentence = 0.7;
     /// Sentences without a known voice: cut when this unlike each other.
@@ -353,10 +355,11 @@ public sealed class TurnFinder(Func<float[], float[]?> embed, Func<float[], floa
         {
             var prints = new float[]?[edges.Count - 1];
             var voices = new int?[edges.Count - 1];
+            var checkVoices = knownVoices?.Invoke() != false;
             for (var i = 0; i + 1 < edges.Count; i++)
             {
                 prints[i] = embed(samples[edges[i]..edges[i + 1]]);
-                voices[i] = prints[i] is { } p ? nearest(p, SentenceSim, SentenceMargin) : null;
+                voices[i] = checkVoices && prints[i] is { } p ? nearest(p, SentenceSim, SentenceMargin) : null;
             }
             for (var i = 0; i + 1 < prints.Length; i++)
             {
@@ -401,6 +404,7 @@ public sealed class TurnFinder(Func<float[], float[]?> embed, Func<float[], floa
     /// Windows matched to known voices; null when no window could be matched (no voices known yet).
     private List<int>? ByVoices(float[] s, int from, int to)
     {
+        if (knownVoices?.Invoke() == false) return null;
         int w = (int)(Window * Rate), hop = (int)(Hop * Rate), hold = (int)(Hold * Rate);
         var runs = new List<(int Voice, int Start, int End)>();   // sample range each run covers
         var anyKnown = false;
@@ -493,6 +497,15 @@ public sealed class SpeakerTagger(Func<Voiceprints?> model)
             return VoiceLibrary.Normalize(clusterer.Sums[voice]);
         }
     }
+
+    /// Whether at least two voices have enough lines to compare short windows against.
+    public bool HasKnownVoices
+    {
+        get { lock (gate) return clusterer.Known >= 2; }
+    }
+
+    /// Creates a TurnFinder wired to this tagger's known-voice short-circuit.
+    public TurnFinder CreateTurnFinder(Func<float[], float[]?> embed) => new(embed, Nearest, () => HasKnownVoices);
 
     /// Which known voice a stretch of audio sounds like, without counting it (for finding where the
     /// speaker changes inside a line). Null with fewer than two known voices or when unsure.
@@ -872,16 +885,21 @@ public static class SpeakerLabels
         name = name.Trim();
         var key = voice.ToString();
         (s.VoiceNames ??= new())[key] = name;
-        if (s.VoiceGuesses == null) return;
-        s.VoiceGuesses.Remove(key);
-        if (name.Length == 0) return;
-        foreach (var (other, guess) in s.VoiceGuesses.ToArray())
-            if (!s.VoiceNames.ContainsKey(other) &&
-                string.Equals(guess.Name.Trim(), name, StringComparison.CurrentCultureIgnoreCase))
+        if (s.VoiceGuesses != null)
+        {
+            s.VoiceGuesses.Remove(key);
+            if (name.Length > 0)
             {
-                s.VoiceGuesses.Remove(other);
-                s.VoiceNames[other] = "";
+                foreach (var (other, guess) in s.VoiceGuesses.ToArray())
+                    if (!s.VoiceNames.ContainsKey(other) &&
+                        string.Equals(guess.Name.Trim(), name, StringComparison.CurrentCultureIgnoreCase))
+                    {
+                        s.VoiceGuesses.Remove(other);
+                        s.VoiceNames[other] = "";
+                    }
             }
+        }
+        s.NotesVersion++;
     }
 
     /// Another voice on show that already goes by `name`: the user giving a second voice the same
@@ -911,12 +929,15 @@ public static class SpeakerLabels
         }
         Move(s.VoiceNames, from, into);
         Move(s.VoiceGuesses, from, into);
-        if (s.Notes == null) return;
-        var after = VoiceNumbers(s);
-        var renumber = new Dictionary<int, string>();
-        foreach (var (v, n) in before)
-            if (after.TryGetValue(v == from ? into : v, out var now) && now != n) renumber[n] = $"发言人{now}";
-        if (renumber.Count > 0) s.Notes = WithNames(s.Notes, renumber);
+        if (s.Notes != null)
+        {
+            var after = VoiceNumbers(s);
+            var renumber = new Dictionary<int, string>();
+            foreach (var (v, n) in before)
+                if (after.TryGetValue(v == from ? into : v, out var now) && now != n) renumber[n] = $"发言人{now}";
+            if (renumber.Count > 0) s.Notes = WithNames(s.Notes, renumber);
+        }
+        s.NotesVersion++;
     }
 
     /// What a line shows as its speaker: 我, a speaker's name/number under `mode`, or 发言人 while the voice has no number yet.
@@ -1036,6 +1057,7 @@ public static class SpeakerNameGuess
             s.VoiceGuesses.Remove(other.ToString());
         }
         s.VoiceGuesses[voice.ToString()] = guess;
+        s.NotesVersion++;
     }
 
     // New lines arriving while the service is thinking are fine. An edit to the
@@ -1177,8 +1199,14 @@ public sealed class SpeakerNamer(AiClient ai, SessionStore store)
                 {
                     if (!SpeakerNameGuess.EvidenceCurrent(snapshot, x)) return;
                     x.VoiceGuesses ??= new();
+                    var removedAny = false;
                     foreach (var (v, name) in refuted)
-                        if (x.VoiceGuesses.TryGetValue(v.ToString(), out var g) && !g.FromLibrary && g.Name == name) x.VoiceGuesses.Remove(v.ToString());
+                        if (x.VoiceGuesses.TryGetValue(v.ToString(), out var g) && !g.FromLibrary && g.Name == name)
+                        {
+                            x.VoiceGuesses.Remove(v.ToString());
+                            removedAny = true;
+                        }
+                    if (removedAny) x.NotesVersion++;
                     foreach (var (v, g) in found) SpeakerNameGuess.Put(x, v, g);
                 });
                 Log.Debug($"speakers: {found.Count} names guessed");

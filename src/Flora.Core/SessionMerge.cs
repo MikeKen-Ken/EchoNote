@@ -146,8 +146,9 @@ public sealed partial class SessionStore
         {
             if (LiveId != null)
                 throw new InvalidOperationException("Another meeting is already active.");
-            var s = sessions.FirstOrDefault(x => x.Id == id)
-                ?? throw new ArgumentException("Unknown meeting.", nameof(id));
+            var s = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
+            if (s == null)
+                throw new ArgumentException("Unknown meeting.", nameof(id));
             s.EndedAt = null;
             s.EditVersion++;
             LiveId = s.Id;
@@ -166,7 +167,7 @@ public sealed partial class SessionStore
         var inserted = 0;
         lock (gate)
         {
-            var s = sessions.FirstOrDefault(x => x.Id == id);
+            var s = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
             if (s == null) return 0;
 
             foreach (var entry in entries)
@@ -185,6 +186,7 @@ public sealed partial class SessionStore
                         if (trimmedName.Length > 0)
                         {
                             SpeakerLabels.SetName(s, explicitVoice, trimmedName);
+                            s.NotesVersion++;
                         }
                     }
                     else if (trimmedName.Length > 0)
@@ -197,6 +199,7 @@ public sealed partial class SessionStore
                         {
                             voice = SpeakerLabels.NextVoiceId(s);
                             SpeakerLabels.SetName(s, voice.Value, trimmedName);
+                            s.NotesVersion++;
                         }
                     }
                 }
@@ -282,7 +285,7 @@ public sealed partial class SessionStore
             inheritedArchived = liveOrdered.All(s => organization.Sessions.GetValueOrDefault(s.Id)?.Archived == true);
             mergedId = liveOrdered[0].StartedAt.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
                 + "-" + Guid.NewGuid().ToString("N")[..4];
-            while (sessions.Any(x => x.Id == mergedId)) mergedId += "m";
+            while (byId.ContainsKey(mergedId)) mergedId += "m";
         }
 
         var ordered = sources.Select(x => x.Snap).ToList();
@@ -426,7 +429,7 @@ public sealed partial class SessionStore
             var sourceIds = ordered.Select(s => s.Id).ToList();
             var liveSources = sources.Select(x => x.Live).ToList();
 
-            // Match established lock order (saveGate before gate) so concurrent SaveNow(oldId) cannot resurrect deleted folders.
+            // Match established lock order (saveGate -> gate -> coachIoGate) so concurrent SaveNow or WriteCoach cannot resurrect deleted folders.
             lock (saveGate)
             lock (gate)
             {
@@ -439,21 +442,30 @@ public sealed partial class SessionStore
                     throw new InvalidOperationException("Meeting changed during merge.");
                 if (liveSources.Any(s => s.TagsUnreadable)) throw new IOException("Meeting line tags unavailable for merge.");
                 SaveTags(mergedFolder, LineTags(merged));
-                MergeCoachHistory(liveSources, merged, mappedLines);
-                File.Move(targetFile + ".tmp", targetFile, overwrite: true);
-                sessions.Add(merged);
-                sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
-                committed = true;
-
-                foreach (var oldId in sourceIds)
+                lock (coachIoGate)
                 {
-                    sessions.RemoveAll(s => s.Id == oldId);
-                    dirty.Remove(oldId);
-                    var oldFolder = Folder(oldId);
-                    if (Directory.Exists(oldFolder))
+                    MergeCoachHistoryLocked(liveSources, merged, mappedLines);
+                    File.Move(targetFile + ".tmp", targetFile, overwrite: true);
+                    sessions.Add(merged);
+                    sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
+                    committed = true;
+
+                    foreach (var src in liveSources)
                     {
-                        try { Directory.Delete(oldFolder, true); }
-                        catch (Exception ex) { Log.Debug($"merge: cleanup failed for {oldId} ({ex.GetType().Name})"); }
+                        src.Deleted = true;
+                        coachLogs.Remove(src.Id);
+                    }
+
+                    foreach (var oldId in sourceIds)
+                    {
+                        sessions.RemoveAll(s => s.Id == oldId);
+                        dirty.Remove(oldId);
+                        var oldFolder = Folder(oldId);
+                        if (Directory.Exists(oldFolder))
+                        {
+                            try { Directory.Delete(oldFolder, true); }
+                            catch (Exception ex) { Log.Debug($"merge: cleanup failed for {oldId} ({ex.GetType().Name})"); }
+                        }
                     }
                 }
 
@@ -496,7 +508,7 @@ public sealed partial class SessionStore
         {
             if (LiveId == id)
                 throw new InvalidOperationException("Cannot merge a currently live meeting.");
-            var s = sessions.FirstOrDefault(x => x.Id == id)
+            var s = byId.GetValueOrDefault(id)
                 ?? throw new ArgumentException("Unknown meeting.", nameof(sessionIds));
             resolved.Add(s);
         }

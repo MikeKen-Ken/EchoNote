@@ -152,6 +152,7 @@ public sealed class MeetingController
     private string lastDraftSent = "";
     private DateTime lastDraftAt = DateTime.MinValue;
     internal TimeSpan DraftMinInterval { get; set; } = TimeSpan.FromSeconds(1);
+    internal TimeSpan DraftTimeout { get; set; } = TimeSpan.FromMilliseconds(2500);
     private volatile MeetingEndWatch? endWatch;
     private Timer? endTimer;
     private int endTickInFlight;
@@ -786,7 +787,7 @@ public sealed class MeetingController
             var w = endWatch;
             var id = SessionId;
             if (w == null || id == null || IsPaused) return;
-            var said = store.LinesOf(id).Count > 0;
+            var said = store.GetLineCount(id) > 0;
             var calls = (ActiveMeetingApps ?? DefaultMeetingApps)();
             var (reason, before, after) = w.TickWithTransition(DateTime.Now, calls, said, EndConfig());
             if (reason != null)
@@ -862,11 +863,23 @@ public sealed class MeetingController
             string nextPartial = "", nextLang = "";
             try
             {
-                // Pieces that just ended, then the one being said: shown together, in one change.
-                endedOut = ended.Any(char.IsLetterOrDigit) ? await translator.Translate(ended, lang, target, TranslationService.Kind.Draft) : "";
-                goingOut = endedOut != null && going.Any(char.IsLetterOrDigit)
-                    ? await translator.Translate(going, lang, target, TranslationService.Kind.Draft) : "";
+                // Pieces that just ended and the one being said run concurrently under an independent
+                // 2.5 s deadline so a stalling free endpoint never blocks live draft subtitles for 8 s.
+                using var cts = new CancellationTokenSource(DraftTimeout);
+                var endedTask = ended.Any(char.IsLetterOrDigit)
+                    ? translator.Translate(ended, lang, target, TranslationService.Kind.Draft, ct: cts.Token)
+                    : Task.FromResult<string?>("");
+                var goingTask = going.Any(char.IsLetterOrDigit)
+                    ? translator.Translate(going, lang, target, TranslationService.Kind.Draft, ct: cts.Token)
+                    : Task.FromResult<string?>("");
+                await Task.WhenAll(endedTask, goingTask).ConfigureAwait(false);
+                endedOut = await endedTask.ConfigureAwait(false);
+                goingOut = endedOut != null ? await goingTask.ConfigureAwait(false) : null;
                 succeeded = true;
+            }
+            catch (OperationCanceledException)
+            {
+                Log.Debug("translate: draft timed out");
             }
             catch (Exception ex)
             {
@@ -886,7 +899,8 @@ public sealed class MeetingController
                         partialTranslatedFrom = goingOut != null ? text : frozenSrc;
                     }
                     // The line grew while this one was out: translate what is there now.
-                    again = partial.Length > 0 && partial != lastDraftSent && epoch == partialEpoch;
+                    // Do not immediately spin-retry the exact same text that just failed or timed out.
+                    again = partial.Length > 0 && partial != text && partial != lastDraftSent && epoch == partialEpoch;
                     nextPartial = partial;
                     nextLang = partialLang;
                 }
@@ -1077,12 +1091,11 @@ public sealed class MeetingController
         if (voiceLibrary == null || voiceLibrary.Count == 0) return;
         // Require at least 2 utterances for stable recognition against the global voiceprint library.
         if (count < 2) return;
-        var snap = store.Snapshot(sessionId);
-        if (snap == null) return;
-        var key = voice.ToString();
-        if (snap.VoiceNames?.ContainsKey(key) == true || snap.VoiceGuesses?.ContainsKey(key) == true) return;
+        if (store.HasVoiceNameOrGuess(sessionId, voice)) return;
         if (voiceLibrary.Match(centroid) is not { } hit) return;
 
+        var snap = store.SnapshotNotesMetadata(sessionId);
+        if (snap == null) return;
         // Avoid assigning the same person to two distinct voices automatically.
         var taken = (snap.VoiceNames?.Values ?? Enumerable.Empty<string>())
             .Concat(snap.VoiceGuesses?.Values.Select(g => g.Name) ?? Enumerable.Empty<string>())
@@ -1231,7 +1244,7 @@ public sealed class MeetingController
                 checkRemoveStandIn = true;
             }
         }
-        if (checkRemoveStandIn && store.Snapshot(sessionId, freezeLines: true)?.Lines.FirstOrDefault(l => l.Id == lineId)?.Dst != null)
+        if (checkRemoveStandIn && store.TryGetLine(sessionId, lineId)?.Dst != null)
         {
             lock (gate)
             {
@@ -1253,7 +1266,7 @@ public sealed class MeetingController
 
     internal void TranslateLine(string sessionId, string lineId, int attempt = 0)
     {
-        var line = store.Snapshot(sessionId, freezeLines: true)?.Lines.FirstOrDefault(l => l.Id == lineId);
+        var line = store.TryGetLine(sessionId, lineId);
         if (line == null || line.ManualText || !settings.TranslationOn) return;
         var src = line.Src;
         var srcLang = line.SrcLang;
@@ -1272,15 +1285,15 @@ public sealed class MeetingController
                     if (attempt < 3)
                     {
                         await Task.Delay(TimeSpan.FromSeconds(20 * (attempt + 1)));
-                        var latest = store.Snapshot(sessionId, freezeLines: true)?.Lines.FirstOrDefault(l => l.Id == lineId);
+                        var latest = store.TryGetLine(sessionId, lineId);
                         if (latest != null && !latest.ManualText && latest.Dst == null && latest.Src == src
                             && latest.SrcLang == srcLang && latest.DstLang == dstLang)
                             TranslateLine(sessionId, lineId, attempt + 1);
                     }
                     return;
                 }
-                // Quick snapshot check before mutating so deleted/edited lines don't trigger dirty/Changed.
-                var beforeWrite = store.Snapshot(sessionId, freezeLines: true)?.Lines.FirstOrDefault(l => l.Id == lineId);
+                // Quick check before mutating so deleted/edited lines don't trigger dirty/Changed.
+                var beforeWrite = store.TryGetLine(sessionId, lineId);
                 if (beforeWrite == null || beforeWrite.ManualText || beforeWrite.Src != src || beforeWrite.DstLang != dstLang)
                     return;
                 var updated = false;
@@ -1366,8 +1379,28 @@ public sealed class MeetingController
             pl = partialLang;
         }
         List<TranscriptLine> recent = [];
-        if (shownId != null && store.Snapshot(id, freezeLines: true)?.Lines is { } lines)
+        if (shownId != null)
+        {
+            var lines = store.GetRecentLines(id, 3);
             recent = Recent(lines, shownId);
+            if (lines.Count == 3 && recent.Count < 3)
+            {
+                // Expand slightly if interleaved "me" lines or out-of-order inserts pushed earlier
+                // "them" lines (or shownId itself) outside the last 3 entries without a >10 s pause.
+                var hitPause = false;
+                if (recent.Count > 0)
+                {
+                    var firstId = recent[0].Id;
+                    foreach (var l in lines)
+                    {
+                        if (l.Id == firstId) break;
+                        if (l.Speaker == "them") { hitPause = true; break; }
+                    }
+                }
+                if (!hitPause)
+                    recent = Recent(store.GetRecentLines(id, 12), shownId);
+            }
+        }
         var last = recent.Count > 0 ? recent[^1] : null;
         var srcJoin = Languages.Joiner(pl.Length > 0 ? pl : last?.SrcLang ?? "en");
         var source = string.Join(srcJoin, recent.Select(l => l.Src).Append(p).Where(x => x.Length > 0));

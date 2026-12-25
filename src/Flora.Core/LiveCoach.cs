@@ -34,7 +34,7 @@ public sealed class LiveCoach
 
     public LiveCoach(AiClient ai, Func<string> language)
         : this((prompt, approved, ct) => ai.Chat(prompt, "Return the requested JSON only.",
-            AiClient.Priority.Notes, json: true, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved),
+            AiClient.Priority.Interactive, json: true, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved),
             language, () => Environment.TickCount64, TimeSpan.FromSeconds(15)) { }
 
     internal LiveCoach(Func<string, string, CancellationToken, Task<string>> send, Func<string> language,
