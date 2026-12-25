@@ -55,13 +55,535 @@ public static class WindowsAudioArchive
     }
 }
 
-/// Lightweight seekable local audio player backed by NAudio (supports .m4a and .wav).
+/// Pure-managed Hann-windowed WSOLA pitch-preserving time-stretch sample provider.
+/// Supports arbitrary interleaved float PCM channel counts, dynamic runtime rate changes,
+/// zero-copy pass-through at 1.0x, and clean state reset after seeks.
+internal sealed class TimeStretchSampleProvider : ISampleProvider
+{
+    public const float MinRate = 0.5f;
+    public const float MaxRate = 2.5f;
+    private const float UnityRateTolerance = 0.001f;
+
+    private readonly ISampleProvider source;
+    private readonly int channels;
+    private readonly int sampleRate;
+    private readonly int hopFrames;
+    private readonly int winFrames;
+    private readonly int searchFrames;
+    private readonly int coarseStride;
+    private readonly float[] hann;
+    private readonly float[] outBuf;
+    private readonly float[] overlapRaw;
+    private readonly float[] prevNaturalMono;
+    private readonly object gate = new();
+
+    private float[] inBuf;
+    private int inCount;
+    private bool inEof;
+    private int outPos;
+    private int outCount;
+    private bool hasPrev;
+    private double nominalPos;
+    private float rate = 1.0f;
+
+    public TimeStretchSampleProvider(ISampleProvider source, float initialRate = 1.0f)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.WaveFormat.Channels <= 0)
+            throw new ArgumentOutOfRangeException(nameof(source), "Channel count must be positive.");
+        if (source.WaveFormat.SampleRate <= 0)
+            throw new ArgumentOutOfRangeException(nameof(source), "Sample rate must be positive.");
+
+        this.source = source;
+        channels = source.WaveFormat.Channels;
+        sampleRate = source.WaveFormat.SampleRate;
+
+        // ~40 ms Hann window with exact 50% overlap (hop = 20 ms) guarantees exact COLA sum == 1.0.
+        hopFrames = Math.Max(64, (int)Math.Round(sampleRate * 0.020));
+        winFrames = hopFrames * 2;
+        // ±10 ms search radius spans more than a full human vocal pitch period (~4–12 ms).
+        searchFrames = Math.Max(16, (int)Math.Round(sampleRate * 0.010));
+        coarseStride = Math.Max(1, sampleRate / 8000);
+
+        hann = new float[winFrames];
+        for (var i = 0; i < winFrames; i++)
+            hann[i] = 0.5f * (1.0f - MathF.Cos(2.0f * MathF.PI * i / winFrames));
+
+        inBuf = new float[(winFrames + searchFrames * 2 + hopFrames * 4) * channels];
+        outBuf = new float[hopFrames * channels];
+        overlapRaw = new float[hopFrames * channels];
+        prevNaturalMono = new float[hopFrames];
+        Rate = initialRate;
+    }
+
+    public WaveFormat WaveFormat => source.WaveFormat;
+
+    public float Rate
+    {
+        get => Volatile.Read(ref rate);
+        set => Volatile.Write(ref rate, ClampRate(value));
+    }
+
+    internal bool IsEndOfStream
+    {
+        get
+        {
+            lock (gate)
+                return inEof && outCount == 0 && !hasPrev && inCount == 0;
+        }
+    }
+
+    internal static float ClampRate(float value) =>
+        float.IsFinite(value) ? Math.Clamp(value, MinRate, MaxRate) : 1.0f;
+
+    private static bool IsUnityRate(float value) => MathF.Abs(value - 1.0f) < UnityRateTolerance;
+
+    public void Reset()
+    {
+        lock (gate) ResetCore();
+    }
+
+    /// Atomically executes `onResetLocked` (e.g. repositioning the underlying stream) and clears
+    /// all WSOLA/overlap buffers under the same lock held by `Read`, preventing mixed old/new audio.
+    public void ResetWith(Action onResetLocked)
+    {
+        ArgumentNullException.ThrowIfNull(onResetLocked);
+        lock (gate)
+        {
+            try { onResetLocked(); }
+            finally { ResetCore(); }
+        }
+    }
+
+    private void ResetCore()
+    {
+        inCount = 0;
+        inEof = false;
+        outPos = 0;
+        outCount = 0;
+        hasPrev = false;
+        nominalPos = 0;
+        Array.Clear(overlapRaw);
+        Array.Clear(prevNaturalMono);
+    }
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        if (offset < 0 || count < 0 || offset + count > buffer.Length)
+            throw new ArgumentOutOfRangeException(nameof(count));
+
+        var wanted = count - (count % channels);
+        if (wanted == 0) return 0;
+
+        lock (gate)
+        {
+            var currentRate = Volatile.Read(ref rate);
+            if (IsUnityRate(currentRate))
+            {
+                if (outCount == 0 && !hasPrev && inCount == 0)
+                {
+                    var direct = source.Read(buffer, offset, wanted);
+                    inEof = direct <= 0;
+                    return direct;
+                }
+
+                return ReadUnityTransition(buffer, offset, wanted);
+            }
+
+            var written = 0;
+            while (written < wanted)
+            {
+                if (outCount > 0)
+                {
+                    var take = Math.Min(outCount, wanted - written);
+                    Array.Copy(outBuf, outPos, buffer, offset + written, take);
+                    outPos += take;
+                    outCount -= take;
+                    written += take;
+                    continue;
+                }
+
+                if (!SynthesizeNextHop(currentRate))
+                    break;
+            }
+            return written;
+        }
+    }
+
+    private int ReadUnityTransition(float[] buffer, int offset, int wanted)
+    {
+        var written = 0;
+
+        if (outCount > 0)
+        {
+            var take = Math.Min(outCount, wanted - written);
+            Array.Copy(outBuf, outPos, buffer, offset + written, take);
+            outPos += take;
+            outCount -= take;
+            written += take;
+            if (written >= wanted) return written;
+        }
+
+        if (hasPrev)
+        {
+            var start = Math.Max(0, (int)Math.Round(nominalPos));
+            EnsureInput(start + hopFrames);
+            if (start + hopFrames <= inCount)
+            {
+                for (var f = 0; f < hopFrames; f++)
+                {
+                    var wOut = hann[hopFrames + f];
+                    var wIn = hann[f];
+                    var outBase = f * channels;
+                    var inBase = (start + f) * channels;
+                    for (var c = 0; c < channels; c++)
+                    {
+                        var s = overlapRaw[outBase + c] * wOut + inBuf[inBase + c] * wIn;
+                        outBuf[outBase + c] = float.IsFinite(s) ? s : 0f;
+                    }
+                }
+                outPos = 0;
+                outCount = hopFrames * channels;
+                DiscardInput(start + hopFrames);
+            }
+            else
+            {
+                FadeOutOverlap();
+                inCount = 0;
+            }
+            hasPrev = false;
+            nominalPos = 0;
+
+            var take = Math.Min(outCount, wanted - written);
+            Array.Copy(outBuf, outPos, buffer, offset + written, take);
+            outPos += take;
+            outCount -= take;
+            written += take;
+            if (written >= wanted) return written;
+        }
+
+        if (inCount > 0)
+        {
+            var availSamples = inCount * channels;
+            var take = Math.Min(availSamples, wanted - written);
+            take -= take % channels;
+            if (take > 0)
+            {
+                Array.Copy(inBuf, 0, buffer, offset + written, take);
+                DiscardInput(take / channels);
+                written += take;
+            }
+            if (written >= wanted) return written;
+        }
+
+        if (!inEof && written < wanted)
+        {
+            var read = source.Read(buffer, offset + written, wanted - written);
+            if (read <= 0) inEof = true;
+            else written += read;
+        }
+
+        return written;
+    }
+
+    private bool SynthesizeNextHop(float currentRate)
+    {
+        if (!hasPrev)
+        {
+            EnsureInput(winFrames);
+            if (inCount == 0)
+                return false;
+
+            if (inCount < winFrames)
+            {
+                var frames = Math.Min(inCount, hopFrames);
+                var samples = frames * channels;
+                for (var i = 0; i < samples; i++)
+                    outBuf[i] = float.IsFinite(inBuf[i]) ? inBuf[i] : 0f;
+                outPos = 0;
+                outCount = samples;
+                DiscardInput(frames);
+                return true;
+            }
+
+            var hopSamples = hopFrames * channels;
+            for (var i = 0; i < hopSamples; i++)
+                outBuf[i] = float.IsFinite(inBuf[i]) ? inBuf[i] : 0f;
+            outPos = 0;
+            outCount = hopSamples;
+
+            CaptureOverlapFrom(hopFrames);
+            hasPrev = true;
+            nominalPos = hopFrames * (double)currentRate;
+            CompactInput();
+            return true;
+        }
+
+        var target = Math.Max(0, (int)Math.Round(nominalPos));
+        var minPos = Math.Max(0, target - searchFrames);
+        var maxPos = target + searchFrames;
+
+        EnsureInput(maxPos + winFrames);
+
+        if (target + winFrames > inCount)
+        {
+            FadeOutOverlap();
+            hasPrev = false;
+            inCount = 0;
+            nominalPos = 0;
+            return true;
+        }
+
+        maxPos = Math.Min(maxPos, inCount - winFrames);
+        minPos = Math.Clamp(minPos, 0, maxPos);
+
+        var bestPos = FindBestOverlapPos(minPos, maxPos, Math.Clamp(target, minPos, maxPos));
+
+        for (var f = 0; f < hopFrames; f++)
+        {
+            var wOut = hann[hopFrames + f];
+            var wIn = hann[f];
+            var outBase = f * channels;
+            var inBase = (bestPos + f) * channels;
+            for (var c = 0; c < channels; c++)
+            {
+                var s = overlapRaw[outBase + c] * wOut + inBuf[inBase + c] * wIn;
+                outBuf[outBase + c] = float.IsFinite(s) ? s : 0f;
+            }
+        }
+        outPos = 0;
+        outCount = hopFrames * channels;
+
+        CaptureOverlapFrom(bestPos + hopFrames);
+        nominalPos += hopFrames * (double)currentRate;
+        CompactInput();
+        return true;
+    }
+
+    private void FadeOutOverlap()
+    {
+        for (var f = 0; f < hopFrames; f++)
+        {
+            var wOut = hann[hopFrames + f];
+            var b = f * channels;
+            for (var c = 0; c < channels; c++)
+            {
+                var s = overlapRaw[b + c] * wOut;
+                outBuf[b + c] = float.IsFinite(s) ? s : 0f;
+            }
+        }
+        outPos = 0;
+        outCount = hopFrames * channels;
+    }
+
+    private void CaptureOverlapFrom(int startFrame)
+    {
+        var srcOffset = startFrame * channels;
+        var count = hopFrames * channels;
+        for (var i = 0; i < count; i++)
+        {
+            var s = inBuf[srcOffset + i];
+            overlapRaw[i] = float.IsFinite(s) ? s : 0f;
+        }
+
+        if (channels == 1)
+        {
+            Array.Copy(overlapRaw, 0, prevNaturalMono, 0, hopFrames);
+        }
+        else if (channels == 2)
+        {
+            for (var f = 0; f < hopFrames; f++)
+                prevNaturalMono[f] = 0.5f * (overlapRaw[f * 2] + overlapRaw[f * 2 + 1]);
+        }
+        else
+        {
+            var inv = 1.0f / channels;
+            for (var f = 0; f < hopFrames; f++)
+            {
+                var sum = 0f;
+                var b = f * channels;
+                for (var c = 0; c < channels; c++) sum += overlapRaw[b + c];
+                prevNaturalMono[f] = sum * inv;
+            }
+        }
+    }
+
+    private int FindBestOverlapPos(int minPos, int maxPos, int target)
+    {
+        if (minPos >= maxPos) return minPos;
+
+        double refEnergy = 0;
+        for (var i = 0; i < hopFrames; i += coarseStride)
+        {
+            double r = prevNaturalMono[i];
+            refEnergy += r * r;
+        }
+        if (refEnergy <= 1e-10) return target;
+
+        var bestPos = target;
+        var bestScore = ScoreCandidate(target, coarseStride);
+
+        for (var dist = coarseStride; ; dist += coarseStride)
+        {
+            var lo = target - dist;
+            var hi = target + dist;
+            var inBounds = false;
+            if (hi <= maxPos)
+            {
+                inBounds = true;
+                var s = ScoreCandidate(hi, coarseStride);
+                if (s > bestScore + 1e-5f) { bestScore = s; bestPos = hi; }
+            }
+            if (lo >= minPos)
+            {
+                inBounds = true;
+                var s = ScoreCandidate(lo, coarseStride);
+                if (s > bestScore + 1e-5f) { bestScore = s; bestPos = lo; }
+            }
+            if (!inBounds) break;
+        }
+
+        if (coarseStride > 1)
+        {
+            var fineMin = Math.Max(minPos, bestPos - coarseStride);
+            var fineMax = Math.Min(maxPos, bestPos + coarseStride);
+            var fineCenter = bestPos;
+            var fineBestPos = fineCenter;
+            var fineBestScore = ScoreCandidate(fineCenter, 1);
+            for (var dist = 1; dist <= coarseStride; dist++)
+            {
+                var hi = fineCenter + dist;
+                if (hi <= fineMax)
+                {
+                    var s = ScoreCandidate(hi, 1);
+                    if (s > fineBestScore + 1e-6f) { fineBestScore = s; fineBestPos = hi; }
+                }
+                var lo = fineCenter - dist;
+                if (lo >= fineMin)
+                {
+                    var s = ScoreCandidate(lo, 1);
+                    if (s > fineBestScore + 1e-6f) { fineBestScore = s; fineBestPos = lo; }
+                }
+            }
+            bestPos = fineBestPos;
+        }
+
+        return bestPos;
+    }
+
+    private float ScoreCandidate(int pos, int step)
+    {
+        double dot = 0;
+        double energy = 0;
+        if (channels == 1)
+        {
+            for (var i = 0; i < hopFrames; i += step)
+            {
+                double r = prevNaturalMono[i];
+                double x = inBuf[pos + i];
+                dot += r * x;
+                energy += x * x;
+            }
+        }
+        else if (channels == 2)
+        {
+            for (var i = 0; i < hopFrames; i += step)
+            {
+                double r = prevNaturalMono[i];
+                var b = (pos + i) * 2;
+                double x = 0.5 * (inBuf[b] + inBuf[b + 1]);
+                dot += r * x;
+                energy += x * x;
+            }
+        }
+        else
+        {
+            double invCh = 1.0 / channels;
+            for (var i = 0; i < hopFrames; i += step)
+            {
+                double r = prevNaturalMono[i];
+                var b = (pos + i) * channels;
+                double sum = 0;
+                for (var c = 0; c < channels; c++) sum += inBuf[b + c];
+                double x = sum * invCh;
+                dot += r * x;
+                energy += x * x;
+            }
+        }
+
+        if (energy <= 1e-12 || !double.IsFinite(dot) || !double.IsFinite(energy))
+            return float.NegativeInfinity;
+        return (float)(dot / Math.Sqrt(energy));
+    }
+
+    private void EnsureInput(int neededFrames)
+    {
+        if (inEof || inCount >= neededFrames) return;
+
+        var neededSamples = neededFrames * channels;
+        if (inBuf.Length < neededSamples)
+        {
+            var newLen = inBuf.Length;
+            while (newLen < neededSamples) newLen *= 2;
+            Array.Resize(ref inBuf, newLen);
+        }
+
+        while (!inEof && inCount < neededFrames)
+        {
+            var freeSamples = inBuf.Length - inCount * channels;
+            freeSamples -= freeSamples % channels;
+            if (freeSamples <= 0) break;
+
+            var toRead = Math.Min(freeSamples, Math.Max((neededFrames - inCount) * channels, hopFrames * channels));
+            toRead -= toRead % channels;
+            var read = source.Read(inBuf, inCount * channels, toRead);
+            var readFrames = read / channels;
+            if (readFrames <= 0)
+            {
+                inEof = true;
+                break;
+            }
+            inCount += readFrames;
+        }
+    }
+
+    private void CompactInput()
+    {
+        var desiredShift = (int)Math.Floor(nominalPos) - searchFrames;
+        if (desiredShift <= 0) return;
+        var shift = Math.Min(desiredShift, inCount);
+        if (shift <= 0) return;
+        DiscardInput(shift);
+        nominalPos -= shift;
+    }
+
+    private void DiscardInput(int frames)
+    {
+        if (frames <= 0) return;
+        if (frames >= inCount)
+        {
+            inCount = 0;
+            return;
+        }
+        var remaining = inCount - frames;
+        Array.Copy(inBuf, frames * channels, inBuf, 0, remaining * channels);
+        inCount = remaining;
+    }
+}
+
+/// Lightweight seekable local audio player backed by NAudio (supports .m4a and .wav)
+/// with pitch-preserving variable playback speed.
 public sealed class LocalAudioPlayer : IDisposable
 {
+    public static readonly float[] SupportedSpeeds = [0.75f, 1.0f, 1.25f, 1.5f, 2.0f];
+
     private readonly object gate = new();
     private WaveOutEvent? output;
     private AudioFileReader? reader;
+    private TimeStretchSampleProvider? stretcher;
     private string? loadedPath;
+    private float playbackRate = 1.0f;
 
     public event Action? StateChanged;
 
@@ -70,6 +592,44 @@ public sealed class LocalAudioPlayer : IDisposable
     public bool IsPlaying { get { lock (gate) return output?.PlaybackState == PlaybackState.Playing; } }
     public double PositionSeconds { get { lock (gate) return reader?.CurrentTime.TotalSeconds ?? 0; } }
     public double DurationSeconds { get { lock (gate) return reader?.TotalTime.TotalSeconds ?? 0; } }
+
+    public float PlaybackRate
+    {
+        get { lock (gate) return playbackRate; }
+        set
+        {
+            var clamped = TimeStretchSampleProvider.ClampRate(value);
+            bool changed;
+            lock (gate)
+            {
+                changed = MathF.Abs(playbackRate - clamped) > 1e-6f;
+                playbackRate = clamped;
+                if (stretcher != null) stretcher.Rate = clamped;
+            }
+            if (changed) StateChanged?.Invoke();
+        }
+    }
+
+    /// Binary-searches sorted transcript line timestamps and returns the highest index where
+    /// `lineTimes[i] <= positionSeconds + 0.05` (-1 when empty, 0 when before the first line).
+    public static int FindLineIndexAtTime(IReadOnlyList<double> lineTimes, double positionSeconds)
+    {
+        if (lineTimes == null || lineTimes.Count == 0) return -1;
+        if (double.IsNaN(positionSeconds)) return 0;
+
+        var target = positionSeconds + 0.05;
+        if (target < lineTimes[0]) return 0;
+
+        var lo = 0;
+        var hi = lineTimes.Count - 1;
+        while (lo < hi)
+        {
+            var mid = lo + (int)(((uint)(hi - lo) + 1) >> 1);
+            if (lineTimes[mid] <= target) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
 
     public bool Load(string path)
     {
@@ -83,10 +643,15 @@ public sealed class LocalAudioPlayer : IDisposable
         if (!File.Exists(path)) return false;
 
         AudioFileReader? newReader = null;
+        TimeStretchSampleProvider? newStretcher = null;
         WaveOutEvent? newOutput = null;
         try
         {
+            float initialRate;
+            lock (gate) initialRate = playbackRate;
+
             newReader = new AudioFileReader(path);
+            newStretcher = new TimeStretchSampleProvider(newReader, initialRate);
             newOutput = new WaveOutEvent();
             var localOutput = newOutput;
             newOutput.PlaybackStopped += (_, _) =>
@@ -95,14 +660,17 @@ public sealed class LocalAudioPlayer : IDisposable
                 lock (gate) active = ReferenceEquals(output, localOutput);
                 if (active) StateChanged?.Invoke();
             };
-            newOutput.Init(newReader);
+            newOutput.Init(newStretcher.ToWaveProvider());
 
             lock (gate)
             {
+                newStretcher.Rate = playbackRate;
                 reader = newReader;
+                stretcher = newStretcher;
                 output = newOutput;
                 loadedPath = path;
                 newReader = null;
+                newStretcher = null;
                 newOutput = null;
             }
             StateChanged?.Invoke();
@@ -127,12 +695,27 @@ public sealed class LocalAudioPlayer : IDisposable
 
     public void Seek(double seconds)
     {
+        if (double.IsNaN(seconds)) return;
+        bool sought;
         lock (gate)
         {
             if (reader == null) return;
-            var clamped = Math.Clamp(seconds, 0, Math.Max(0, reader.TotalTime.TotalSeconds - 0.05));
-            reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+            var targetReader = reader;
+            var clamped = Math.Clamp(seconds, 0, Math.Max(0, targetReader.TotalTime.TotalSeconds - 0.05));
+            var targetTime = TimeSpan.FromSeconds(clamped);
+            if (stretcher != null)
+                stretcher.ResetWith(() => targetReader.CurrentTime = targetTime);
+            else
+                targetReader.CurrentTime = targetTime;
+            sought = true;
         }
+        if (sought) StateChanged?.Invoke();
+    }
+
+    public void Skip(double deltaSeconds)
+    {
+        if (double.IsNaN(deltaSeconds)) return;
+        Seek(PositionSeconds + deltaSeconds);
     }
 
     public void Play()
@@ -141,8 +724,15 @@ public sealed class LocalAudioPlayer : IDisposable
         lock (gate)
         {
             if (output == null || reader == null) return;
-            if (reader.CurrentTime >= reader.TotalTime - TimeSpan.FromMilliseconds(150))
-                reader.CurrentTime = TimeSpan.Zero;
+            var targetReader = reader;
+            if (targetReader.CurrentTime >= targetReader.TotalTime - TimeSpan.FromMilliseconds(50)
+                || (output.PlaybackState == PlaybackState.Stopped && stretcher?.IsEndOfStream == true))
+            {
+                if (stretcher != null)
+                    stretcher.ResetWith(() => targetReader.CurrentTime = TimeSpan.Zero);
+                else
+                    targetReader.CurrentTime = TimeSpan.Zero;
+            }
             output.Play();
             started = true;
         }
@@ -176,6 +766,7 @@ public sealed class LocalAudioPlayer : IDisposable
             oldOutput = output;
             oldReader = reader;
             output = null;
+            stretcher = null;
             reader = null;
         }
         try { oldOutput?.Stop(); } catch { }

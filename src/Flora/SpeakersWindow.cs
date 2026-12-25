@@ -2,6 +2,7 @@ using Flora.Localization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace Flora.App;
 
@@ -9,9 +10,14 @@ namespace Flora.App;
 public sealed class SpeakersWindow : Window
 {
     public string SessionId { get; }
+    private const double PreviewMaxSeconds = 6.0;
     private readonly TextBox search;
     private readonly StackPanel list = new();
-    private sealed class SpeakerRow(int voice, Grid view, TextBox name, TextBlock label, TextBlock badge, Button remember, Button review, Button reject)
+    private readonly LocalAudioPlayer previewPlayer = new();
+    private readonly DispatcherTimer previewStopTimer;
+    private readonly Action? onPreviewStarting;
+    private int? previewingVoice;
+    private sealed class SpeakerRow(int voice, Grid view, TextBox name, TextBlock label, TextBlock badge, Button preview, Button remember, Button review, Button reject)
     {
         public int Voice = voice;
         public int Number;
@@ -19,10 +25,12 @@ public sealed class SpeakersWindow : Window
         public TextBox Name = name;
         public TextBlock Label = label;
         public TextBlock Badge = badge;
+        public Button Preview = preview;
         public Button Remember = remember;
         public Button Review = review;
         public Button Reject = reject;
         public VoiceGuess? Guess;
+        public TranscriptLine? PreviewLine;
         public string? Pending;
         public string Saved = name.Text;
     }
@@ -39,14 +47,15 @@ public sealed class SpeakersWindow : Window
     private bool closed;
     private readonly TextBlock empty;
 
-    public SpeakersWindow(AppModel model, string sessionId)
+    public SpeakersWindow(AppModel model, string sessionId, Action? onPreviewStarting = null)
     {
         SessionId = sessionId;
         this.model = model;
+        this.onPreviewStarting = onPreviewStarting;
         // As tall as its people (two voices shouldn't sit over an empty page), scrolling past 70 % of the screen.
-        Width = 600;
+        Width = 640;
         SizeToContent = SizeToContent.Height;
-        MinWidth = 460;
+        MinWidth = 500;
         MinHeight = 240;
         MaxHeight = SystemParameters.WorkArea.Height * .7;
         Background = Theme.Surface;
@@ -109,16 +118,55 @@ public sealed class SpeakersWindow : Window
         list.Children.Add(empty);
         root.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = root;
+        previewStopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(PreviewMaxSeconds) };
+        previewStopTimer.Tick += (_, _) => StopPreview();
+        previewPlayer.StateChanged += OnPreviewStateChanged;
         RefreshSpeakers();
         model.Store.Changed += StoreChanged;
         model.Voices.Changed += StoreChanged;
+        model.StateChanged += ModelStateChanged;
         PropertyChangedEventManager.AddHandler(L.Instance, LanguageChanged, "Item[]");
         Closing += (_, _) => { foreach (var row in rows.Values.ToList()) Save(row); };
-        Closed += (_, _) => { closed = true; model.Store.Changed -= StoreChanged; model.Voices.Changed -= StoreChanged; };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            previewStopTimer.Stop();
+            previewPlayer.StateChanged -= OnPreviewStateChanged;
+            previewPlayer.Unload();
+            previewPlayer.Dispose();
+            model.Store.Changed -= StoreChanged;
+            model.Voices.Changed -= StoreChanged;
+            model.StateChanged -= ModelStateChanged;
+            PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
+        };
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
     }
 
     private void StoreChanged() => Dispatcher.BeginInvoke(new Action(() => { if (!closed) RefreshSpeakers(); }));
+
+    private void ModelStateChanged() => Dispatcher.BeginInvoke(new Action(() =>
+    {
+        if (closed) return;
+        if (model.IsListening)
+        {
+            previewStopTimer.Stop();
+            previewingVoice = null;
+            previewPlayer.Unload();
+        }
+        RefreshSpeakers();
+    }));
+
+    private void OnPreviewStateChanged() => Dispatcher.BeginInvoke(new Action(() =>
+    {
+        if (closed) return;
+        if (!previewPlayer.IsPlaying)
+        {
+            previewStopTimer.Stop();
+            previewingVoice = null;
+            if (previewPlayer.IsLoaded) previewPlayer.Unload();
+        }
+        UpdateAllPreviewButtons();
+    }));
 
     private void LanguageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => RefreshSpeakers();
 
@@ -135,10 +183,18 @@ public sealed class SpeakersWindow : Window
         var voices = SpeakerLabels.VoiceNumbers(session);
         var names = SpeakerLabels.Names(session);
         var suggestions = VoiceSuggestions.For(session, model.Voices);
+        var hasAudio = AudioArchive.FindAudioFile(model.Store.SessionFolder(SessionId)) != null;
+        if (!hasAudio || model.IsListening)
+        {
+            previewStopTimer.Stop();
+            previewingVoice = null;
+            previewPlayer.Unload();
+        }
         clearPrints.Visibility = session.EndedAt != null && session.VoiceVectors is { Count: > 0 }
             ? Visibility.Visible : Visibility.Collapsed;
         foreach (var voice in rows.Keys.Where(v => !voices.ContainsKey(v)).ToList())
         {
+            if (previewingVoice == voice) StopPreview();
             list.Children.Remove(rows[voice].View);
             rows.Remove(voice);
         }
@@ -160,6 +216,9 @@ public sealed class SpeakersWindow : Window
             row.Guess = session.VoiceNames?.ContainsKey(voice.ToString()) == true ? null :
                 session.VoiceGuesses?.GetValueOrDefault(voice.ToString());
             row.Name.ToolTip = row.Guess?.Evidence;
+            row.PreviewLine = SelectPreviewLine(session.Lines, voice);
+            if (previewingVoice == voice && row.PreviewLine == null) StopPreview();
+            UpdatePreviewButton(row, hasAudio);
             UpdateRememberButton(row);
             row.Pending = row.Guess?.Name ?? suggestions.GetValueOrDefault(voice);
             row.Reject.Visibility = row.Pending != null ? Visibility.Visible : Visibility.Collapsed;
@@ -189,6 +248,7 @@ public sealed class SpeakersWindow : Window
         view.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
         view.ColumnDefinitions.Add(new ColumnDefinition());
         view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var badge = new TextBlock { Foreground = System.Windows.Media.Brushes.White,
             FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         view.Children.Add(new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15),
@@ -202,6 +262,17 @@ public sealed class SpeakersWindow : Window
         }, ("Tag", () => L.T("起个名字")));
         Grid.SetColumn(name, 2);
         view.Children.Add(name);
+        var preview = new Button
+        {
+            Style = (Style)FindResource("Btn"),
+            FontSize = 12,
+            Margin = new Thickness(8, 0, 0, 0),
+            Padding = new Thickness(10, 5, 10, 5),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        Grid.SetColumn(preview, 3);
+        view.Children.Add(preview);
         var remember = new Button
         {
             Style = (Style)FindResource("Btn"),
@@ -211,7 +282,7 @@ public sealed class SpeakersWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = L.T("仅存声纹特征向量，不保留录音；跨会议自动认出老面孔"),
         };
-        Grid.SetColumn(remember, 3);
+        Grid.SetColumn(remember, 4);
         view.Children.Add(remember);
         var review = new Button
         {
@@ -228,9 +299,10 @@ public sealed class SpeakersWindow : Window
         choices.Children.Add(reject);
         Grid.SetRow(choices, 1);
         Grid.SetColumn(choices, 1);
-        Grid.SetColumnSpan(choices, 3);
+        Grid.SetColumnSpan(choices, 4);
         view.Children.Add(choices);
-        var row = new SpeakerRow(voice, view, name, label, badge, remember, review, reject);
+        var row = new SpeakerRow(voice, view, name, label, badge, preview, remember, review, reject);
+        preview.Click += (_, _) => TogglePreview(row);
         void Review(bool accept)
         {
             if (row.Name.Text.Trim() != row.Saved || row.Guess is { } old && row.Saved != old.Name)
@@ -275,6 +347,182 @@ public sealed class SpeakersWindow : Window
             else model.Say(L.T("本场姓名已确认，声纹未保存。"));
         };
         return row;
+    }
+
+    private void UpdatePreviewButton(SpeakerRow row, bool hasAudio)
+    {
+        var canPreview = hasAudio && !model.IsListening && row.PreviewLine != null;
+        row.Preview.Visibility = canPreview ? Visibility.Visible : Visibility.Collapsed;
+        if (!canPreview) return;
+
+        var isPlayingThis = previewingVoice == row.Voice && previewPlayer.IsPlaying;
+        row.Preview.Content = isPlayingThis ? L.T("⏹ 停止") : L.T("▶ 试听");
+        row.Preview.Foreground = isPlayingThis ? Theme.Primary : Theme.Ink;
+        if (isPlayingThis)
+        {
+            row.Preview.ToolTip = L.T("停止试听");
+        }
+        else
+        {
+            var line = row.PreviewLine!;
+            var snippet = line.Src.Trim();
+            if (snippet.Length > 28) snippet = snippet[..28] + "…";
+            row.Preview.ToolTip = L.F("试听原声（{0}）：“{1}”", TranscriptExport.Clock(line.T), snippet);
+        }
+    }
+
+    private void UpdateAllPreviewButtons()
+    {
+        var hasAudio = AudioArchive.FindAudioFile(model.Store.SessionFolder(SessionId)) != null;
+        foreach (var row in rows.Values)
+            UpdatePreviewButton(row, hasAudio);
+    }
+
+    private void TogglePreview(SpeakerRow row)
+    {
+        if (closed) return;
+        if (previewingVoice == row.Voice && previewPlayer.IsPlaying)
+        {
+            StopPreview();
+            return;
+        }
+
+        if (model.IsListening)
+        {
+            StopPreview();
+            return;
+        }
+
+        var audioPath = AudioArchive.FindAudioFile(model.Store.SessionFolder(SessionId));
+        var session = model.Store.Snapshot(SessionId);
+        var line = session == null ? null : SelectPreviewLine(session.Lines, row.Voice);
+        row.PreviewLine = line;
+        if (audioPath == null || line == null)
+        {
+            StopPreview();
+            return;
+        }
+
+        previewStopTimer.Stop();
+        try
+        {
+            onPreviewStarting?.Invoke();
+
+            if (!previewPlayer.Load(audioPath))
+            {
+                previewingVoice = null;
+                previewPlayer.Unload();
+                model.Say(L.T("录音暂时无法播放，请检查文件和输出设备。"));
+                UpdateAllPreviewButtons();
+                return;
+            }
+
+            var start = Math.Max(0, line.T);
+            if (previewPlayer.DurationSeconds > 0 && start >= previewPlayer.DurationSeconds)
+            {
+                StopPreview();
+                model.Say(L.T("此处没有对应录音。"));
+                return;
+            }
+
+            previewingVoice = row.Voice;
+            previewPlayer.PlayFrom(audioPath, start);
+            if (previewPlayer.IsPlaying)
+            {
+                previewStopTimer.Interval = TimeSpan.FromSeconds(PreviewMaxSeconds);
+                previewStopTimer.Start();
+            }
+            else
+            {
+                previewingVoice = null;
+                previewPlayer.Unload();
+                model.Say(L.T("录音暂时无法播放，请检查文件和输出设备。"));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"audio: speaker preview failed ({ex.GetType().Name})");
+            previewStopTimer.Stop();
+            previewingVoice = null;
+            previewPlayer.Unload();
+            model.Say(L.T("录音暂时无法播放，请检查文件和输出设备。"));
+        }
+        UpdateAllPreviewButtons();
+    }
+
+    private void StopPreview()
+    {
+        previewStopTimer.Stop();
+        previewingVoice = null;
+        previewPlayer.Unload();
+        UpdateAllPreviewButtons();
+    }
+
+    /// Picks a representative transcript line for a speaker preview: prefers 8–40 char lines with
+    /// no overlap from other speakers, falling back to the speaker's first line.
+    internal static TranscriptLine? SelectPreviewLine(IReadOnlyList<TranscriptLine> lines, int voice)
+    {
+        TranscriptLine? fallback = null;
+        TranscriptLine? best = null;
+        var bestTier = int.MaxValue;
+        var bestLenDist = int.MaxValue;
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (line.Speaker != "them" || line.Voice != voice) continue;
+            fallback ??= line;
+
+            var trimmed = line.Src.Trim();
+            var len = trimmed.Length;
+            if (len == 0) continue;
+
+            var idealLen = len is >= 8 and <= 40;
+            var nonOverlap = !HasSpeakerOverlap(lines, i, line, voice);
+            var substantive = SpeakerLabels.Substantive(trimmed);
+
+            var tier = (idealLen, nonOverlap, substantive) switch
+            {
+                (true, true, _) => 0,
+                (true, false, _) => 1,
+                (false, true, true) => 2,
+                (false, true, false) => 3,
+                _ => 4,
+            };
+
+            var lenDist = Math.Abs(len - 20);
+            if (tier < bestTier || (tier == bestTier && lenDist < bestLenDist))
+            {
+                bestTier = tier;
+                bestLenDist = lenDist;
+                best = line;
+            }
+        }
+
+        return best ?? fallback;
+    }
+
+    private static bool HasSpeakerOverlap(IReadOnlyList<TranscriptLine> lines, int index, TranscriptLine candidate, int voice)
+    {
+        var cStart = candidate.T;
+        var cEnd = EstimateLineEnd(candidate);
+        for (var j = 0; j < lines.Count; j++)
+        {
+            if (j == index) continue;
+            var other = lines[j];
+            if (other.Speaker == "them" && other.Voice == voice) continue;
+            var oStart = other.T;
+            var oEnd = EstimateLineEnd(other);
+            if (oStart < cEnd && oEnd > cStart) return true;
+        }
+        return false;
+    }
+
+    private static double EstimateLineEnd(TranscriptLine line)
+    {
+        if (line.End is { } end && double.IsFinite(end) && end > line.T) return end;
+        var len = line.Src.Trim().Length;
+        return line.T + Math.Clamp(len * 0.18, 1.0, 5.5);
     }
 
     private void UpdateRememberButton(SpeakerRow row)
