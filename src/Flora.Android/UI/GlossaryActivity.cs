@@ -267,9 +267,7 @@ public sealed class GlossaryActivity : AppCompatActivity
         var tryContainer = FindViewById<View>(Resource.Id.glossaryTryContainer);
         if (root == null) return;
 
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new GlossaryInsetsListener(
-            topBar, coordinator, tryContainer));
-        ViewCompat.RequestApplyInsets(root);
+        Flora.App.Platform.EdgeToEdgeHelper.Apply(root, topBar, coordinator, tryContainer, handleIme: true);
     }
 
     private void ConfigureStatusBar() => AndroidTheme.ApplyStatusBar(this);
@@ -1542,43 +1540,6 @@ public sealed class GlossaryActivity : AppCompatActivity
         {
             if (result is ActivityResult activityResult)
                 owner.HandleOpenDocumentResult(activityResult);
-        }
-    }
-
-    private sealed class GlossaryInsetsListener(
-        View? topBar,
-        View? coordinator,
-        View? tryContainer)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        private readonly int topPadLeft = topBar?.PaddingLeft ?? 0;
-        private readonly int topPadTop = topBar?.PaddingTop ?? 0;
-        private readonly int topPadRight = topBar?.PaddingRight ?? 0;
-        private readonly int topPadBottom = topBar?.PaddingBottom ?? 0;
-
-        private readonly int coordPadLeft = coordinator?.PaddingLeft ?? 0;
-        private readonly int coordPadTop = coordinator?.PaddingTop ?? 0;
-        private readonly int coordPadRight = coordinator?.PaddingRight ?? 0;
-        private readonly int coordPadBottom = coordinator?.PaddingBottom ?? 0;
-
-        private readonly int tryPadLeft = tryContainer?.PaddingLeft ?? 0;
-        private readonly int tryPadTop = tryContainer?.PaddingTop ?? 0;
-        private readonly int tryPadRight = tryContainer?.PaddingRight ?? 0;
-        private readonly int tryPadBottom = tryContainer?.PaddingBottom ?? 0;
-
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets == null) return insets;
-            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
-            var ime = insets.GetInsets(WindowInsetsCompat.Type.Ime());
-            if (bars == null) return insets;
-
-            topBar?.SetPadding(topPadLeft + bars.Left, topPadTop + bars.Top, topPadRight + bars.Right, topPadBottom);
-            coordinator?.SetPadding(coordPadLeft + bars.Left, coordPadTop, coordPadRight + bars.Right, coordPadBottom);
-
-            var bottomInset = Math.Max(bars.Bottom, ime?.Bottom ?? 0);
-            tryContainer?.SetPadding(tryPadLeft + bars.Left, tryPadTop, tryPadRight + bars.Right, tryPadBottom + bottomInset);
-            return insets;
         }
     }
 }

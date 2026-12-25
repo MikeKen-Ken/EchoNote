@@ -64,7 +64,8 @@
 
     <activity android:name="app.echonote.mobile.UI.PocketActivity"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
-        android:exported="false" android:theme="@style/Theme.Flora" />
+        android:exported="false" android:theme="@style/Theme.Flora"
+        android:windowSoftInputMode="adjustResize" />
     <service android:name="app.echonote.mobile.Platform.PocketJobService"
         android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name="app.echonote.mobile.Platform.PocketRecorder"

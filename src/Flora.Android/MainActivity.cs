@@ -71,6 +71,8 @@ public sealed class MainActivity : AppCompatActivity
     private static bool startupUpdateChecked;
     private bool startupUpdateCheckInFlight;
 
+    internal int LiveBottomInset { get; private set; }
+
     private AndroidAppModel Model => FloraApplication.CurrentModel;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -432,6 +434,20 @@ public sealed class MainActivity : AppCompatActivity
         }
     }
 
+    internal void OpenRecordsFromLive()
+    {
+        if (IsDestroyed || IsFinishing || SupportFragmentManager.IsDestroyed || SupportFragmentManager.IsStateSaved)
+            return;
+
+        SelectTab(Resource.Id.nav_records);
+        if (currentTabId != Resource.Id.nav_records)
+        {
+            currentTabId = Resource.Id.nav_records;
+            ShowTab(Resource.Id.nav_records);
+            CoordinateChrome();
+        }
+    }
+
     protected override void OnResume()
     {
         base.OnResume();
@@ -588,6 +604,8 @@ public sealed class MainActivity : AppCompatActivity
         var isDark = AndroidTheme.IsDark(this);
         if (topBar != null) topBar.Visibility = darkLiveChrome ? ViewStates.Gone : ViewStates.Visible;
         if (topBarDivider != null) topBarDivider.Visibility = darkLiveChrome ? ViewStates.Gone : ViewStates.Visible;
+        if (bottomNav != null) bottomNav.Visibility = darkLiveChrome ? ViewStates.Gone : ViewStates.Visible;
+        if (bottomNavDivider != null) bottomNavDivider.Visibility = darkLiveChrome ? ViewStates.Gone : ViewStates.Visible;
 
         var topBg = AndroidTheme.ArgbColorOf(this, darkLiveChrome ? Resource.Color.flora_night : Resource.Color.flora_ground);
         rootLayout?.SetBackgroundColor(topBg);
@@ -655,6 +673,14 @@ public sealed class MainActivity : AppCompatActivity
         }
     }
 
+    private void DispatchLiveBottomInset(int bottomPx)
+    {
+        LiveBottomInset = bottomPx;
+        if (IsDestroyed || IsFinishing || SupportFragmentManager.IsDestroyed) return;
+        if (SupportFragmentManager.FindFragmentById(Resource.Id.tabContainer) is LiveFragment live)
+            live.ApplyBottomInset(bottomPx);
+    }
+
     private sealed class EdgeToEdgeInsetsListener(
         MainActivity owner,
         View? topBar,
@@ -679,7 +705,7 @@ public sealed class MainActivity : AppCompatActivity
         public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
         {
             if (insets == null) return insets;
-            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
+            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.DisplayCutout());
             if (bars == null) return insets;
 
             barLeft = bars.Left;
@@ -710,6 +736,8 @@ public sealed class MainActivity : AppCompatActivity
                 navBasePadTop,
                 navBasePadRight + barRight,
                 navBasePadBottom + barBottom);
+
+            owner.DispatchLiveBottomInset(darkLiveChrome ? barBottom : 0);
         }
     }
 }

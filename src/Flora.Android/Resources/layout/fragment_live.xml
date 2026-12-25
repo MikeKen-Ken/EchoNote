@@ -841,15 +841,16 @@
       android:orientation="vertical"
       android:visibility="gone">
 
-    <!-- Top bar -->
+    <!-- Layer 1: Compact status bar (Back + On-Air clock + Floating subtitles + Translate) -->
     <LinearLayout
         android:id="@+id/liveHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="8dp">
+        android:paddingStart="6dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp">
 
       <LinearLayout
           android:layout_width="match_parent"
@@ -857,13 +858,26 @@
           android:gravity="center_vertical"
           android:orientation="horizontal">
 
+        <ImageButton
+            android:id="@+id/liveBackToRecordsBtn"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="返回 · 记录"
+            android:minWidth="40dp"
+            android:minHeight="40dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="@color/flora_night_text" />
+
         <LinearLayout
             android:id="@+id/liveOnAirPill"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
+            android:paddingHorizontal="9dp">
 
           <View
               android:id="@+id/liveDot"
@@ -874,16 +888,17 @@
               android:id="@+id/liveStateText"
               android:layout_width="wrap_content"
               android:layout_height="wrap_content"
-              android:layout_marginStart="6dp"
+              android:layout_marginStart="5dp"
+              android:maxLines="1"
               android:text="收听中"
               android:textColor="@color/flora_night_text"
-              android:textSize="12.5sp"
+              android:textSize="12sp"
               android:textStyle="bold" />
 
           <View
               android:layout_width="1dp"
-              android:layout_height="11dp"
-              android:layout_marginHorizontal="8dp"
+              android:layout_height="10dp"
+              android:layout_marginHorizontal="6dp"
               android:background="@color/flora_night_border" />
 
           <TextView
@@ -891,134 +906,81 @@
               android:layout_width="wrap_content"
               android:layout_height="wrap_content"
               android:fontFeatureSettings="tnum"
+              android:maxLines="1"
               android:text="00:00"
               android:textColor="@color/flora_night_muted"
-              android:textSize="12.5sp" />
+              android:textSize="12sp" />
         </LinearLayout>
 
-        <View
+        <HorizontalScrollView
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/livePauseBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="8dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="13dp"
-            android:paddingVertical="0dp"
-            android:text="暂停"
-            android:textColor="@color/flora_night_text"
-            android:textSize="12.5sp"
-            android:textStyle="bold"
-            app:backgroundTint="@color/flora_night_raised"
-            app:cornerRadius="17dp"
-            app:strokeColor="@color/flora_night_border"
-            app:strokeWidth="1dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/liveStopBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="0dp"
-            android:text="结束"
-            android:textColor="@color/flora_danger"
-            android:textSize="12.5sp"
-            android:textStyle="bold"
-            app:backgroundTint="@color/flora_danger_bg"
-            app:cornerRadius="17dp"
-            app:strokeColor="@color/flora_danger_border"
-            app:strokeWidth="1dp" />
-      </LinearLayout>
-
-      <!-- Quick live controls: mic mute, floating subtitles toggle, translation switch -->
-      <HorizontalScrollView
-          android:layout_width="match_parent"
-          android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
-          android:overScrollMode="never"
-          android:scrollbars="none">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-          <TextView
-              android:id="@+id/liveMicBtn"
-              android:layout_width="wrap_content"
-              android:layout_height="32dp"
-              android:layout_marginEnd="8dp"
-              android:clickable="true"
-              android:focusable="true"
-              android:gravity="center_vertical"
-              android:paddingHorizontal="12dp"
-              android:text="闭麦"
-              android:textColor="@color/flora_night_text"
-              android:textSize="12.5sp"
-              android:textStyle="bold" />
-
-          <TextView
-              android:id="@+id/liveOverlayBtn"
-              android:layout_width="wrap_content"
-              android:layout_height="32dp"
-              android:layout_marginEnd="8dp"
-              android:clickable="true"
-              android:focusable="true"
-              android:gravity="center_vertical"
-              android:paddingHorizontal="12dp"
-              android:text="悬浮字幕"
-              android:textColor="@color/flora_night_text"
-              android:textSize="12.5sp"
-              android:textStyle="bold" />
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:scrollbars="none">
 
           <LinearLayout
-              android:id="@+id/liveTranslatePill"
               android:layout_width="wrap_content"
-              android:layout_height="32dp"
-              android:clickable="true"
-              android:focusable="true"
-              android:gravity="center_vertical"
-              android:orientation="horizontal"
-              android:paddingStart="11dp"
-              android:paddingEnd="7dp">
+              android:layout_height="wrap_content"
+              android:gravity="end|center_vertical"
+              android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/liveTranslateLabel"
+                android:id="@+id/liveOverlayBtn"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="7dp"
-                android:text="翻译"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingHorizontal="9dp"
+                android:text="悬浮字幕"
                 android:textColor="@color/flora_night_text"
-                android:textSize="12.5sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/liveTranslateSwitch"
-                style="@style/Widget.Flora.Switch.DarkCompact"
+            <LinearLayout
+                android:id="@+id/liveTranslatePill"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
-          </LinearLayout>
-        </LinearLayout>
-      </HorizontalScrollView>
+                android:layout_height="32dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="9dp"
+                android:paddingEnd="5dp">
 
-      <!-- Mic-silenced warning badge -->
+              <TextView
+                  android:id="@+id/liveTranslateLabel"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_marginEnd="5dp"
+                  android:maxLines="1"
+                  android:text="翻译"
+                  android:textColor="@color/flora_night_text"
+                  android:textSize="12sp"
+                  android:textStyle="bold" />
+
+              <com.google.android.material.materialswitch.MaterialSwitch
+                  android:id="@+id/liveTranslateSwitch"
+                  style="@style/Widget.Flora.Switch.DarkCompact"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content" />
+            </LinearLayout>
+          </LinearLayout>
+        </HorizontalScrollView>
+      </LinearLayout>
+
+      <!-- Conditional mic-silenced warning badge -->
       <LinearLayout
           android:id="@+id/liveMicSilencedBadge"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
-          android:layout_marginTop="8dp"
+          android:layout_marginStart="6dp"
+          android:layout_marginTop="6dp"
           android:gravity="center_vertical"
           android:orientation="horizontal"
           android:paddingHorizontal="10dp"
@@ -1043,13 +1005,13 @@
       </LinearLayout>
     </LinearLayout>
 
-    <!-- Non-blocking silence timeout banner -->
+    <!-- Conditional non-blocking silence timeout banner -->
     <LinearLayout
         android:id="@+id/liveEndBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="14dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginBottom="6dp"
         android:orientation="vertical"
         android:padding="12dp"
         android:visibility="gone">
@@ -1099,33 +1061,35 @@
       </LinearLayout>
     </LinearLayout>
 
-    <!-- Sub-tabs: 逐字稿 / 实时重点 / 纪要 -->
+    <!-- Layer 2: Sub-tabs (逐字稿 / 实时重点 / 纪要) + compact notes state -->
     <LinearLayout
+        android:id="@+id/liveSubTabRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp"
-        android:paddingBottom="8dp">
+        android:paddingHorizontal="12dp"
+        android:paddingBottom="6dp">
 
       <LinearLayout
           android:id="@+id/liveSubTabGroup"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:orientation="horizontal"
-          android:padding="3dp">
+          android:padding="2dp">
 
         <TextView
             android:id="@+id/liveTabLines"
             android:layout_width="0dp"
-            android:layout_weight="1"
-            android:minHeight="44dp"
-            android:gravity="center"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minHeight="40dp"
             android:paddingHorizontal="4dp"
-            android:paddingVertical="6dp"
+            android:paddingVertical="4dp"
             android:text="逐字稿"
             android:textColor="@color/flora_night_text"
             android:textSize="13sp"
@@ -1134,14 +1098,15 @@
         <TextView
             android:id="@+id/liveTabFocus"
             android:layout_width="0dp"
-            android:layout_weight="1"
-            android:minHeight="44dp"
-            android:gravity="center"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minHeight="40dp"
             android:paddingHorizontal="4dp"
-            android:paddingVertical="6dp"
+            android:paddingVertical="4dp"
             android:text="实时重点"
             android:textColor="@color/flora_night_muted"
             android:textSize="13sp"
@@ -1150,14 +1115,15 @@
         <TextView
             android:id="@+id/liveTabNotes"
             android:layout_width="0dp"
-            android:layout_weight="1"
-            android:minHeight="44dp"
-            android:gravity="center"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minHeight="40dp"
             android:paddingHorizontal="4dp"
-            android:paddingVertical="6dp"
+            android:paddingVertical="4dp"
             android:text="纪要"
             android:textColor="@color/flora_night_muted"
             android:textSize="13sp"
@@ -1165,81 +1131,16 @@
       </LinearLayout>
     </LinearLayout>
 
-    <androidx.constraintlayout.widget.ConstraintLayout
-        android:id="@+id/liveCaptureBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="12dp"
-        android:paddingBottom="4dp">
-
-      <TextView
-          android:id="@+id/liveSnapshotBtn"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          android:minHeight="48dp"
-          android:minWidth="48dp"
-          android:gravity="center"
-          android:clickable="true"
-          android:focusable="true"
-          android:paddingHorizontal="10dp"
-          android:textColor="@color/flora_night_text"
-          android:textSize="13sp" />
-
-      <TextView
-          android:id="@+id/liveVideoBtn"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          android:minHeight="48dp"
-          android:minWidth="48dp"
-          android:gravity="center"
-          android:clickable="true"
-          android:focusable="true"
-          android:paddingHorizontal="10dp"
-          android:textColor="@color/flora_night_text"
-          android:textSize="13sp" />
-
-      <TextView
-          android:id="@+id/liveGalleryBtn"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          android:minHeight="48dp"
-          android:minWidth="48dp"
-          android:gravity="center"
-          android:clickable="true"
-          android:focusable="true"
-          android:paddingHorizontal="10dp"
-          android:textColor="@color/flora_night_text"
-          android:textSize="13sp" />
-
-      <TextView
-          android:id="@+id/liveScratchpadBtn"
-          android:layout_width="wrap_content"
-          android:layout_height="wrap_content"
-          android:minHeight="48dp"
-          android:minWidth="48dp"
-          android:gravity="center"
-          android:clickable="true"
-          android:focusable="true"
-          android:paddingHorizontal="10dp"
-          android:textColor="@color/flora_night_text"
-          android:textSize="13sp" />
-
-      <androidx.constraintlayout.helper.widget.Flow
-          style="@style/FloraActionFlow"
-          app:flow_horizontalBias="0.5"
-          app:flow_horizontalGap="6dp"
-          app:flow_verticalGap="4dp"
-          app:constraint_referenced_ids="liveSnapshotBtn,liveVideoBtn,liveGalleryBtn,liveScratchpadBtn" />
-    </androidx.constraintlayout.widget.ConstraintLayout>
-
     <TextView
         android:id="@+id/liveNotesStateText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="14dp"
         android:gravity="center"
+        android:paddingHorizontal="14dp"
+        android:paddingBottom="4dp"
         android:textColor="@color/flora_night_muted"
-        android:textSize="12sp" />
+        android:textSize="11.5sp"
+        android:visibility="gone" />
 
     <!-- Main tab content -->
     <FrameLayout
@@ -1360,10 +1261,10 @@
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="12dp"
         android:layout_marginTop="4dp"
-        android:layout_marginBottom="10dp"
+        android:layout_marginBottom="6dp"
         android:orientation="vertical"
         android:paddingHorizontal="12dp"
-        android:paddingVertical="10dp"
+        android:paddingVertical="8dp"
         android:visibility="gone">
 
       <LinearLayout
@@ -1405,6 +1306,193 @@
           android:textColor="@color/flora_night_text_strong"
           android:textSize="15sp"
           android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- One-handed bottom thumb dock -->
+    <LinearLayout
+        android:id="@+id/liveBottomDock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/flora_night_raised"
+        android:orientation="vertical">
+
+      <View
+          android:id="@+id/liveBottomDockDivider"
+          android:layout_width="match_parent"
+          android:layout_height="1dp"
+          android:background="@color/flora_night_border" />
+
+      <!-- Compact quick capture row -->
+      <androidx.constraintlayout.widget.ConstraintLayout
+          android:id="@+id/liveCaptureBar"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:paddingHorizontal="12dp"
+          android:paddingTop="6dp"
+          android:paddingBottom="6dp">
+
+        <TextView
+            android:id="@+id/liveSnapshotBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="48dp"
+            android:minHeight="38dp"
+            android:paddingHorizontal="11dp"
+            android:text="拍照"
+            android:textColor="@color/flora_night_text"
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:id="@+id/liveVideoBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="48dp"
+            android:minHeight="38dp"
+            android:paddingHorizontal="11dp"
+            android:text="录像"
+            android:textColor="@color/flora_night_text"
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:id="@+id/liveGalleryBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="48dp"
+            android:minHeight="38dp"
+            android:paddingHorizontal="11dp"
+            android:text="相册"
+            android:textColor="@color/flora_night_text"
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:id="@+id/liveScratchpadBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="48dp"
+            android:minHeight="38dp"
+            android:paddingHorizontal="11dp"
+            android:text="随手记"
+            android:textColor="@color/flora_night_text"
+            android:textSize="12.5sp" />
+
+        <androidx.constraintlayout.helper.widget.Flow
+            style="@style/FloraActionFlow"
+            app:constraint_referenced_ids="liveSnapshotBtn,liveVideoBtn,liveGalleryBtn,liveScratchpadBtn"
+            app:flow_horizontalBias="0.5"
+            app:flow_horizontalGap="8dp"
+            app:flow_verticalGap="6dp" />
+      </androidx.constraintlayout.widget.ConstraintLayout>
+
+      <!-- Primary thumb-reach controls: Mic mute / Pause-Resume / Stop -->
+      <LinearLayout
+          android:id="@+id/livePrimaryControlsRow"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:baselineAligned="false"
+          android:gravity="center_vertical"
+          android:orientation="horizontal"
+          android:paddingHorizontal="12dp"
+          android:paddingTop="2dp"
+          android:paddingBottom="10dp">
+
+        <TextView
+            android:id="@+id/liveMicBtn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minHeight="46dp"
+            android:paddingHorizontal="10dp"
+            android:text="闭麦"
+            android:textColor="@color/flora_night_text"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/livePauseBtn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="46dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="0dp"
+            android:text="暂停"
+            android:textColor="@color/flora_night_text"
+            android:textSize="13.5sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/flora_night_pill"
+            app:cornerRadius="23dp"
+            app:strokeColor="@color/flora_night_border"
+            app:strokeWidth="1dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/liveStopBtn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="46dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="0dp"
+            android:text="结束"
+            android:textColor="@color/flora_danger"
+            android:textSize="13.5sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/flora_danger_bg"
+            app:cornerRadius="23dp"
+            app:strokeColor="@color/flora_danger_border"
+            app:strokeWidth="1dp" />
+
+        <TextView
+            android:id="@+id/liveMoreCaptureBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="44dp"
+            android:minHeight="44dp"
+            android:paddingHorizontal="12dp"
+            android:text="+ 添加"
+            android:textColor="@color/flora_night_text"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+      </LinearLayout>
     </LinearLayout>
   </LinearLayout>
 

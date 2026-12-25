@@ -28,6 +28,7 @@ namespace Flora.App.UI;
     Name = "app.echonote.mobile.UI.TodoCenterActivity",
     Exported = false,
     Theme = "@style/Theme.Flora",
+    WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation
         | ConfigChanges.ScreenSize
         | ConfigChanges.ScreenLayout
@@ -342,8 +343,8 @@ public sealed class TodoCenterActivity : AppCompatActivity
         scroll.AddView(listContainer);
         root.AddView(scroll);
 
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new InsetListener(topBar, Dp(10), scroll, Dp(12)));
         SetContentView(root);
+        Flora.App.Platform.EdgeToEdgeHelper.Apply(root, topBar, scroll, handleIme: true);
     }
 
     private void OnSearchTextChanged()
@@ -645,23 +646,5 @@ public sealed class TodoCenterActivity : AppCompatActivity
         var v = new View(this) { LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(1))) };
         v.SetBackgroundColor(new Color(ColorLine));
         return v;
-    }
-
-    private sealed class InsetListener(View topBar, int baseTopPad, View scroll, int baseBottomPad)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets != null)
-            {
-                var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
-                if (bars != null)
-                {
-                    topBar.SetPadding(topBar.PaddingLeft, baseTopPad + bars.Top, topBar.PaddingRight, topBar.PaddingBottom);
-                    scroll.SetPadding(scroll.PaddingLeft, scroll.PaddingTop, scroll.PaddingRight, baseBottomPad + bars.Bottom);
-                }
-            }
-            return insets;
-        }
     }
 }

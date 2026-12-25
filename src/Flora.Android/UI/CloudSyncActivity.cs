@@ -9,12 +9,12 @@ using Android.Text;
 using Android.Views;
 using Android.Widget;
 using AndroidX.AppCompat.App;
-using AndroidX.Core.View;
 using Google.Android.Material.Button;
 using Google.Android.Material.Card;
 using Google.Android.Material.Dialog;
 using Google.Android.Material.MaterialSwitch;
 using Flora.App.Core;
+using Flora.App.Platform;
 using Flora.Localization;
 using Flora.Sync;
 using ClipboardManager = Android.Content.ClipboardManager;
@@ -30,6 +30,7 @@ namespace Flora.App.UI;
     Name = "app.echonote.mobile.UI.CloudSyncActivity",
     Exported = false,
     Theme = "@style/Theme.Flora",
+    WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation
         | ConfigChanges.ScreenSize
         | ConfigChanges.ScreenLayout
@@ -91,6 +92,7 @@ public sealed class CloudSyncActivity : AppCompatActivity
     {
         base.OnCreate(savedInstanceState);
         BuildUi();
+        AndroidTheme.ApplyStatusBar(this);
         LoadFromSettings();
     }
 
@@ -162,7 +164,7 @@ public sealed class CloudSyncActivity : AppCompatActivity
             LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f),
         };
         scroll.SetClipToPadding(false);
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new InsetListener(topBar, Dp(10), scroll, Dp(12)));
+        scroll.SetPadding(0, 0, 0, Dp(12));
         var body = new LinearLayout(this)
         {
             Orientation = Orientation.Vertical,
@@ -376,6 +378,7 @@ public sealed class CloudSyncActivity : AppCompatActivity
         scroll.AddView(body);
         root.AddView(scroll);
         SetContentView(root);
+        EdgeToEdgeHelper.Apply(root, topBar, scroll, handleIme: true);
     }
 
     private (MaterialCardView Card, LinearLayout Content) MakeCard(float dp, string header)
@@ -1017,23 +1020,5 @@ public sealed class CloudSyncActivity : AppCompatActivity
 
         if (aiOk) _ = Model.Ai.Check();
         if (syncOk) _ = RunSyncAsync();
-    }
-
-    private sealed class InsetListener(View topBar, int baseTopPad, View scroll, int baseBottomPad)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets != null)
-            {
-                var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
-                if (bars != null)
-                {
-                    topBar.SetPadding(topBar.PaddingLeft, baseTopPad + bars.Top, topBar.PaddingRight, topBar.PaddingBottom);
-                    scroll.SetPadding(scroll.PaddingLeft, scroll.PaddingTop, scroll.PaddingRight, baseBottomPad + bars.Bottom);
-                }
-            }
-            return insets;
-        }
     }
 }

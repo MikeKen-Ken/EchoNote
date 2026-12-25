@@ -147,6 +147,72 @@ public sealed class MeetingForegroundService : Service
         }
     }
 
+    public static bool IsBackgroundTaskRunning
+    {
+        get
+        {
+            lock (stateGate)
+            {
+                return phase == ServicePhase.BackgroundTask || pendingJobs.Count > 0 || activeJob != null;
+            }
+        }
+    }
+
+    public static bool IsRecordingOrStarting
+    {
+        get
+        {
+            lock (stateGate)
+            {
+                return phase is ServicePhase.StartingRecording or ServicePhase.Recording;
+            }
+        }
+    }
+
+    public static string? ActiveBackgroundTaskTitle
+    {
+        get
+        {
+            lock (stateGate)
+            {
+                return activeJob?.Title ?? (pendingJobs.Count > 0 ? pendingJobs.Peek().Title : null);
+            }
+        }
+    }
+
+    public static void CancelBackgroundTasks(Context context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var appContext = context.ApplicationContext ?? context;
+        BackgroundJob? jobToCancel;
+        List<BackgroundJob> queued = [];
+        bool dispatchCancelIntent;
+        lock (stateGate)
+        {
+            jobToCancel = activeJob;
+            while (pendingJobs.Count > 0)
+                queued.Add(pendingJobs.Dequeue());
+            dispatchCancelIntent = activeInstance != null && phase == ServicePhase.BackgroundTask;
+        }
+        foreach (var q in queued)
+        {
+            q.DisposeCts();
+            q.InvokeOnCancelOnce();
+        }
+        jobToCancel?.RequestCancel();
+        if (!dispatchCancelIntent) return;
+        try
+        {
+            var intent = new Intent(appContext, typeof(MeetingForegroundService));
+            intent.SetAction(ActionCancelBackgroundTask);
+            appContext.StartService(intent);
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"fgs: CancelBackgroundTasks failed ({e.GetType().Name})");
+        }
+    }
+
     internal static void StartRecording(Context context, MeetingStart request)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -248,7 +314,7 @@ public sealed class MeetingForegroundService : Service
         }
     }
 
-    public static void RunBackgroundTask(
+    public static bool RunBackgroundTask(
         Context context,
         string title,
         Func<IProgress<double>, CancellationToken, Task> work,
@@ -261,36 +327,46 @@ public sealed class MeetingForegroundService : Service
         var jobTitle = string.IsNullOrWhiteSpace(title) ? L.T("正在处理…") : title;
         var job = new BackgroundJob(jobTitle, work, onCancel);
 
-        bool shouldStartService;
+        bool shouldStartService = false;
+        bool rejected = false;
         lock (stateGate)
         {
             if (phase is ServicePhase.StartingRecording or ServicePhase.Recording)
             {
-                Log.Debug("fgs: rejected background task while recording is active");
-                job.DisposeCts();
-                job.InvokeOnCancelOnce();
-                return;
-            }
-
-            pendingJobs.Enqueue(job);
-            if (phase == ServicePhase.Idle)
-            {
-                phase = ServicePhase.BackgroundTask;
-                shouldStartService = true;
+                rejected = true;
             }
             else
             {
-                shouldStartService = activeInstance == null;
+                pendingJobs.Enqueue(job);
+                if (phase == ServicePhase.Idle)
+                {
+                    phase = ServicePhase.BackgroundTask;
+                    shouldStartService = true;
+                }
+                else
+                {
+                    shouldStartService = activeInstance == null;
+                }
             }
         }
 
-        if (!shouldStartService) return;
+        if (rejected)
+        {
+            Log.Debug("fgs: rejected background task while recording is active");
+            job.DisposeCts();
+            job.InvokeOnCancelOnce();
+            Model.Say(L.T("会议录音进行中，无法同时导入音视频，请结束录音后重试"));
+            return false;
+        }
+
+        if (!shouldStartService) return true;
 
         try
         {
             var intent = new Intent(appContext, typeof(MeetingForegroundService));
             intent.SetAction(ActionRunBackgroundTask);
             ContextCompat.StartForegroundService(appContext, intent);
+            return true;
         }
         catch (Exception e)
         {
@@ -308,6 +384,7 @@ public sealed class MeetingForegroundService : Service
             job.DisposeCts();
             Log.Debug($"fgs: background task StartForegroundService failed ({e.GetType().Name})");
             job.InvokeOnCancelOnce();
+            return false;
         }
     }
 

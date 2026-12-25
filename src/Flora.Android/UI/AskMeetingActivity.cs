@@ -279,8 +279,8 @@ public sealed class AskMeetingActivity : AppCompatActivity
         dock.AddView(bar);
         root.AddView(dock);
 
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new InsetListener(topBar, Dp(10), dock, Dp(10)));
         SetContentView(root);
+        Flora.App.Platform.EdgeToEdgeHelper.Apply(root, topBar, chatScroll, dock, handleIme: true);
     }
 
     private LinearLayout BuildWelcomeHero(float dp)
@@ -845,23 +845,5 @@ public sealed class AskMeetingActivity : AppCompatActivity
         public TextView BodyText { get; } = bodyText;
         public TextView CopyHint { get; } = copyHint;
         public string CopyText { get; set; } = "";
-    }
-
-    private sealed class InsetListener(View topBar, int baseTopPad, View dock, int baseBottomPad)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets != null)
-            {
-                var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.Ime());
-                if (bars != null)
-                {
-                    topBar.SetPadding(topBar.PaddingLeft, baseTopPad + bars.Top, topBar.PaddingRight, topBar.PaddingBottom);
-                    dock.SetPadding(dock.PaddingLeft, dock.PaddingTop, dock.PaddingRight, baseBottomPad + bars.Bottom);
-                }
-            }
-            return insets;
-        }
     }
 }

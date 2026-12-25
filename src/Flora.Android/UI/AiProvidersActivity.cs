@@ -134,8 +134,7 @@ public sealed class AiProvidersActivity : AppCompatActivity
         var topBar = FindViewById<View>(Resource.Id.aiProvidersTopBar);
         if (root == null) return;
 
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new ProvidersInsetsListener(topBar, scrollView));
-        ViewCompat.RequestApplyInsets(root);
+        Flora.App.Platform.EdgeToEdgeHelper.Apply(root, topBar, scrollView, handleIme: true);
     }
 
     private void ConfigureStatusBar() => AndroidTheme.ApplyStatusBar(this);
@@ -1217,30 +1216,5 @@ public sealed class AiProvidersActivity : AppCompatActivity
     {
         if (IsDestroyed || IsFinishing || string.IsNullOrWhiteSpace(message)) return;
         Toast.MakeText(this, message, ToastLength.Short)?.Show();
-    }
-
-    private sealed class ProvidersInsetsListener(View? topBar, View? scroll)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        private readonly int topLeft = topBar?.PaddingLeft ?? 0;
-        private readonly int topTop = topBar?.PaddingTop ?? 0;
-        private readonly int topRight = topBar?.PaddingRight ?? 0;
-        private readonly int topBottom = topBar?.PaddingBottom ?? 0;
-
-        private readonly int scrollLeft = scroll?.PaddingLeft ?? 0;
-        private readonly int scrollTop = scroll?.PaddingTop ?? 0;
-        private readonly int scrollRight = scroll?.PaddingRight ?? 0;
-        private readonly int scrollBottom = scroll?.PaddingBottom ?? 0;
-
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets == null) return insets;
-            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
-            if (bars == null) return insets;
-
-            topBar?.SetPadding(topLeft + bars.Left, topTop + bars.Top, topRight + bars.Right, topBottom);
-            scroll?.SetPadding(scrollLeft + bars.Left, scrollTop, scrollRight + bars.Right, scrollBottom + bars.Bottom);
-            return insets;
-        }
     }
 }

@@ -885,46 +885,76 @@ public sealed class RecordsFragment : Fragment
         var filtered = new List<SessionCardItem>();
         foreach (var raw in allSessions)
         {
-            var session = Model.Store.Snapshot(raw.Id) ?? raw;
-            var archived = Model.Store.IsArchived(session.Id);
+            var archived = Model.Store.IsArchived(raw.Id);
             if (!MatchesScope(archived)) continue;
 
-            var groupId = Model.Store.GroupOf(session.Id);
+            var groupId = Model.Store.GroupOf(raw.Id);
             if (!MatchesGroup(groupId)) continue;
 
-            var localizedTitle = LocalizedDisplayTitle(session);
-            if (query.Length > 0
-                && !SessionSearch.Matches(session, query)
-                && !localizedTitle.Contains(query, StringComparison.OrdinalIgnoreCase))
+            SessionCardItem card;
+            var isLive = raw.Id == liveId;
+            var groupName = groupId != null && groupNames.TryGetValue(groupId, out var name) ? name : null;
+            var showCheck = mergeMode && !isLive;
+            var isChecked = showCheck && mergeCheckedIds.Contains(raw.Id);
+
+            if (query.Length == 0 && Model.Store.GetSummary(raw.Id) is { } summary)
             {
-                continue;
+                var localizedTitle = summary.Renamed && !string.IsNullOrWhiteSpace(summary.Title)
+                    ? summary.Title
+                    : (summary.DisplayTitle is { Length: > 0 } dt ? dt : LocalizedDisplayTitle(raw));
+                var localStart = summary.StartedAt.ToLocalTime();
+                var when = LocalizedWhen(localStart);
+                var clock = TranscriptExport.Clock(summary.Duration.TotalSeconds);
+                var countPart = summary.SpeakerCount > 0
+                    ? L.F("发言人 · {0} 人", summary.SpeakerCount)
+                    : L.F("{0} 句", summary.LineCount);
+                var meta = $"{when} · {clock} · {countPart}";
+                var preview = summary.Preview?.Trim() ?? "";
+                card = new SessionCardItem(
+                    summary.Id,
+                    localizedTitle,
+                    meta,
+                    preview,
+                    groupName,
+                    isLive,
+                    archived,
+                    L.Language,
+                    showCheck,
+                    isChecked);
+            }
+            else
+            {
+                var session = Model.Store.Snapshot(raw.Id) ?? raw;
+                var localizedTitle = LocalizedDisplayTitle(session);
+                if (query.Length > 0
+                    && !SessionSearch.Matches(session, query)
+                    && !localizedTitle.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                var localStart = session.StartedAt.ToLocalTime();
+                var when = LocalizedWhen(localStart);
+                var clock = TranscriptExport.Clock(session.Duration.TotalSeconds);
+                var speakerCount = SpeakerLabels.ShownCount(session.Lines);
+                var countPart = speakerCount > 0
+                    ? L.F("发言人 · {0} 人", speakerCount)
+                    : L.F("{0} 句", session.Lines.Count);
+                var meta = $"{when} · {clock} · {countPart}";
+                var preview = BuildPreviewText(session);
+                card = new SessionCardItem(
+                    session.Id,
+                    localizedTitle,
+                    meta,
+                    preview,
+                    groupName,
+                    isLive,
+                    archived,
+                    L.Language,
+                    showCheck,
+                    isChecked);
             }
 
-            var isLive = session.Id == liveId;
-            var groupName = groupId != null && groupNames.TryGetValue(groupId, out var name) ? name : null;
-            var localStart = session.StartedAt.ToLocalTime();
-            var when = LocalizedWhen(localStart);
-            var clock = TranscriptExport.Clock(session.Duration.TotalSeconds);
-            var speakerCount = SpeakerLabels.ShownCount(session.Lines);
-            var countPart = speakerCount > 0
-                ? L.F("发言人 · {0} 人", speakerCount)
-                : L.F("{0} 句", session.Lines.Count);
-            var meta = $"{when} · {clock} · {countPart}";
-            var preview = BuildPreviewText(session);
-
-            var showCheck = mergeMode && !isLive;
-            var isChecked = showCheck && mergeCheckedIds.Contains(session.Id);
-            filtered.Add(new SessionCardItem(
-                session.Id,
-                localizedTitle,
-                meta,
-                preview,
-                groupName,
-                isLive,
-                archived,
-                L.Language,
-                showCheck,
-                isChecked));
+            filtered.Add(card);
         }
 
         UpdateMergeBar();
@@ -1778,7 +1808,7 @@ public sealed class RecordsFragment : Fragment
         var ownedAfd = preopenedAfd;
         var ownedFd = preopenedFd;
         var model = Model;
-        MeetingForegroundService.RunBackgroundTask(
+        var accepted = MeetingForegroundService.RunBackgroundTask(
             appCtx,
             !string.IsNullOrWhiteSpace(bilibiliLinkText) ? L.T("导入 B 站视频") : L.T("导入音视频"),
             async (fgsProgress, fgsToken) =>
@@ -1952,6 +1982,13 @@ public sealed class RecordsFragment : Fragment
                 state.RequestCancel();
                 CompleteMediaImportOutcome(model, state, L.T("已取消导入"));
             });
+        if (!accepted)
+        {
+            DisposeAfdQuietly(Interlocked.Exchange(ref ownedAfd, null));
+            DisposeFdQuietly(Interlocked.Exchange(ref ownedFd, null));
+            state.DisposeCts();
+            CompleteMediaImportOutcome(model, state, null);
+        }
     }
 
     private Task<bool> ConfirmContinuePartiallyCachedAsync(
@@ -2058,13 +2095,13 @@ public sealed class RecordsFragment : Fragment
     private static void CompleteMediaImportOutcome(
         AndroidAppModel model,
         MediaImportState state,
-        string toastMessage)
+        string? toastMessage)
     {
         if (!state.TryMarkCompleted()) return;
         ClearActiveMediaImport(state);
         model.Ui(() =>
         {
-            model.Say(toastMessage);
+            if (!string.IsNullOrWhiteSpace(toastMessage)) model.Say(toastMessage);
             MediaImportUpdated?.Invoke();
         });
     }

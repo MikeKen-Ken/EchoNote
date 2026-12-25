@@ -7,6 +7,7 @@ using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Runtime;
+using Android.Text;
 using Android.Util;
 using Android.Views;
 using Android.Widget;
@@ -38,6 +39,7 @@ public sealed partial class LiveFragment : Fragment
     private const string KeyAskedRecordAudio = "asked_record_audio";
     private const string KeyAskedPostNotifications = "asked_post_notifications";
 
+    private int ColorNight => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_night);
     private int ColorNightRaised => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_night_raised);
     private int ColorNightPill => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_night_pill);
     private int ColorNightBorder => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_night_border);
@@ -110,6 +112,8 @@ public sealed partial class LiveFragment : Fragment
 
     // Active meeting views
     private View? activeView;
+    private View? liveHeader;
+    private ImageButton? liveBackToRecordsBtn;
     private LinearLayout? liveOnAirPill;
     private View? liveDot;
     private TextView? liveStateText;
@@ -128,11 +132,18 @@ public sealed partial class LiveFragment : Fragment
     private TextView? liveEndBannerText;
     private MaterialButton? liveKeepGoingBtn;
     private MaterialButton? liveEndNowBtn;
+    private View? liveSubTabRow;
     private LinearLayout? liveSubTabGroup;
     private TextView? liveTabLines;
     private TextView? liveTabNotes;
+    private LinearLayout? liveBottomDock;
+    private View? liveCaptureBar;
+    private LinearLayout? livePrimaryControlsRow;
+    private TextView? liveMoreCaptureBtn;
     private TextView? liveScratchpadBtn;
     private TextView? liveSnapshotBtn;
+    private TextView? liveVideoBtn;
+    private TextView? liveGalleryBtn;
     private TextView? liveNotesStateText;
     private View? liveLinesPane;
     private RecyclerView? liveLinesRecycler;
@@ -162,6 +173,13 @@ public sealed partial class LiveFragment : Fragment
     private bool autoFollow = true;
     private int linesScrollState = RecyclerView.ScrollStateIdle;
     private MeetingEndWatch.Pending? pendingEnd;
+    private int dockBasePadLeft;
+    private int dockBasePadTop;
+    private int dockBasePadRight;
+    private int dockBasePadBottom;
+    private int liveBottomInsetPx;
+    private bool compactLandscape;
+    private bool landscapeCaptureExpanded;
 
     public override void OnCreate(Bundle? savedInstanceState)
     {
@@ -196,6 +214,14 @@ public sealed partial class LiveFragment : Fragment
         StyleDrawables();
         SetupRecycler();
         WireEvents();
+        ApplyOrientationDensity();
+        ApplyBottomInset((Activity as MainActivity)?.LiveBottomInset ?? 0);
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        ApplyOrientationDensity(newConfig);
     }
 
     public override void OnStart()
@@ -207,6 +233,8 @@ public sealed partial class LiveFragment : Fragment
         // Navigation may have replaced the fragment while the service was loading the recognizer.
         startingMeeting = MeetingForegroundService.IsStartingRecording && !Model.IsListening;
         if (startingMeeting) ScheduleStartWatchdog();
+        ApplyOrientationDensity();
+        ApplyBottomInset((Activity as MainActivity)?.LiveBottomInset ?? 0);
         SubscribeEvents(true);
         SyncAll();
     }
@@ -314,6 +342,8 @@ public sealed partial class LiveFragment : Fragment
         readyPrivacyHint = null;
 
         activeView = null;
+        liveHeader = null;
+        liveBackToRecordsBtn = null;
         liveOnAirPill = null;
         liveDot = null;
         liveStateText = null;
@@ -332,13 +362,25 @@ public sealed partial class LiveFragment : Fragment
         liveEndBannerText = null;
         liveKeepGoingBtn = null;
         liveEndNowBtn = null;
+        liveSubTabRow = null;
         liveSubTabGroup = null;
         liveTabLines = null;
         liveTabNotes = null;
         liveTabFocus = null;
         liveFocusPane = null;
+        liveBottomDock = null;
+        liveCaptureBar = null;
+        livePrimaryControlsRow = null;
+        liveMoreCaptureBtn = null;
         liveScratchpadBtn = null;
         liveSnapshotBtn = null;
+        liveVideoBtn = null;
+        liveGalleryBtn = null;
+        dockBasePadLeft = 0;
+        dockBasePadTop = 0;
+        dockBasePadRight = 0;
+        dockBasePadBottom = 0;
+        liveBottomInsetPx = 0;
         liveNotesStateText = null;
         liveLinesPane = null;
         liveLinesRecycler = null;
@@ -359,7 +401,8 @@ public sealed partial class LiveFragment : Fragment
     public void RefreshLocalization()
     {
         if (!IsAdded || View == null) return;
-        View.FindViewById<MaterialButton>(Resource.Id.pocketAction)!.Text = L.T("录音与电脑转写");
+        if (View.FindViewById<MaterialButton>(Resource.Id.pocketAction) is { } pocketAction)
+            pocketAction.Text = L.T("录音与电脑转写");
         SyncAll();
     }
 
@@ -406,6 +449,8 @@ public sealed partial class LiveFragment : Fragment
         readyPrivacyHint = root.FindViewById<TextView>(Resource.Id.readyPrivacyHint);
 
         activeView = root.FindViewById<View>(Resource.Id.liveActiveView);
+        liveHeader = root.FindViewById<View>(Resource.Id.liveHeader);
+        liveBackToRecordsBtn = root.FindViewById<ImageButton>(Resource.Id.liveBackToRecordsBtn);
         liveOnAirPill = root.FindViewById<LinearLayout>(Resource.Id.liveOnAirPill);
         liveDot = root.FindViewById<View>(Resource.Id.liveDot);
         liveStateText = root.FindViewById<TextView>(Resource.Id.liveStateText);
@@ -424,6 +469,7 @@ public sealed partial class LiveFragment : Fragment
         liveEndBannerText = root.FindViewById<TextView>(Resource.Id.liveEndBannerText);
         liveKeepGoingBtn = root.FindViewById<MaterialButton>(Resource.Id.liveKeepGoingBtn);
         liveEndNowBtn = root.FindViewById<MaterialButton>(Resource.Id.liveEndNowBtn);
+        liveSubTabRow = root.FindViewById<View>(Resource.Id.liveSubTabRow);
         liveSubTabGroup = root.FindViewById<LinearLayout>(Resource.Id.liveSubTabGroup);
         liveTabLines = root.FindViewById<TextView>(Resource.Id.liveTabLines);
         liveTabFocus = root.FindViewById<TextView>(Resource.Id.liveTabFocus);
@@ -431,19 +477,21 @@ public sealed partial class LiveFragment : Fragment
         root.FindViewById<MaterialButton>(Resource.Id.liveFocusAction)!.Click += (_, _) => OnFocusAction();
         root.FindViewById<MaterialButton>(Resource.Id.liveFocusOff)!.Click += (_, _) => Model.DisableFocus();
         liveTabNotes = root.FindViewById<TextView>(Resource.Id.liveTabNotes);
+        liveBottomDock = root.FindViewById<LinearLayout>(Resource.Id.liveBottomDock);
+        if (liveBottomDock != null)
+        {
+            dockBasePadLeft = liveBottomDock.PaddingLeft;
+            dockBasePadTop = liveBottomDock.PaddingTop;
+            dockBasePadRight = liveBottomDock.PaddingRight;
+            dockBasePadBottom = liveBottomDock.PaddingBottom;
+        }
+        liveCaptureBar = root.FindViewById<View>(Resource.Id.liveCaptureBar);
+        livePrimaryControlsRow = root.FindViewById<LinearLayout>(Resource.Id.livePrimaryControlsRow);
+        liveMoreCaptureBtn = root.FindViewById<TextView>(Resource.Id.liveMoreCaptureBtn);
         liveScratchpadBtn = root.FindViewById<TextView>(Resource.Id.liveScratchpadBtn);
         liveSnapshotBtn = root.FindViewById<TextView>(Resource.Id.liveSnapshotBtn);
-        foreach (var (id, label, kind) in new[]
-        {
-            (Resource.Id.liveVideoBtn, "录像", "video"),
-            (Resource.Id.liveGalleryBtn, "相册", "gallery")
-        })
-        {
-            var button = root.FindViewById<TextView>(id)!;
-            button.Text = L.T(label);
-            button.Click += (_, _) => Capture(kind);
-            button.Background = MakeRounded(ColorNightRaised, 9 * Resources.DisplayMetrics!.Density);
-        }
+        liveVideoBtn = root.FindViewById<TextView>(Resource.Id.liveVideoBtn);
+        liveGalleryBtn = root.FindViewById<TextView>(Resource.Id.liveGalleryBtn);
         liveNotesStateText = root.FindViewById<TextView>(Resource.Id.liveNotesStateText);
         liveLinesPane = root.FindViewById<View>(Resource.Id.liveLinesPane);
         liveLinesRecycler = root.FindViewById<RecyclerView>(Resource.Id.liveLinesRecycler);
@@ -459,11 +507,12 @@ public sealed partial class LiveFragment : Fragment
 
     private void StyleDrawables()
     {
-        var dp = Resources.DisplayMetrics!.Density;
+        if (!IsAdded || Context == null) return;
+        var dp = Resources.DisplayMetrics?.Density ?? 1f;
 
         if (liveOnAirPill != null)
         {
-            var bg = MakeRounded(ColorNightRaised, 17 * dp);
+            var bg = MakeRounded(ColorNightRaised, 16 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(ColorNightBorder));
             liveOnAirPill.Background = bg;
         }
@@ -482,18 +531,17 @@ public sealed partial class LiveFragment : Fragment
             liveEndBanner.Background = bg;
         }
         if (liveSubTabGroup != null) liveSubTabGroup.Background = MakeRounded(ColorNightRaised, 10 * dp);
-        if (liveScratchpadBtn != null)
+        void StyleCaptureChip(TextView? chip)
         {
-            var bg = MakeRounded(ColorNightRaised, 9 * dp);
+            if (chip == null) return;
+            var bg = MakeRounded(ColorNight, 9 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(ColorNightBorder));
-            liveScratchpadBtn.Background = bg;
+            chip.Background = bg;
         }
-        if (liveSnapshotBtn != null)
-        {
-            var bg = MakeRounded(ColorNightRaised, 9 * dp);
-            bg.SetStroke((int)Math.Max(1, dp), new Color(ColorNightBorder));
-            liveSnapshotBtn.Background = bg;
-        }
+        StyleCaptureChip(liveSnapshotBtn);
+        StyleCaptureChip(liveVideoBtn);
+        StyleCaptureChip(liveGalleryBtn);
+        StyleCaptureChip(liveScratchpadBtn);
         if (liveDraftBar != null)
         {
             var bg = MakeRounded(ColorNightRaised, 12 * dp);
@@ -577,6 +625,9 @@ public sealed partial class LiveFragment : Fragment
         if (readyStartBtn != null)
             readyStartBtn.Click += (_, _) => OnStartClicked();
 
+        if (liveBackToRecordsBtn != null)
+            liveBackToRecordsBtn.Click += (_, _) => (Activity as MainActivity)?.OpenRecordsFromLive();
+
         if (liveTranslatePill != null)
             liveTranslatePill.Click += (_, _) => Model.SetTranslation(!Model.Settings.TranslationOn);
 
@@ -628,6 +679,146 @@ public sealed partial class LiveFragment : Fragment
 
         if (liveSnapshotBtn != null)
             liveSnapshotBtn.Click += (_, _) => Capture("photo");
+
+        if (liveVideoBtn != null)
+            liveVideoBtn.Click += (_, _) => Capture("video");
+
+        if (liveGalleryBtn != null)
+            liveGalleryBtn.Click += (_, _) => Capture("gallery");
+
+        if (liveMoreCaptureBtn != null)
+            liveMoreCaptureBtn.Click += (_, _) =>
+            {
+                landscapeCaptureExpanded = !landscapeCaptureExpanded;
+                RenderCaptureBarVisibility();
+            };
+    }
+
+    internal void ApplyBottomInset(int bottomPx)
+    {
+        liveBottomInsetPx = Math.Max(0, bottomPx);
+        ApplyBottomDockPadding();
+    }
+
+    private void ApplyBottomDockPadding()
+    {
+        liveBottomDock?.SetPadding(
+            dockBasePadLeft,
+            dockBasePadTop,
+            dockBasePadRight,
+            dockBasePadBottom + liveBottomInsetPx);
+    }
+
+    private void ApplyOrientationDensity(Configuration? config = null)
+    {
+        if (!IsAdded || Context == null || View == null) return;
+        config ??= Resources?.Configuration;
+        var dp = Resources?.DisplayMetrics?.Density ?? 1f;
+        int Dp(float value) => (int)Math.Round(value * dp);
+
+        var isCompact = config != null
+            && (config.Orientation == Android.Content.Res.Orientation.Landscape
+                || (config.ScreenHeightDp > 0 && config.ScreenHeightDp < 500));
+
+        if (!isCompact)
+            landscapeCaptureExpanded = false;
+        compactLandscape = isCompact;
+
+        liveHeader?.SetPadding(
+            Dp(6),
+            Dp(isCompact ? 2 : 6),
+            Dp(12),
+            Dp(isCompact ? 2 : 4));
+
+        liveSubTabRow?.SetPadding(
+            Dp(12),
+            0,
+            Dp(12),
+            Dp(isCompact ? 2 : 6));
+
+        var tabMinH = Dp(isCompact ? 32 : 40);
+        var tabPadV = Dp(isCompact ? 2 : 4);
+        foreach (var tab in new[] { liveTabLines, liveTabFocus, liveTabNotes })
+        {
+            if (tab == null) continue;
+            tab.SetMinHeight(tabMinH);
+            tab.SetMinimumHeight(tabMinH);
+            tab.SetPadding(Dp(4), tabPadV, Dp(4), tabPadV);
+        }
+
+        liveDraftBar?.SetPadding(
+            Dp(12),
+            Dp(isCompact ? 6 : 8),
+            Dp(12),
+            Dp(isCompact ? 6 : 8));
+
+        void ApplyDraftLineLimit(TextView? tv)
+        {
+            if (tv == null) return;
+            if (isCompact)
+            {
+                tv.SetMaxLines(1);
+                tv.Ellipsize = TextUtils.TruncateAt.End;
+            }
+            else
+            {
+                tv.SetMaxLines(int.MaxValue);
+                tv.Ellipsize = null;
+            }
+        }
+        ApplyDraftLineLimit(liveDraftSrc);
+        ApplyDraftLineLimit(liveDraftDst);
+
+        liveCaptureBar?.SetPadding(
+            Dp(12),
+            Dp(isCompact ? 4 : 6),
+            Dp(12),
+            Dp(isCompact ? 4 : 6));
+
+        livePrimaryControlsRow?.SetPadding(
+            Dp(12),
+            Dp(isCompact ? 4 : 2),
+            Dp(12),
+            Dp(isCompact ? 4 : 10));
+
+        var primaryMinH = Dp(isCompact ? 44 : 46);
+        foreach (var btn in new TextView?[] { liveMicBtn, livePauseBtn, liveStopBtn })
+        {
+            if (btn == null) continue;
+            btn.SetMinHeight(primaryMinH);
+            btn.SetMinimumHeight(primaryMinH);
+        }
+
+        ApplyBottomDockPadding();
+        RenderCaptureBarVisibility();
+    }
+
+    private void RenderCaptureBarVisibility()
+    {
+        if (liveCaptureBar != null)
+        {
+            var showCapture = !compactLandscape || landscapeCaptureExpanded;
+            liveCaptureBar.Visibility = showCapture ? ViewStates.Visible : ViewStates.Gone;
+        }
+
+        if (liveMoreCaptureBtn != null)
+        {
+            liveMoreCaptureBtn.Visibility = compactLandscape ? ViewStates.Visible : ViewStates.Gone;
+            if (IsAdded && Context != null)
+            {
+                var dp = Resources?.DisplayMetrics?.Density ?? 1f;
+                liveMoreCaptureBtn.Text = landscapeCaptureExpanded
+                    ? "▾ " + L.T("收起")
+                    : "+ " + L.T("添加");
+                liveMoreCaptureBtn.ContentDescription = landscapeCaptureExpanded
+                    ? L.T("收起")
+                    : L.T("添加附件");
+                var bg = MakeRounded(landscapeCaptureExpanded ? ColorPrimarySoft : ColorNightPill, 22 * dp);
+                bg.SetStroke((int)Math.Max(1, dp), new Color(landscapeCaptureExpanded ? ColorPrimary : ColorNightBorder));
+                liveMoreCaptureBtn.Background = bg;
+                liveMoreCaptureBtn.SetTextColor(new Color(landscapeCaptureExpanded ? ColorPrimary : ColorNightText));
+            }
+        }
     }
 
     private void SubscribeEvents(bool subscribe)
@@ -1046,7 +1237,26 @@ public sealed partial class LiveFragment : Fragment
             return;
         }
 
+        if (PocketRecorder.Active)
+        {
+            Model.Say(L.T("便携录音正在进行中，请先停止后再开始会议"));
+            return;
+        }
+
         var ctx = RequireContext();
+        if (MeetingForegroundService.IsBackgroundTaskRunning)
+        {
+            var taskTitle = MeetingForegroundService.ActiveBackgroundTaskTitle ?? L.T("后台导入");
+            activeDialog?.Dismiss();
+            activeDialog = new MaterialAlertDialogBuilder(ctx)
+                .SetTitle(L.T("后台导入进行中"))!
+                .SetMessage(L.F("正在执行「{0}」。要取消当前后台任务并立即开始会议吗？", taskTitle))!
+                .SetPositiveButton(L.T("取消导入并开始"), (_, _) => CancelBackgroundAndStart(quick))!
+                .SetNegativeButton(L.T("继续导入"), (_, _) => { })!
+                .Show();
+            return;
+        }
+
         quickPermissionRequest = quick;
         var hasAudio = ContextCompat.CheckSelfPermission(ctx, Manifest.Permission.RecordAudio) == Permission.Granted;
         var hasNotif = !OperatingSystem.IsAndroidVersionAtLeast(33) ||
@@ -1130,6 +1340,35 @@ public sealed partial class LiveFragment : Fragment
         catch { }
     }
 
+    private bool cancelingBackground;
+
+    private async void CancelBackgroundAndStart(bool quick)
+    {
+        if (cancelingBackground || !IsAdded || Context == null) return;
+        cancelingBackground = true;
+        try
+        {
+            var ctx = RequireContext();
+            MeetingForegroundService.CancelBackgroundTasks(ctx);
+            for (var i = 0; i < 20; i++)
+            {
+                if (!MeetingForegroundService.IsBackgroundTaskRunning) break;
+                await Task.Delay(100);
+            }
+            if (!IsAdded || Context == null || !isStarted) return;
+            if (MeetingForegroundService.IsBackgroundTaskRunning)
+            {
+                Model.Say(L.T("后台任务正在停止，请稍后再试"));
+                return;
+            }
+            OnStartClicked(quick);
+        }
+        finally
+        {
+            cancelingBackground = false;
+        }
+    }
+
     private async void BeginStartMeeting()
     {
         if (!IsAdded || Context == null || Model.IsListening || startingMeeting) return;
@@ -1192,14 +1431,20 @@ public sealed partial class LiveFragment : Fragment
     {
         if (!IsAdded || Context == null) return;
 
-        var dp = Resources.DisplayMetrics!.Density;
+        var dp = Resources.DisplayMetrics?.Density ?? 1f;
         var paused = Model.IsPaused;
 
         if (liveOnAirPill != null)
         {
-            var bg = MakeRounded(paused ? ColorWarnSoft : ColorNightRaised, 17 * dp);
+            var bg = MakeRounded(paused ? ColorWarnSoft : ColorNightRaised, 16 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(paused ? ColorWarnBorder : ColorNightBorder));
             liveOnAirPill.Background = bg;
+        }
+        if (liveBackToRecordsBtn != null)
+        {
+            var backLabel = $"{L.T("返回")} · {L.T("记录")}";
+            liveBackToRecordsBtn.ContentDescription = backLabel;
+            liveBackToRecordsBtn.TooltipText = backLabel;
         }
         if (liveDot != null)
         {
@@ -1214,8 +1459,9 @@ public sealed partial class LiveFragment : Fragment
         if (livePauseBtn != null)
         {
             livePauseBtn.Text = paused ? L.T("继续") : L.T("暂停");
+            livePauseBtn.ContentDescription = livePauseBtn.Text;
             livePauseBtn.BackgroundTintList = ColorStateList.ValueOf(
-                new Color(paused ? ColorWarnSoft : ColorNightRaised));
+                new Color(paused ? ColorWarnSoft : ColorNightPill));
             livePauseBtn.StrokeColor = ColorStateList.ValueOf(
                 new Color(paused ? ColorWarn : ColorNightBorder));
             livePauseBtn.SetTextColor(new Color(paused ? ColorWarnText : ColorNightText));
@@ -1227,7 +1473,11 @@ public sealed partial class LiveFragment : Fragment
         }
 
         if (liveTranslateLabel != null) liveTranslateLabel.Text = L.T("翻译");
-        if (liveStopBtn != null) liveStopBtn.Text = L.T("结束");
+        if (liveStopBtn != null)
+        {
+            liveStopBtn.Text = L.T("结束");
+            liveStopBtn.ContentDescription = liveStopBtn.Text;
+        }
         if (liveKeepGoingBtn != null) liveKeepGoingBtn.Text = L.T("继续记录");
         if (liveEndNowBtn != null) liveEndNowBtn.Text = L.T("立即结束");
         if (liveTabLines != null) liveTabLines.Text = L.T("逐字稿");
@@ -1250,14 +1500,15 @@ public sealed partial class LiveFragment : Fragment
 
     private void RenderQuickControlPills()
     {
-        if (!IsAdded) return;
-        var dp = Resources.DisplayMetrics!.Density;
+        if (!IsAdded || Context == null) return;
+        var dp = Resources.DisplayMetrics?.Density ?? 1f;
 
         if (liveMicBtn != null)
         {
             var muted = Model.IsMicMuted;
             liveMicBtn.Text = muted ? "🔇 " + L.T("已闭麦") : "🎙 " + L.T("闭麦");
-            var bg = MakeRounded(muted ? ColorDangerSoft : ColorNightRaised, 16 * dp);
+            liveMicBtn.ContentDescription = muted ? L.T("已闭麦") : L.T("闭麦");
+            var bg = MakeRounded(muted ? ColorDangerSoft : ColorNightPill, 23 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(muted ? ColorDangerBorder : ColorNightBorder));
             liveMicBtn.Background = bg;
             liveMicBtn.SetTextColor(new Color(muted ? ColorDanger : ColorNightText));
@@ -1266,7 +1517,9 @@ public sealed partial class LiveFragment : Fragment
         if (liveOverlayBtn != null)
         {
             var showing = FloatingSubtitleOverlay.IsShowing;
-            liveOverlayBtn.Text = showing ? "💬 " + L.T("悬浮字幕") + " · " + L.T("开") : "💬 " + L.T("悬浮字幕");
+            var label = showing ? L.T("悬浮字幕") + " · " + L.T("开") : L.T("悬浮字幕");
+            liveOverlayBtn.Text = "💬 " + label;
+            liveOverlayBtn.ContentDescription = label;
             var bg = MakeRounded(showing ? ColorPrimarySoft : ColorNightRaised, 16 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(showing ? ColorPrimary : ColorNightBorder));
             liveOverlayBtn.Background = bg;
@@ -1276,11 +1529,11 @@ public sealed partial class LiveFragment : Fragment
 
     private void RenderTranslatePill()
     {
-        if (liveTranslatePill == null || liveTranslateLabel == null || !IsAdded) return;
-        var dp = Resources.DisplayMetrics!.Density;
+        if (liveTranslatePill == null || liveTranslateLabel == null || !IsAdded || Context == null) return;
+        var dp = Resources.DisplayMetrics?.Density ?? 1f;
         var on = Model.Settings.TranslationOn;
 
-        var bg = MakeRounded(ColorNightRaised, 17 * dp);
+        var bg = MakeRounded(ColorNightRaised, 16 * dp);
         bg.SetStroke((int)Math.Max(1, dp), new Color(ColorNightBorder));
         liveTranslatePill.Background = bg;
 
@@ -1490,23 +1743,40 @@ public sealed partial class LiveFragment : Fragment
 
     private void RenderLiveActionButtons()
     {
-        if (!IsAdded) return;
+        if (!IsAdded || Context == null) return;
         var snap = Model.LiveSessionId is { } sid ? Model.Store.Snapshot(sid) : null;
         var hasNotes = !string.IsNullOrWhiteSpace(snap?.UserNotes);
         var snapCount = snap?.Snapshots?.Count ?? 0;
 
-        if (liveScratchpadBtn != null)
-        {
-            liveScratchpadBtn.Text = L.T("随手记") + (hasNotes ? " •" : "");
-            liveScratchpadBtn.ContentDescription = L.T("随手记");
-            liveScratchpadBtn.SetTextColor(new Color(hasNotes ? ColorOnAir : ColorNightText));
-        }
         if (liveSnapshotBtn != null)
         {
-            liveSnapshotBtn.Text = L.T("拍照") + (snapCount > 0 ? $" {snapCount}" : "");
-            liveSnapshotBtn.ContentDescription = L.T("拍照");
+            var label = L.T("拍照");
+            liveSnapshotBtn.Text = label + (snapCount > 0 ? $" {snapCount}" : "");
+            liveSnapshotBtn.ContentDescription = label;
             liveSnapshotBtn.SetTextColor(new Color(snapCount > 0 ? ColorPrimary : ColorNightText));
         }
+        if (liveVideoBtn != null)
+        {
+            var label = L.T("录像");
+            liveVideoBtn.Text = label;
+            liveVideoBtn.ContentDescription = label;
+            liveVideoBtn.SetTextColor(new Color(ColorNightText));
+        }
+        if (liveGalleryBtn != null)
+        {
+            var label = L.T("相册");
+            liveGalleryBtn.Text = label;
+            liveGalleryBtn.ContentDescription = label;
+            liveGalleryBtn.SetTextColor(new Color(ColorNightText));
+        }
+        if (liveScratchpadBtn != null)
+        {
+            var label = L.T("随手记");
+            liveScratchpadBtn.Text = label + (hasNotes ? " •" : "");
+            liveScratchpadBtn.ContentDescription = label;
+            liveScratchpadBtn.SetTextColor(new Color(hasNotes ? ColorOnAir : ColorNightText));
+        }
+        RenderCaptureBarVisibility();
     }
 
     private void ShowLiveScratchpadDialog()

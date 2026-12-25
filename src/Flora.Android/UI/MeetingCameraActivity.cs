@@ -72,7 +72,6 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
             }
             Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
             var box = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
-            box.SetFitsSystemWindows(true);
             var frame = new FrameLayout(this);
             preview = new SurfaceView(this);
             preview.Holder!.AddCallback(this);
@@ -82,6 +81,7 @@ public sealed class MeetingCameraActivity : Activity, ISurfaceHolderCallback
             action.Click += (_, _) => { if (recording) Save(); else StartVideo(); };
             box.AddView(action, new LinearLayout.LayoutParams(-1, -2));
             SetContentView(box);
+            Flora.App.Platform.EdgeToEdgeHelper.Apply(box, null, frame, action, handleIme: false);
         }
         catch { Fail(); }
     }

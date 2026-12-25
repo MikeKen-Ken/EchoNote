@@ -90,7 +90,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     // Views
     private ImageButton? backBtn;
+    private ImageButton? collapseHeaderBtn;
     private ImageButton? deleteMeetingBtn;
+    private View? actionsRow;
+    private View? notesToolsBar;
+    private bool headerCollapsed;
+    private bool? lastCompactOrientation;
     private View? titleContainer;
     private TextView? titleText;
     private TextView? metaText;
@@ -229,6 +234,39 @@ public sealed class SessionDetailActivity : AppCompatActivity
         SetupRecycler();
         WireEvents();
         ConfigureStatusBar();
+        ApplyOrientationDensity(Resources?.Configuration);
+    }
+
+    public override void OnConfigurationChanged(Android.Content.Res.Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        ApplyOrientationDensity(newConfig);
+    }
+
+    private void ApplyOrientationDensity(Android.Content.Res.Configuration? config)
+    {
+        var compact = config != null && (config.Orientation == Android.Content.Res.Orientation.Landscape || (config.ScreenHeightDp > 0 && config.ScreenHeightDp < 480));
+        if (collapseHeaderBtn != null)
+            collapseHeaderBtn.Visibility = compact ? ViewStates.Visible : ViewStates.Gone;
+        if (lastCompactOrientation != compact)
+        {
+            lastCompactOrientation = compact;
+            headerCollapsed = compact;
+        }
+        UpdateHeaderCollapsedUi();
+    }
+
+    private void UpdateHeaderCollapsedUi()
+    {
+        if (actionsRow != null)
+            actionsRow.Visibility = headerCollapsed ? ViewStates.Gone : ViewStates.Visible;
+        if (notesToolsBar != null)
+            notesToolsBar.Visibility = headerCollapsed ? ViewStates.Gone : ViewStates.Visible;
+        if (collapseHeaderBtn != null)
+        {
+            collapseHeaderBtn.SetImageResource(headerCollapsed ? Resource.Drawable.ic_chevron_down : Resource.Drawable.ic_chevron_up);
+            collapseHeaderBtn.ContentDescription = headerCollapsed ? L.T("展开头部工具栏") : L.T("折叠头部工具栏");
+        }
     }
 
     protected override void OnStart()
@@ -282,7 +320,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void BindViews()
     {
         backBtn = FindViewById<ImageButton>(Resource.Id.detailBackBtn);
+        collapseHeaderBtn = FindViewById<ImageButton>(Resource.Id.detailCollapseHeaderBtn);
         deleteMeetingBtn = FindViewById<ImageButton>(Resource.Id.detailDeleteMeetingBtn);
+        actionsRow = FindViewById<View>(Resource.Id.detailActionsRow);
+        notesToolsBar = FindViewById<View>(Resource.Id.detailNotesToolsBar);
         titleContainer = FindViewById<View>(Resource.Id.detailTitleContainer);
         titleText = FindViewById<TextView>(Resource.Id.detailTitleText);
         metaText = FindViewById<TextView>(Resource.Id.detailMetaText);
@@ -371,7 +412,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (root == null) return;
 
         insetsListener = new DetailInsetsListener(
-            topBar, controlsBar, progressStrip, searchBar, notesScroll, linesRecycler, audioBar);
+            topBar, actionsRow, controlsBar, progressStrip, searchBar, notesScroll, linesRecycler, audioBar);
         ViewCompat.SetOnApplyWindowInsetsListener(root, insetsListener);
         ViewCompat.RequestApplyInsets(root);
     }
@@ -395,6 +436,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void WireEvents()
     {
         if (backBtn != null) backBtn.Click += (_, _) => Finish();
+        if (collapseHeaderBtn != null) collapseHeaderBtn.Click += (_, _) =>
+        {
+            headerCollapsed = !headerCollapsed;
+            UpdateHeaderCollapsedUi();
+        };
         if (deleteMeetingBtn != null) deleteMeetingBtn.Click += (_, _) =>
         {
             if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
@@ -4026,6 +4072,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private sealed class DetailInsetsListener(
         View? topBar,
+        View? actionsRow,
         View? controlsBar,
         View? progressStrip,
         View? searchBar,
@@ -4038,6 +4085,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
         private readonly int topPadTop = topBar?.PaddingTop ?? 0;
         private readonly int topPadRight = topBar?.PaddingRight ?? 0;
         private readonly int topPadBottom = topBar?.PaddingBottom ?? 0;
+
+        private readonly int actPadLeft = actionsRow?.PaddingLeft ?? 0;
+        private readonly int actPadTop = actionsRow?.PaddingTop ?? 0;
+        private readonly int actPadRight = actionsRow?.PaddingRight ?? 0;
+        private readonly int actPadBottom = actionsRow?.PaddingBottom ?? 0;
 
         private readonly int ctrlPadLeft = controlsBar?.PaddingLeft ?? 0;
         private readonly int ctrlPadTop = controlsBar?.PaddingTop ?? 0;
@@ -4078,14 +4130,15 @@ public sealed class SessionDetailActivity : AppCompatActivity
         public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
         {
             if (insets == null) return insets;
-            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
+            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.DisplayCutout());
             if (bars == null) return insets;
+            var imeBottom = insets.GetInsets(WindowInsetsCompat.Type.Ime())?.Bottom ?? 0;
 
             hasInsets = true;
             lastLeft = bars.Left;
             lastTop = bars.Top;
             lastRight = bars.Right;
-            lastBottom = bars.Bottom;
+            lastBottom = Math.Max(bars.Bottom, imeBottom);
             Apply();
             return insets;
         }
@@ -4101,6 +4154,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             var scrollBottom = audioVisible ? 0 : lastBottom;
 
             topBar?.SetPadding(topPadLeft + lastLeft, topPadTop + lastTop, topPadRight + lastRight, topPadBottom);
+            actionsRow?.SetPadding(actPadLeft + lastLeft, actPadTop, actPadRight + lastRight, actPadBottom);
             controlsBar?.SetPadding(ctrlPadLeft + lastLeft, ctrlPadTop, ctrlPadRight + lastRight, ctrlPadBottom);
             progressStrip?.SetPadding(progPadLeft + lastLeft, progPadTop, progPadRight + lastRight, progPadBottom);
             searchBar?.SetPadding(searchPadLeft + lastLeft, searchPadTop, searchPadRight + lastRight, searchPadBottom);

@@ -1,4 +1,5 @@
 using Android.Content;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.OS;
@@ -14,10 +15,20 @@ using SettingsProvider = Android.Provider.Settings;
 
 namespace Flora.App.Platform;
 
-/// Draggable, non-focus-stealing dark translucent bilingual subtitle overlay shown over other apps
+/// Draggable, non-focus-stealing translucent bilingual subtitle overlay shown over other apps
 /// (YouTube, Zoom, Tencent Meeting, Feishu) when enabled by the user and SYSTEM_ALERT_WINDOW is granted.
 public sealed class FloatingSubtitleOverlay
 {
+    private const string PrefsName = "flora_floating_overlay";
+    private const string PrefKeyX = "overlay_x";
+    private const string PrefKeyY = "overlay_y";
+    private const string PrefKeyFontOffset = "overlay_font_offset";
+    private const float DefaultFontSp = 15f;
+    private const float MinFontSp = 12f;
+    private const float MaxFontSp = 24f;
+    private const int MinTouchWidthDp = 36;
+    private const int MinTouchHeightDp = 34;
+
     private static FloatingSubtitleOverlay? instance;
 
     private bool IsDark => AndroidTheme.IsDark(appContext);
@@ -45,21 +56,43 @@ public sealed class FloatingSubtitleOverlay
     private View? accentStrip;
     private LinearLayout? speakerBadge;
     private View? speakerDot;
+    private LinearLayout? toolsRow;
     private GradientDrawable? overlayBg;
     private GradientDrawable? accentStripBg;
     private GradientDrawable? speakerBadgeBg;
     private GradientDrawable? speakerDotBg;
+    private GradientDrawable? toolsRowBg;
     private TextView? speakerText;
     private TextView? statusText;
     private TextView? micMiniBtn;
     private TextView? pauseMiniBtn;
+    private TextView? moreMiniBtn;
+    private TextView? closeMiniBtn;
+    private TextView? opacityMiniBtn;
+    private TextView? fontDownMiniBtn;
+    private TextView? fontUpMiniBtn;
     private readonly List<TextView> miniBtns = [];
     private WindowManagerLayoutParams? layoutParams;
+    private OverlayConfigCallbacks? configCallbacks;
+    private OverlayLayoutChangeListener? layoutChangeListener;
     private TextView? primaryText;
     private TextView? secondaryText;
     private MeetingController.Subtitle? lastSubtitle;
-    private float fontSp = 15f;
+    private int? savedX;
+    private int? savedY;
+    private float fontOffset;
+    private float fontSp = DefaultFontSp;
+    private bool toolsExpanded;
     private bool dismissedForSession;
+
+    private readonly record struct SafeBounds(
+        int ScreenWidth,
+        int ScreenHeight,
+        int SafeLeft,
+        int SafeTop,
+        int SafeRight,
+        int SafeBottom,
+        float Density);
 
     public static bool IsShowing => instance?.overlayView != null;
     public static event Action? VisibilityChanged;
@@ -69,6 +102,7 @@ public sealed class FloatingSubtitleOverlay
         appContext = context.ApplicationContext ?? context;
         this.model = model;
         windowManager = appContext.GetSystemService(Context.WindowService).JavaCast<IWindowManager>();
+        LoadPreferences();
         this.model.StateChanged += OnStateChanged;
         this.model.Subtitle += OnSubtitle;
         this.model.LineChanged += OnLineChanged;
@@ -86,6 +120,68 @@ public sealed class FloatingSubtitleOverlay
 
     public static void RefreshTheme() => instance?.model.Ui(() => instance.ApplyThemeToOverlay());
 
+    private ISharedPreferences? GetPrefs()
+    {
+        try { return appContext.GetSharedPreferences(PrefsName, FileCreationMode.Private); }
+        catch { return null; }
+    }
+
+    private void LoadPreferences()
+    {
+        var prefs = GetPrefs();
+        if (prefs == null) return;
+        try
+        {
+            if (prefs.Contains(PrefKeyX)) savedX = prefs.GetInt(PrefKeyX, 0);
+            if (prefs.Contains(PrefKeyY)) savedY = prefs.GetInt(PrefKeyY, 0);
+            if (prefs.Contains(PrefKeyFontOffset))
+            {
+                fontOffset = Math.Clamp(
+                    prefs.GetFloat(PrefKeyFontOffset, 0f),
+                    MinFontSp - DefaultFontSp,
+                    MaxFontSp - DefaultFontSp);
+                fontSp = Math.Clamp(DefaultFontSp + fontOffset, MinFontSp, MaxFontSp);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"overlay: load prefs failed ({ex.GetType().Name})");
+        }
+    }
+
+    private void SavePositionPreferences(int x, int y)
+    {
+        savedX = x;
+        savedY = y;
+        try
+        {
+            var editor = GetPrefs()?.Edit();
+            if (editor == null) return;
+            editor.PutInt(PrefKeyX, x);
+            editor.PutInt(PrefKeyY, y);
+            editor.Apply();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"overlay: save position failed ({ex.GetType().Name})");
+        }
+    }
+
+    private void SaveFontPreferences()
+    {
+        try
+        {
+            var editor = GetPrefs()?.Edit();
+            if (editor == null) return;
+            editor.PutFloat(PrefKeyFontOffset, fontOffset);
+            editor.Apply();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"overlay: save font offset failed ({ex.GetType().Name})");
+        }
+    }
+
     private void ApplyThemeToOverlay()
     {
         if (overlayView == null) return;
@@ -99,6 +195,19 @@ public sealed class FloatingSubtitleOverlay
         }
         overlayBg.SetColor(new Color(ColorOverlayBg));
         overlayBg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(ColorOverlayBorder));
+
+        if (toolsRow != null)
+        {
+            if (toolsRowBg == null)
+            {
+                toolsRowBg = new GradientDrawable();
+                toolsRowBg.SetShape(ShapeType.Rectangle);
+                toolsRowBg.SetCornerRadius(10 * dp);
+                toolsRow.Background = toolsRowBg;
+            }
+            toolsRowBg.SetColor(new Color(ColorBadgeBg));
+            toolsRowBg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(ColorBadgeBorder));
+        }
 
         statusText?.SetTextColor(new Color(ColorStatusText));
         primaryText?.SetTextColor(new Color(ColorPrimaryText));
@@ -160,6 +269,13 @@ public sealed class FloatingSubtitleOverlay
             ApplySpeakerBadge(lastSubtitle);
     });
 
+    private void OnConfigurationChanged(Configuration newConfig) => model.Ui(() =>
+    {
+        if (overlayView == null) return;
+        ApplyThemeToOverlay();
+        ApplyLayoutBounds(persistIfChanged: false);
+    });
+
     private void OnSubtitle(MeetingController.Subtitle sub)
     {
         if (overlayView == null || primaryText == null || secondaryText == null) return;
@@ -211,14 +327,18 @@ public sealed class FloatingSubtitleOverlay
         else if (overlayView != null)
         {
             ApplyOpacity();
+            ApplyLayoutBounds(persistIfChanged: false);
             RenderHeaderControlsAndState();
         }
     }
 
     private void ApplyOpacity()
     {
+        var clamped = AppSettings.ClampOpacity(model.Settings.OverlayOpacity);
         if (overlayView != null)
-            overlayView.Alpha = (float)AppSettings.ClampOpacity(model.Settings.OverlayOpacity);
+            overlayView.Alpha = (float)clamped;
+        if (opacityMiniBtn != null)
+            opacityMiniBtn.Text = $"◐ {Math.Round(clamped * 100):0}%";
     }
 
     private void CycleOpacity()
@@ -232,6 +352,14 @@ public sealed class FloatingSubtitleOverlay
         ApplyOpacity();
     }
 
+    private void ToggleToolsRow()
+    {
+        toolsExpanded = !toolsExpanded;
+        if (toolsRow != null)
+            toolsRow.Visibility = toolsExpanded ? ViewStates.Visible : ViewStates.Gone;
+        RenderHeaderControlsAndState();
+    }
+
     private void RenderHeaderControlsAndState()
     {
         if (overlayView == null) return;
@@ -242,12 +370,34 @@ public sealed class FloatingSubtitleOverlay
         {
             micMiniBtn.Text = muted ? "🔇" : "🎙";
             micMiniBtn.SetTextColor(new Color(muted ? ColorMicOff : ColorIconMuted));
+            micMiniBtn.ContentDescription = muted ? L.T("取消闭麦") : L.T("闭麦");
         }
         if (pauseMiniBtn != null)
         {
             pauseMiniBtn.Text = paused ? "▶" : "⏸";
             pauseMiniBtn.SetTextColor(new Color(paused ? ColorPauseText : ColorIconMuted));
+            pauseMiniBtn.ContentDescription = paused ? L.T("继续") : L.T("暂停");
         }
+        if (moreMiniBtn != null)
+        {
+            moreMiniBtn.Text = toolsExpanded ? "▴" : "⋯";
+            moreMiniBtn.SetTextColor(new Color(toolsExpanded ? ColorPrimary : ColorIconMuted));
+            moreMiniBtn.ContentDescription = toolsExpanded ? L.T("收起更多调节") : L.T("更多调节");
+        }
+        if (closeMiniBtn != null)
+        {
+            closeMiniBtn.ContentDescription = L.T("关闭悬浮字幕");
+        }
+        if (opacityMiniBtn != null)
+        {
+            var clamped = AppSettings.ClampOpacity(model.Settings.OverlayOpacity);
+            opacityMiniBtn.Text = $"◐ {Math.Round(clamped * 100):0}%";
+            opacityMiniBtn.ContentDescription = L.T("调节透明度");
+        }
+        if (fontDownMiniBtn != null)
+            fontDownMiniBtn.ContentDescription = L.T("减小字号");
+        if (fontUpMiniBtn != null)
+            fontUpMiniBtn.ContentDescription = L.T("增大字号");
 
         if (paused)
         {
@@ -342,31 +492,121 @@ public sealed class FloatingSubtitleOverlay
             speakerText.SetTextColor(new Color(textColor));
     }
 
+    private SafeBounds GetSafeDisplayBounds()
+    {
+        var metrics = appContext.Resources!.DisplayMetrics!;
+        var dp = metrics.Density;
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && windowManager != null)
+        {
+            try
+            {
+                var wm = windowManager.CurrentWindowMetrics;
+                var bounds = wm.Bounds;
+                var insets = wm.WindowInsets.GetInsetsIgnoringVisibility(
+                    WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+                return new SafeBounds(
+                    bounds.Width(),
+                    bounds.Height(),
+                    insets.Left,
+                    insets.Top,
+                    insets.Right,
+                    insets.Bottom,
+                    dp);
+            }
+            catch { }
+        }
+        return new SafeBounds(
+            metrics.WidthPixels,
+            metrics.HeightPixels,
+            0,
+            GetStatusBarHeightFallback(dp),
+            0,
+            0,
+            dp);
+    }
+
+    private int GetStatusBarHeightFallback(float dp)
+    {
+        var res = appContext.Resources;
+        if (res != null)
+        {
+            var id = res.GetIdentifier("status_bar_height", "dimen", "android");
+            if (id > 0) return res.GetDimensionPixelSize(id);
+        }
+        return (int)Math.Round(24 * dp);
+    }
+
+    private static int ComputeOverlayWidthPx(SafeBounds safe)
+    {
+        var dp = safe.Density;
+        var usableWidth = Math.Max(1, safe.ScreenWidth - safe.SafeLeft - safe.SafeRight);
+        var marginPx = (int)Math.Round(20 * dp);
+        var maxWidthPx = (int)Math.Round(440 * dp);
+        return Math.Max(1, Math.Min(usableWidth - marginPx, maxWidthPx));
+    }
+
+    private void OnOverlayLayoutSizeChanged()
+    {
+        if (overlayView == null) return;
+        overlayView.Post(() => ApplyLayoutBounds(persistIfChanged: false));
+    }
+
+    private void ApplyLayoutBounds(bool persistIfChanged = false)
+    {
+        if (overlayView == null || layoutParams == null || windowManager == null) return;
+        var safe = GetSafeDisplayBounds();
+        var widthPx = ComputeOverlayWidthPx(safe);
+        var viewH = overlayView.Height > 0 ? overlayView.Height : (int)Math.Round(112 * safe.Density);
+        var horizInset = Math.Max(safe.SafeLeft, safe.SafeRight);
+        var maxX = Math.Max(0, (safe.ScreenWidth - widthPx) / 2 - horizInset);
+        var minY = safe.SafeTop;
+        var maxY = Math.Max(0, safe.ScreenHeight - safe.SafeBottom - viewH - minY);
+
+        var nextX = Math.Clamp(layoutParams.X, -maxX, maxX);
+        var nextY = layoutParams.Y - minY;
+        nextY = minY + Math.Clamp(nextY, 0, maxY);
+
+        var changed = layoutParams.Width != widthPx || layoutParams.X != nextX || layoutParams.Y != nextY;
+        layoutParams.Width = widthPx;
+        layoutParams.X = nextX;
+        layoutParams.Y = nextY;
+
+        if (changed)
+        {
+            try { windowManager.UpdateViewLayout(overlayView, layoutParams); } catch { }
+            if (persistIfChanged) SavePositionPreferences(nextX, nextY);
+        }
+    }
+
     private void ShowOverlay()
     {
         if (windowManager == null || overlayView != null) return;
+        View? createdShell = null;
+        var addedToWindow = false;
         try
         {
-            var dp = appContext.Resources!.DisplayMetrics!.Density;
+            var safe = GetSafeDisplayBounds();
+            var dp = safe.Density;
             int Dp(float v) => (int)Math.Round(v * dp);
 
             var shell = new LinearLayout(appContext)
             {
                 Orientation = Orientation.Horizontal,
             };
+            createdShell = shell;
             overlayBg = new GradientDrawable();
             overlayBg.SetShape(ShapeType.Rectangle);
             overlayBg.SetCornerRadius(14 * dp);
             overlayBg.SetColor(new Color(ColorOverlayBg));
             overlayBg.SetStroke(Math.Max(1, Dp(1)), new Color(ColorOverlayBorder));
             shell.Background = overlayBg;
-            shell.SetPadding(Dp(6), Dp(8), Dp(10), Dp(10));
+            shell.SetPadding(Dp(6), Dp(8), Dp(8), Dp(10));
 
             accentStrip = new View(appContext)
             {
                 LayoutParameters = new LinearLayout.LayoutParams(Dp(4), ViewGroup.LayoutParams.MatchParent)
                 {
-                    RightMargin = Dp(10),
+                    RightMargin = Dp(8),
                 },
             };
             accentStripBg = new GradientDrawable();
@@ -381,7 +621,7 @@ public sealed class FloatingSubtitleOverlay
                 LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f),
             };
 
-            // Top bar: speaker pill badge + live status + quick controls (mic, pause, opacity, A-/A+, close)
+            // Top bar: speaker pill badge + live status + 4 spacious quick controls (mic, pause, more, close)
             var bar = new LinearLayout(appContext)
             {
                 Orientation = Orientation.Horizontal,
@@ -402,7 +642,7 @@ public sealed class FloatingSubtitleOverlay
                 LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent),
             };
             speakerBadge.SetGravity(GravityFlags.CenterVertical);
-            speakerBadge.SetPadding(Dp(7), Dp(2), Dp(8), Dp(2));
+            speakerBadge.SetPadding(Dp(7), Dp(3), Dp(8), Dp(3));
             speakerBadgeBg = new GradientDrawable();
             speakerBadgeBg.SetShape(ShapeType.Rectangle);
             speakerBadgeBg.SetCornerRadius(10 * dp);
@@ -427,7 +667,7 @@ public sealed class FloatingSubtitleOverlay
                 Ellipsize = TextUtils.TruncateAt.End,
             };
             speakerText.SetSingleLine(true);
-            speakerText.SetMaxWidth(Dp(120));
+            speakerText.SetMaxWidth(Dp(110));
             speakerText.SetTypeface(speakerText.Typeface, TypefaceStyle.Bold);
             speakerBadge.AddView(speakerText);
             leftWrap.AddView(speakerBadge);
@@ -446,31 +686,85 @@ public sealed class FloatingSubtitleOverlay
             bar.AddView(leftWrap);
 
             miniBtns.Clear();
-            TextView MakeMiniBtn(string text, Action onClick)
+            TextView MakeTopBtn(string text, string contentDescription, Action onClick)
             {
                 var tv = new TextView(appContext)
                 {
                     Text = text,
-                    TextSize = 11.5f,
+                    TextSize = 13.5f,
                     Clickable = true,
                     Focusable = false,
+                    Gravity = GravityFlags.Center,
+                    ContentDescription = contentDescription,
+                    LayoutParameters = new LinearLayout.LayoutParams(Dp(MinTouchWidthDp), Dp(MinTouchHeightDp))
+                    {
+                        LeftMargin = Dp(2),
+                    },
                 };
+                tv.SetMinWidth(Dp(MinTouchWidthDp));
+                tv.SetMinHeight(Dp(MinTouchHeightDp));
                 tv.SetTextColor(new Color(ColorIconMuted));
-                tv.SetPadding(Dp(6), Dp(2), Dp(6), Dp(2));
                 tv.Click += (_, _) => onClick();
                 miniBtns.Add(tv);
                 return tv;
             }
 
-            micMiniBtn = MakeMiniBtn("🎙", () => model.ToggleMicMuted());
-            pauseMiniBtn = MakeMiniBtn("⏸", () => model.TogglePaused());
+            micMiniBtn = MakeTopBtn("🎙", L.T("闭麦"), () => model.ToggleMicMuted());
+            pauseMiniBtn = MakeTopBtn("⏸", L.T("暂停"), () => model.TogglePaused());
+            moreMiniBtn = MakeTopBtn(toolsExpanded ? "▴" : "⋯", L.T("更多调节"), ToggleToolsRow);
+            closeMiniBtn = MakeTopBtn("×", L.T("关闭悬浮字幕"), HideForSession);
             bar.AddView(micMiniBtn);
             bar.AddView(pauseMiniBtn);
-            bar.AddView(MakeMiniBtn("◐", CycleOpacity));
-            bar.AddView(MakeMiniBtn("A-", () => AdjustFont(-1.5f)));
-            bar.AddView(MakeMiniBtn("A+", () => AdjustFont(+1.5f)));
-            bar.AddView(MakeMiniBtn("×", HideForSession));
+            bar.AddView(moreMiniBtn);
+            bar.AddView(closeMiniBtn);
             card.AddView(bar);
+
+            // Collapsible secondary adjustment strip: opacity, A-, A+
+            toolsRow = new LinearLayout(appContext)
+            {
+                Orientation = Orientation.Horizontal,
+                Visibility = toolsExpanded ? ViewStates.Visible : ViewStates.Gone,
+                LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+                {
+                    TopMargin = Dp(6),
+                },
+            };
+            toolsRow.SetGravity(GravityFlags.CenterVertical);
+            toolsRow.SetPadding(Dp(4), Dp(2), Dp(4), Dp(2));
+            toolsRowBg = new GradientDrawable();
+            toolsRowBg.SetShape(ShapeType.Rectangle);
+            toolsRowBg.SetCornerRadius(10 * dp);
+            toolsRowBg.SetColor(new Color(ColorBadgeBg));
+            toolsRowBg.SetStroke(Math.Max(1, Dp(1)), new Color(ColorBadgeBorder));
+            toolsRow.Background = toolsRowBg;
+
+            TextView MakeToolBtn(string text, string contentDescription, Action onClick)
+            {
+                var tv = new TextView(appContext)
+                {
+                    Text = text,
+                    TextSize = 12.5f,
+                    Clickable = true,
+                    Focusable = false,
+                    Gravity = GravityFlags.Center,
+                    ContentDescription = contentDescription,
+                    LayoutParameters = new LinearLayout.LayoutParams(0, Dp(MinTouchHeightDp), 1f),
+                };
+                tv.SetMinWidth(Dp(MinTouchWidthDp));
+                tv.SetMinHeight(Dp(MinTouchHeightDp));
+                tv.SetTextColor(new Color(ColorIconMuted));
+                tv.Click += (_, _) => onClick();
+                miniBtns.Add(tv);
+                return tv;
+            }
+
+            opacityMiniBtn = MakeToolBtn("◐", L.T("调节透明度"), CycleOpacity);
+            fontDownMiniBtn = MakeToolBtn("A-", L.T("减小字号"), () => AdjustFont(-1.5f));
+            fontUpMiniBtn = MakeToolBtn("A+", L.T("增大字号"), () => AdjustFont(+1.5f));
+            toolsRow.AddView(opacityMiniBtn);
+            toolsRow.AddView(fontDownMiniBtn);
+            toolsRow.AddView(fontUpMiniBtn);
+            card.AddView(toolsRow);
 
             primaryText = new TextView(appContext)
             {
@@ -497,9 +791,14 @@ public sealed class FloatingSubtitleOverlay
 
             shell.AddView(card);
 
-            var widthPx = Math.Min(
-                appContext.Resources.DisplayMetrics.WidthPixels - Dp(20),
-                Dp(440));
+            var widthPx = ComputeOverlayWidthPx(safe);
+            var estHeight = Dp(112);
+            var horizInset = Math.Max(safe.SafeLeft, safe.SafeRight);
+            var maxX = Math.Max(0, (safe.ScreenWidth - widthPx) / 2 - horizInset);
+            var minY = safe.SafeTop;
+            var maxY = Math.Max(0, safe.ScreenHeight - safe.SafeBottom - estHeight - minY);
+            var initX = Math.Clamp(savedX ?? 0, -maxX, maxX);
+            var initY = minY + Math.Clamp((savedY ?? Math.Max(minY, Dp(76))) - minY, 0, maxY);
 
             var overlayType = Build.VERSION.SdkInt >= BuildVersionCodes.O
                 ? WindowManagerTypes.ApplicationOverlay
@@ -513,58 +812,121 @@ public sealed class FloatingSubtitleOverlay
                 Format.Translucent)
             {
                 Gravity = GravityFlags.Top | GravityFlags.CenterHorizontal,
-                X = 0,
-                Y = Dp(76),
+                X = initX,
+                Y = initY,
             };
 
             shell.Alpha = (float)AppSettings.ClampOpacity(model.Settings.OverlayOpacity);
             var touchSlop = ViewConfiguration.Get(appContext)?.ScaledTouchSlop ?? Dp(8);
-            shell.SetOnTouchListener(new DragListener(windowManager, shell, layoutParams, touchSlop));
+            shell.SetOnTouchListener(new DragListener(windowManager, shell, layoutParams, touchSlop, GetSafeDisplayBounds, SavePositionPreferences));
             windowManager.AddView(shell, layoutParams);
+            addedToWindow = true;
             overlayView = shell;
 
+            layoutChangeListener = new OverlayLayoutChangeListener(this);
+            shell.AddOnLayoutChangeListener(layoutChangeListener);
+
+            configCallbacks = new OverlayConfigCallbacks(this);
+            appContext.RegisterComponentCallbacks(configCallbacks);
+
+            ApplyOpacity();
             RenderHeaderControlsAndState();
             if (!model.IsPaused && model.CurrentSubtitle is { } current) OnSubtitle(current);
-            VisibilityChanged?.Invoke();
         }
         catch (Exception ex)
         {
             Log.Debug($"overlay: show failed ({ex.GetType().Name})");
-            overlayView = null;
-            overlayBg = null;
-            accentStripBg = null;
-            speakerBadgeBg = null;
-            speakerDotBg = null;
+            if (configCallbacks != null)
+            {
+                try { appContext.UnregisterComponentCallbacks(configCallbacks); } catch { }
+                try { configCallbacks.Dispose(); } catch { }
+                configCallbacks = null;
+            }
+            if (createdShell != null)
+            {
+                if (layoutChangeListener != null)
+                {
+                    try { createdShell.RemoveOnLayoutChangeListener(layoutChangeListener); } catch { }
+                    try { layoutChangeListener.Dispose(); } catch { }
+                    layoutChangeListener = null;
+                }
+                try { createdShell.SetOnTouchListener(null); } catch { }
+                if (addedToWindow)
+                {
+                    try { windowManager.RemoveViewImmediate(createdShell); }
+                    catch
+                    {
+                        try { windowManager.RemoveView(createdShell); } catch { }
+                    }
+                }
+            }
+            ClearOverlayViewRefs();
+            return;
         }
+
+        VisibilityChanged?.Invoke();
     }
 
-    private void AdjustFont(float delta)
+    private void ClearOverlayViewRefs()
     {
-        fontSp = Math.Clamp(fontSp + delta, 12f, 24f);
-        if (primaryText != null) primaryText.TextSize = fontSp;
-        if (secondaryText != null) secondaryText.TextSize = Math.Max(11f, fontSp - 2.5f);
-    }
-
-    private void HideOverlay()
-    {
-        if (overlayView == null) return;
-        try { windowManager?.RemoveView(overlayView); } catch { }
         overlayView = null;
         accentStrip = null;
         speakerBadge = null;
         speakerDot = null;
+        toolsRow = null;
         overlayBg = null;
         accentStripBg = null;
         speakerBadgeBg = null;
         speakerDotBg = null;
+        toolsRowBg = null;
         speakerText = null;
         statusText = null;
         micMiniBtn = null;
         pauseMiniBtn = null;
+        moreMiniBtn = null;
+        closeMiniBtn = null;
+        opacityMiniBtn = null;
+        fontDownMiniBtn = null;
+        fontUpMiniBtn = null;
         miniBtns.Clear();
         layoutParams = null;
         primaryText = null;
         secondaryText = null;
+    }
+
+    private void AdjustFont(float delta)
+    {
+        fontOffset = Math.Clamp(fontOffset + delta, MinFontSp - DefaultFontSp, MaxFontSp - DefaultFontSp);
+        fontSp = Math.Clamp(DefaultFontSp + fontOffset, MinFontSp, MaxFontSp);
+        if (primaryText != null) primaryText.TextSize = fontSp;
+        if (secondaryText != null) secondaryText.TextSize = Math.Max(11f, fontSp - 2.5f);
+        SaveFontPreferences();
+    }
+
+    private void HideOverlay()
+    {
+        if (configCallbacks != null)
+        {
+            try { appContext.UnregisterComponentCallbacks(configCallbacks); } catch { }
+            try { configCallbacks.Dispose(); } catch { }
+            configCallbacks = null;
+        }
+        if (overlayView == null) return;
+        var viewToRemove = overlayView;
+        overlayView = null;
+        if (layoutChangeListener != null)
+        {
+            try { viewToRemove.RemoveOnLayoutChangeListener(layoutChangeListener); } catch { }
+            try { layoutChangeListener.Dispose(); } catch { }
+            layoutChangeListener = null;
+        }
+        try { viewToRemove.SetOnTouchListener(null); } catch { }
+        try { windowManager?.RemoveViewImmediate(viewToRemove); }
+        catch
+        {
+            try { windowManager?.RemoveView(viewToRemove); } catch { }
+        }
+        ClearOverlayViewRefs();
         VisibilityChanged?.Invoke();
     }
 
@@ -574,7 +936,41 @@ public sealed class FloatingSubtitleOverlay
         return clean.Length <= maxChars ? clean : "…" + clean[^maxChars..];
     }
 
-    private sealed class DragListener(IWindowManager wm, View view, WindowManagerLayoutParams lp, int touchSlop)
+    private sealed class OverlayConfigCallbacks(FloatingSubtitleOverlay owner)
+        : Java.Lang.Object, IComponentCallbacks
+    {
+        public void OnConfigurationChanged(Configuration newConfig) =>
+            owner.OnConfigurationChanged(newConfig);
+
+        public void OnLowMemory() { }
+    }
+
+    private sealed class OverlayLayoutChangeListener(FloatingSubtitleOverlay owner)
+        : Java.Lang.Object, View.IOnLayoutChangeListener
+    {
+        public void OnLayoutChange(
+            View? v,
+            int left,
+            int top,
+            int right,
+            int bottom,
+            int oldLeft,
+            int oldTop,
+            int oldRight,
+            int oldBottom)
+        {
+            if ((bottom - top) != (oldBottom - oldTop) || (right - left) != (oldRight - oldLeft))
+                owner.OnOverlayLayoutSizeChanged();
+        }
+    }
+
+    private sealed class DragListener(
+        IWindowManager wm,
+        View view,
+        WindowManagerLayoutParams lp,
+        int touchSlop,
+        Func<SafeBounds> getSafeBounds,
+        Action<int, int> onDragEnded)
         : Java.Lang.Object, View.IOnTouchListener
     {
         private readonly int touchSlopSq = touchSlop * touchSlop;
@@ -600,18 +996,17 @@ public sealed class FloatingSubtitleOverlay
                     if (!dragging && (dx * dx + dy * dy) < touchSlopSq)
                         return false;
                     dragging = true;
-                    var metrics = view.Resources?.DisplayMetrics;
+                    var safe = getSafeBounds();
+                    var viewW = view.Width > 0 ? view.Width : lp.Width;
+                    var viewH = view.Height > 0 ? view.Height : 0;
+                    var horizInset = Math.Max(safe.SafeLeft, safe.SafeRight);
+                    var maxX = Math.Max(0, (safe.ScreenWidth - viewW) / 2 - horizInset);
+                    var minY = safe.SafeTop;
+                    var maxY = Math.Max(0, safe.ScreenHeight - safe.SafeBottom - viewH - minY);
                     var nextX = startX + (int)dx;
-                    var nextY = startY + (int)dy;
-                    if (metrics != null)
-                    {
-                        var viewW = view.Width > 0 ? view.Width : lp.Width;
-                        var viewH = view.Height > 0 ? view.Height : 0;
-                        var maxX = Math.Max(0, (metrics.WidthPixels - viewW) / 2);
-                        var maxY = Math.Max(0, metrics.HeightPixels - viewH);
-                        nextX = Math.Clamp(nextX, -maxX, maxX);
-                        nextY = Math.Clamp(nextY, 0, maxY);
-                    }
+                    var nextY = startY + (int)dy - minY;
+                    nextX = Math.Clamp(nextX, -maxX, maxX);
+                    nextY = minY + Math.Clamp(nextY, 0, maxY);
                     lp.X = nextX;
                     lp.Y = nextY;
                     try { wm.UpdateViewLayout(view, lp); } catch { }
@@ -620,6 +1015,7 @@ public sealed class FloatingSubtitleOverlay
                 case MotionEventActions.Cancel:
                     var wasDragging = dragging;
                     dragging = false;
+                    if (wasDragging) onDragEnded(lp.X, lp.Y);
                     return wasDragging;
                 default:
                     return false;

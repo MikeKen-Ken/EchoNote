@@ -81,6 +81,16 @@
     </LinearLayout>
 
     <ImageButton
+        android:id="@+id/detailCollapseHeaderBtn"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="折叠或展开头部工具栏"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_chevron_up"
+        android:visibility="gone" />
+
+    <ImageButton
         android:id="@+id/detailDeleteMeetingBtn"
         android:layout_width="48dp"
         android:layout_height="48dp"
@@ -91,6 +101,7 @@
 
   <!-- Keep long titles and translated actions readable on narrow screens. -->
   <LinearLayout
+      android:id="@+id/detailActionsRow"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
       android:paddingStart="10dp"

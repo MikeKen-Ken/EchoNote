@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Views;
 using Android.Widget;
+using Google.Android.Material.Dialog;
 using Flora.App.Core;
 using Flora.App.Platform;
 using Flora.Localization;
@@ -39,13 +40,18 @@ public sealed partial class PocketActivity
             if (!Mark()) return;
             var input = new EditText(this);
             input.SetMaxLines(5);
-            new Android.App.AlertDialog.Builder(this)!.SetTitle(L.T("添加文字备注"))!.SetView(input)!
-                .SetNegativeButton(L.T("取消"), (_, _) => { })!
-                .SetPositiveButton(L.T("保存"), async (_, _) =>
-                {
-                    string text = input.Text?.Trim() ?? "";
-                    if (text.Length > 0) await SaveMedia("txt", () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
-                })!.Show();
+            input.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_ink));
+            input.SetPadding(Dp(16), Dp(12), Dp(16), Dp(12));
+            var builder = new MaterialAlertDialogBuilder(this);
+            builder.SetTitle(L.T("添加文字备注"));
+            builder.SetView(input);
+            builder.SetNegativeButton(L.T("取消"), (_, _) => { });
+            builder.SetPositiveButton(L.T("保存"), async (_, _) =>
+            {
+                string text = input.Text?.Trim() ?? "";
+                if (text.Length > 0) await SaveMedia("txt", () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
+            });
+            builder.Show();
         });
     }
 
@@ -77,9 +83,11 @@ public sealed partial class PocketActivity
             var entries = PocketMedia.List(PocketMedia.Folder(wav));
             var labels = entries.Select(m => m.Time + "   " + (m.Kind == "txt"
                 ? File.ReadAllText(m.Path) : L.T(m.Kind == "mp4" ? "播放视频" : "查看图片"))).ToArray();
-            new Android.App.AlertDialog.Builder(this)!.SetTitle(L.T("录音附件"))!
-                .SetItems(labels, (_, args) => ShowEntry(wav, entries[args.Which]))!
-                .SetNegativeButton(L.T("关闭"), (_, _) => { })!.Show();
+            var builder = new MaterialAlertDialogBuilder(this);
+            builder.SetTitle(L.T("录音附件"));
+            builder.SetItems(labels, (_, args) => ShowEntry(wav, entries[args.Which]));
+            builder.SetNegativeButton(L.T("关闭"), (_, _) => { });
+            builder.Show();
         }
         catch { status.Text = L.T("附件不存在或格式不支持"); }
     }
@@ -90,9 +98,10 @@ public sealed partial class PocketActivity
         StopPlaying();
         try
         {
-            var builder = new Android.App.AlertDialog.Builder(this)!.SetTitle(entry.Time)!
-                .SetPositiveButton(L.T("回听"), (_, _) => Play(wav, entry.Second))!
-                .SetNegativeButton(L.T("关闭"), (_, _) => { })!;
+            var builder = new MaterialAlertDialogBuilder(this);
+            builder.SetTitle(entry.Time);
+            builder.SetPositiveButton(L.T("回听"), (_, _) => Play(wav, entry.Second));
+            builder.SetNegativeButton(L.T("关闭"), (_, _) => { });
             if (entry.Kind == "txt") builder.SetMessage(File.ReadAllText(entry.Path));
             else if (entry.Kind == "jpg")
             {
@@ -107,8 +116,8 @@ public sealed partial class PocketActivity
                 video.SetVideoPath(entry.Path);
                 video.SetMediaController(new MediaController(this));
                 builder.SetView(video);
-                var popup = builder.Show()!;
-                popup.DismissEvent += (_, _) => video.StopPlayback();
+                var popup = builder.Show();
+                if (popup != null) popup.DismissEvent += (_, _) => video.StopPlayback();
                 video.Start();
                 return;
             }

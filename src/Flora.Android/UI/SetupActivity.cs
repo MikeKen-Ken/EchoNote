@@ -232,8 +232,7 @@ public sealed class SetupActivity : AppCompatActivity
 
         if (root != null)
         {
-            ViewCompat.SetOnApplyWindowInsetsListener(root, new SetupInsetsListener(topBar, scroll, bottomBar));
-            ViewCompat.RequestApplyInsets(root);
+            Flora.App.Platform.EdgeToEdgeHelper.Apply(root, topBar, scroll, bottomBar, handleIme: true);
         }
     }
 
@@ -1211,54 +1210,6 @@ public sealed class SetupActivity : AppCompatActivity
                 if (owner.isDownloading) owner.CancelModelDownload();
                 owner.GoToStep(owner.currentStep - 1);
             }
-        }
-    }
-
-    private sealed class SetupInsetsListener(View? topBar, View? scroll, View? bottomBar)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        private readonly int topPadTop = topBar?.PaddingTop ?? 0;
-        private readonly int topPadLeft = topBar?.PaddingLeft ?? 0;
-        private readonly int topPadRight = topBar?.PaddingRight ?? 0;
-        private readonly int topPadBottom = topBar?.PaddingBottom ?? 0;
-
-        private readonly int scrollPadLeft = scroll?.PaddingLeft ?? 0;
-        private readonly int scrollPadRight = scroll?.PaddingRight ?? 0;
-        private readonly int scrollPadTop = scroll?.PaddingTop ?? 0;
-        private readonly int scrollPadBottom = scroll?.PaddingBottom ?? 0;
-
-        private readonly int bottomPadLeft = bottomBar?.PaddingLeft ?? 0;
-        private readonly int bottomPadRight = bottomBar?.PaddingRight ?? 0;
-        private readonly int bottomPadTop = bottomBar?.PaddingTop ?? 0;
-        private readonly int bottomPadBottom = bottomBar?.PaddingBottom ?? 0;
-
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets == null) return insets;
-            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
-            var ime = insets.GetInsets(WindowInsetsCompat.Type.Ime());
-            if (bars == null) return insets;
-
-            topBar?.SetPadding(
-                topPadLeft + bars.Left,
-                topPadTop + bars.Top,
-                topPadRight + bars.Right,
-                topPadBottom);
-
-            scroll?.SetPadding(
-                scrollPadLeft + bars.Left,
-                scrollPadTop,
-                scrollPadRight + bars.Right,
-                scrollPadBottom);
-
-            var bottomInset = Math.Max(bars.Bottom, ime?.Bottom ?? 0);
-            bottomBar?.SetPadding(
-                bottomPadLeft + bars.Left,
-                bottomPadTop,
-                bottomPadRight + bars.Right,
-                bottomPadBottom + bottomInset);
-
-            return insets;
         }
     }
 }

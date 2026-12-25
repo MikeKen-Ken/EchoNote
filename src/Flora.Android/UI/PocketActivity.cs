@@ -11,10 +11,12 @@ using Android.Widget;
 using AndroidX.AppCompat.App;
 using AndroidX.Core.Content;
 using AndroidX.Core.View;
+using Google.Android.Material.Button;
+using Google.Android.Material.Dialog;
 using Google.Android.Material.MaterialSwitch;
 using Flora.App.Platform;
 using Flora.Localization;
-using Google.Android.Material.Button;
+using ClipboardManager = Android.Content.ClipboardManager;
 using File = System.IO.File;
 using Path = System.IO.Path;
 
@@ -33,9 +35,16 @@ public sealed partial class PocketActivity : AppCompatActivity
     private MaterialButton record = null!, pair = null!, revoke = null!;
     private TextView status = null!, elapsed = null!, target = null!;
     private TextView mode = null!, empty = null!, hint = null!;
+    private View? hero;
     private View library = null!;
     private LinearLayout rows = null!;
     private MediaPlayer? player;
+    private string? playingPath;
+    private bool isPlaying;
+    private bool playerPrepared;
+    private bool playerPreparing;
+    private int playerGeneration;
+    private readonly Dictionary<string, MaterialButton> playButtons = new(StringComparer.Ordinal);
     private string? photo;
     private bool recording, sending;
     private CancellationTokenSource? transfer;
@@ -56,8 +65,11 @@ public sealed partial class PocketActivity : AppCompatActivity
         SetContentView(Resource.Layout.activity_pocket);
         AndroidTheme.ApplyStatusBar(this);
         var root = FindViewById<View>(Resource.Id.pocketRoot)!;
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new PocketInsets());
-        ViewCompat.RequestApplyInsets(root);
+        var topBar = FindViewById<View>(Resource.Id.pocketTopBar);
+        var scroll = FindViewById<View>(Resource.Id.pocketScroll);
+        hero = FindViewById<View>(Resource.Id.pocketHero);
+        status = FindViewById<TextView>(Resource.Id.pocketStatus)!;
+        EdgeToEdgeHelper.Apply(root, topBar, scroll, status, handleIme: true);
 
         var back = FindViewById<ImageButton>(Resource.Id.pocketBack)!;
         back.ContentDescription = L.T("返回");
@@ -70,9 +82,15 @@ public sealed partial class PocketActivity : AppCompatActivity
         empty = FindViewById<TextView>(Resource.Id.pocketEmpty)!;
         empty.Text = L.T("还没有录音。录完后可在这里回听或发送到电脑。");
         rows = FindViewById<LinearLayout>(Resource.Id.pocketRows)!;
-        status = FindViewById<TextView>(Resource.Id.pocketStatus)!;
         status.AfterTextChanged += (_, _) =>
-            status.Visibility = string.IsNullOrEmpty(status.Text) ? ViewStates.Gone : ViewStates.Visible;
+        {
+            var nextVisibility = string.IsNullOrEmpty(status.Text) ? ViewStates.Gone : ViewStates.Visible;
+            if (status.Visibility != nextVisibility)
+            {
+                status.Visibility = nextVisibility;
+                ViewCompat.RequestApplyInsets(root);
+            }
+        };
         elapsed = FindViewById<TextView>(Resource.Id.pocketElapsed)!;
         mode = FindViewById<TextView>(Resource.Id.pocketMode)!;
         record = BindAction(root, Resource.Id.pocketRecord, "结束录音", () => StopService(new Intent(this, typeof(PocketRecorder))));
@@ -110,15 +128,7 @@ public sealed partial class PocketActivity : AppCompatActivity
         _ = Tick();
     }
 
-    private sealed class PocketInsets : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        public WindowInsetsCompat? OnApplyWindowInsets(View? view, WindowInsetsCompat? insets)
-        {
-            var bars = insets?.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.DisplayCutout());
-            if (bars != null) view?.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
-            return insets;
-        }
-    }
+    private int Dp(float value) => (int)Math.Round(value * Resources!.DisplayMetrics!.Density);
 
     private static MaterialButton BindAction(View parent, int id, string label, Action? click)
     {
@@ -223,6 +233,17 @@ public sealed partial class PocketActivity : AppCompatActivity
         mode.Text = L.T("正在录音");
         record.Enabled = !sending && !savingMedia;
         UpdateMediaBar();
+        if (hero != null)
+        {
+            if (recording) hero.SetPadding(Dp(16), Dp(16), Dp(16), Dp(16));
+            else hero.SetPadding(Dp(14), Dp(10), Dp(14), Dp(10));
+        }
+        if (hint.LayoutParameters is ViewGroup.MarginLayoutParams hintLp)
+        {
+            hintLp.TopMargin = recording ? Dp(6) : 0;
+            hint.LayoutParameters = hintLp;
+        }
+        hint.Gravity = recording ? GravityFlags.Center : GravityFlags.Start;
         hint.Text = L.T("会议录音仅在点击「发到电脑」时发送。电脑重新转写，不覆盖手机逐字稿。");
         library.Visibility = recording ? ViewStates.Gone : ViewStates.Visible;
 
@@ -255,6 +276,7 @@ public sealed partial class PocketActivity : AppCompatActivity
         if (recording)
         {
             rows.RemoveAllViews();
+            playButtons.Clear();
             empty.Visibility = ViewStates.Visible;
         }
 
@@ -361,6 +383,7 @@ public sealed partial class PocketActivity : AppCompatActivity
 
         library.Visibility = recording ? ViewStates.Gone : ViewStates.Visible;
         rows.RemoveAllViews();
+        playButtons.Clear();
         if (recording)
         {
             empty.Visibility = ViewStates.Visible;
@@ -406,7 +429,8 @@ public sealed partial class PocketActivity : AppCompatActivity
             var label = clip.SessionId != null ? item.SessionTitle + "\n" : "";
             row.FindViewById<TextView>(Resource.Id.pocketDate)!.Text = label + date.ToLocalTime().ToString("g");
             row.FindViewById<TextView>(Resource.Id.pocketReceipt)!.Text = sent;
-            BindAction(row, Resource.Id.pocketPlay, "回听", () => Play(file));
+            var playBtn = BindAction(row, Resource.Id.pocketPlay, PlayButtonKey(file), () => Play(file));
+            playButtons[file] = playBtn;
             BindAction(row, Resource.Id.pocketExport, "导出 WAV", () => ChooseExport(clip)).Enabled = !sending;
             BindAction(row, Resource.Id.pocketAttachments, "录音附件", count > 0 ? () => ShowMediaList(file) : null);
             bool send = !received || receipt?.Missing == true;
@@ -417,38 +441,199 @@ public sealed partial class PocketActivity : AppCompatActivity
             BindAction(row, Resource.Id.pocketMeeting, "打开本机会议",
                 complete && item.HasLocalMeeting && receipt?.Meeting is { } meeting
                     ? () => StartActivity(SessionDetailActivity.CreateIntent(this, meeting)) : null);
-            BindAction(row, Resource.Id.pocketDelete, "删除", () => new Android.App.AlertDialog.Builder(this)!.SetMessage(L.T("删除手机上的这段录音？"))!
-                .SetNegativeButton(L.T("取消"), (_, _) => { })!
-                .SetPositiveButton(L.T("删除"), async (_, _) =>
-                {
-                    StopPlaying();
-                    try { await Sync.DeleteAsync(clip); if (IsAlive) Refresh(); }
-                    catch { if (IsAlive) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
-                })!.Show()).Enabled = !sending && !wasRunning;
+            BindAction(row, Resource.Id.pocketDelete, "删除", () =>
+            {
+                var dialog = new MaterialAlertDialogBuilder(this)
+                    .SetTitle(L.T("删除录音"))!
+                    .SetMessage(L.T("删除手机上的这段录音？"))!
+                    .SetNegativeButton(L.T("取消"), (_, _) => { })!
+                    .SetPositiveButton(L.T("删除"), async (_, _) =>
+                    {
+                        StopPlaying();
+                        try { await Sync.DeleteAsync(clip); if (IsAlive) Refresh(); }
+                        catch { if (IsAlive) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
+                    })!
+                    .Show();
+                dialog?.GetButton((int)DialogButtonType.Positive)?.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_danger));
+            }).Enabled = !sending && !wasRunning;
             if (clip.SessionId != null) row.FindViewById<View>(Resource.Id.pocketDelete)!.Visibility = ViewStates.Gone;
             rows.AddView(row);
         }
     }
 
+    private string PlayButtonKey(string file)
+    {
+        if (!string.Equals(playingPath, file, StringComparison.Ordinal))
+            return "回听";
+        if (playerPreparing)
+            return "加载中…";
+        return isPlaying ? "暂停" : "继续";
+    }
+
+    private void UpdatePlayButtons()
+    {
+        if (destroyed || IsDestroyed) return;
+        foreach (var (path, btn) in playButtons)
+        {
+            btn.Text = L.T(PlayButtonKey(path));
+        }
+    }
+
+    private static void SafeDisposePlayer(MediaPlayer? mp)
+    {
+        if (mp == null) return;
+        try { mp.Reset(); } catch { }
+        try { mp.Release(); } catch { }
+        try { mp.Dispose(); } catch { }
+    }
+
     private void StopPlaying()
     {
-        player?.Release();
-        player?.Dispose();
+        playerGeneration++;
+        var mp = player;
         player = null;
+        playingPath = null;
+        isPlaying = false;
+        playerPrepared = false;
+        playerPreparing = false;
+        SafeDisposePlayer(mp);
+        UpdatePlayButtons();
     }
 
     private void Play(string file, int second = 0)
     {
+        if (string.Equals(playingPath, file, StringComparison.Ordinal))
+        {
+            if (player != null && playerPrepared)
+            {
+                try
+                {
+                    if (second > 0)
+                    {
+                        player.SeekTo(second * 1000);
+                        if (!player.IsPlaying) player.Start();
+                        isPlaying = true;
+                    }
+                    else if (isPlaying || player.IsPlaying)
+                    {
+                        player.Pause();
+                        isPlaying = false;
+                    }
+                    else
+                    {
+                        player.Start();
+                        isPlaying = true;
+                    }
+                    UpdatePlayButtons();
+                    return;
+                }
+                catch
+                {
+                    StopPlaying();
+                    status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+                    return;
+                }
+            }
+            if (player != null && playerPreparing && second <= 0)
+            {
+                StopPlaying();
+                return;
+            }
+        }
+
         StopPlaying();
+        var gen = playerGeneration;
+        MediaPlayer? mp = null;
         try
         {
-            player = new MediaPlayer();
-            player.SetDataSource(file);
-            player.Prepare();
-            if (second > 0) player.SeekTo(second * 1000);
-            player.Start();
+            mp = new MediaPlayer();
+            mp.SetDataSource(file);
+            var seekMs = second > 0 ? second * 1000 : 0;
+            mp.Prepared += (_, _) =>
+            {
+                RunOnUiThread(() =>
+                {
+                    if (!IsAlive || gen != playerGeneration || !ReferenceEquals(player, mp))
+                        return;
+                    playerPreparing = false;
+                    playerPrepared = true;
+                    try
+                    {
+                        if (seekMs > 0) mp.SeekTo(seekMs);
+                        mp.Start();
+                        isPlaying = true;
+                    }
+                    catch
+                    {
+                        StopPlaying();
+                        status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+                        return;
+                    }
+                    UpdatePlayButtons();
+                });
+            };
+            mp.Completion += (_, _) =>
+            {
+                RunOnUiThread(() =>
+                {
+                    if (!IsAlive || gen != playerGeneration || !ReferenceEquals(player, mp))
+                        return;
+                    StopPlaying();
+                });
+            };
+            mp.Error += (_, args) =>
+            {
+                args.Handled = true;
+                RunOnUiThread(() =>
+                {
+                    if (gen != playerGeneration || !ReferenceEquals(player, mp))
+                        return;
+                    StopPlaying();
+                    if (IsAlive) status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+                });
+            };
+            player = mp;
+            playingPath = file;
+            playerPreparing = true;
+            playerPrepared = false;
+            isPlaying = false;
+            UpdatePlayButtons();
+            mp.PrepareAsync();
         }
-        catch { StopPlaying(); status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
+        catch
+        {
+            if (ReferenceEquals(player, mp)) player = null;
+            SafeDisposePlayer(mp);
+            StopPlaying();
+            status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+        }
+    }
+
+    private const int MaxClipboardChars = 120_000;
+
+    private void CopyResultToClipboard(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return;
+        var payload = content.Length > MaxClipboardChars
+            ? content[..MaxClipboardChars] + "\n…" + L.T("内容过长，已截断")
+            : content;
+        try
+        {
+            var clipboard = GetSystemService(ClipboardService) as ClipboardManager;
+            if (clipboard == null)
+            {
+                Toast.MakeText(this, L.T("复制失败"), ToastLength.Short)?.Show();
+                return;
+            }
+            clipboard.PrimaryClip = ClipData.NewPlainText("EchoNote", payload);
+            if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+                Toast.MakeText(this, L.T("已复制"), ToastLength.Short)?.Show();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"pocket: clipboard copy failed ({ex.GetType().Name})");
+            Toast.MakeText(this, L.T("复制失败"), ToastLength.Short)?.Show();
+        }
     }
 
     private async void ViewResult(PocketRecording clip, LanPeer pc)
@@ -463,13 +648,20 @@ public sealed partial class PocketActivity : AppCompatActivity
             text.AppendLine(L.T("逐字稿"));
             foreach (var line in result.Lines ?? [])
                 text.Append(TimeSpan.FromSeconds(line.Seconds).ToString(@"hh\:mm\:ss")).Append("  ").AppendLine(line.Text);
-            var view = new TextView(this) { Text = text.ToString(), TextSize = 16 };
-            view.SetPadding(32, 20, 32, 32);
+            var fullText = text.ToString();
+            var view = new TextView(this) { Text = fullText, TextSize = 15f };
+            view.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_ink));
+            view.SetLineSpacing(0f, 1.3f);
+            view.SetPadding(Dp(20), Dp(12), Dp(20), Dp(16));
             view.SetTextIsSelectable(true);
             var scroll = new ScrollView(this);
             scroll.AddView(view);
-            new Android.App.AlertDialog.Builder(this)!.SetTitle(result.Title)!.SetView(scroll)!
-                .SetPositiveButton(L.T("关闭"), (_, _) => { })!.Show();
+            var builder = new MaterialAlertDialogBuilder(this);
+            builder.SetTitle(result.Title ?? L.T("逐字稿与纪要"));
+            builder.SetView(scroll);
+            builder.SetNeutralButton(L.T("复制"), (_, _) => CopyResultToClipboard(fullText));
+            builder.SetPositiveButton(L.T("关闭"), (_, _) => { });
+            builder.Show();
         }
         catch { if (IsAlive) status.Text = L.T("请刷新结果后重试。"); }
     }
@@ -606,6 +798,7 @@ public sealed partial class PocketActivity : AppCompatActivity
     protected override void OnResume()
     {
         base.OnResume();
+        AndroidTheme.ApplyStatusBar(this);
         visible = true;
         nextPoll = DateTime.UtcNow.AddSeconds(15);
         PocketJobs.Kick(this, restore: true);

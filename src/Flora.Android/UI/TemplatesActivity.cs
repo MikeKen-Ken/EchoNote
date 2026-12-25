@@ -240,9 +240,10 @@ public sealed class TemplatesActivity : AppCompatActivity
         var editorTopBar = FindViewById<View>(Resource.Id.templatesEditorTopBar);
         if (root == null) return;
 
-        ViewCompat.SetOnApplyWindowInsetsListener(root, new TemplatesInsetsListener(
-            listTopBar, listScroll, editorTopBar, editorScroll));
-        ViewCompat.RequestApplyInsets(root);
+        if (listPane != null)
+            Flora.App.Platform.EdgeToEdgeHelper.Apply(listPane, listTopBar, listScroll, handleIme: false);
+        if (editorPane != null)
+            Flora.App.Platform.EdgeToEdgeHelper.Apply(editorPane, editorTopBar, editorScroll, handleIme: true);
     }
 
     private void ConfigureStatusBar() => AndroidTheme.ApplyStatusBar(this);
@@ -960,6 +961,8 @@ public sealed class TemplatesActivity : AppCompatActivity
         if (listPane != null) listPane.Visibility = isEditing ? ViewStates.Gone : ViewStates.Visible;
         if (editorPane != null) editorPane.Visibility = isEditing ? ViewStates.Visible : ViewStates.Gone;
         if (backCallback != null) backCallback.Enabled = isEditing;
+        var activePane = isEditing ? editorPane : listPane;
+        if (activePane != null) ViewCompat.RequestApplyInsets(activePane);
 
         if (!isEditing || editingTemplate == null) return;
 
@@ -1607,50 +1610,5 @@ public sealed class TemplatesActivity : AppCompatActivity
     private sealed class EditorBackCallback(TemplatesActivity owner) : OnBackPressedCallback(false)
     {
         public override void HandleOnBackPressed() => owner.RequestExitEditor();
-    }
-
-    private sealed class TemplatesInsetsListener(
-        View? listTopBar,
-        View? listScroll,
-        View? editorTopBar,
-        View? editorScroll)
-        : Java.Lang.Object, IOnApplyWindowInsetsListener
-    {
-        private readonly int listTopLeft = listTopBar?.PaddingLeft ?? 0;
-        private readonly int listTopTop = listTopBar?.PaddingTop ?? 0;
-        private readonly int listTopRight = listTopBar?.PaddingRight ?? 0;
-        private readonly int listTopBottom = listTopBar?.PaddingBottom ?? 0;
-
-        private readonly int listScrollLeft = listScroll?.PaddingLeft ?? 0;
-        private readonly int listScrollTop = listScroll?.PaddingTop ?? 0;
-        private readonly int listScrollRight = listScroll?.PaddingRight ?? 0;
-        private readonly int listScrollBottom = listScroll?.PaddingBottom ?? 0;
-
-        private readonly int edTopLeft = editorTopBar?.PaddingLeft ?? 0;
-        private readonly int edTopTop = editorTopBar?.PaddingTop ?? 0;
-        private readonly int edTopRight = editorTopBar?.PaddingRight ?? 0;
-        private readonly int edTopBottom = editorTopBar?.PaddingBottom ?? 0;
-
-        private readonly int edScrollLeft = editorScroll?.PaddingLeft ?? 0;
-        private readonly int edScrollTop = editorScroll?.PaddingTop ?? 0;
-        private readonly int edScrollRight = editorScroll?.PaddingRight ?? 0;
-        private readonly int edScrollBottom = editorScroll?.PaddingBottom ?? 0;
-
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
-        {
-            if (insets == null) return insets;
-            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars());
-            var ime = insets.GetInsets(WindowInsetsCompat.Type.Ime());
-            if (bars == null) return insets;
-
-            listTopBar?.SetPadding(listTopLeft + bars.Left, listTopTop + bars.Top, listTopRight + bars.Right, listTopBottom);
-            listScroll?.SetPadding(listScrollLeft + bars.Left, listScrollTop, listScrollRight + bars.Right, listScrollBottom + bars.Bottom);
-
-            editorTopBar?.SetPadding(edTopLeft + bars.Left, edTopTop + bars.Top, edTopRight + bars.Right, edTopBottom);
-            var editorBottom = Math.Max(bars.Bottom, ime?.Bottom ?? 0);
-            editorScroll?.SetPadding(edScrollLeft + bars.Left, edScrollTop, edScrollRight + bars.Right, edScrollBottom + editorBottom);
-
-            return insets;
-        }
     }
 }

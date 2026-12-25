@@ -8,6 +8,7 @@
               android:orientation="vertical">
 
   <LinearLayout
+      android:id="@+id/pocketTopBar"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
       android:background="@color/flora_surface"
@@ -42,22 +43,25 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
-        android:paddingTop="14dp"
+        android:paddingTop="12dp"
         android:paddingBottom="24dp">
 
       <LinearLayout
+          android:id="@+id/pocketHero"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:background="@drawable/bg_ready_hero"
           android:orientation="vertical"
-          android:padding="16dp">
+          android:paddingHorizontal="14dp"
+          android:paddingVertical="10dp">
 
         <TextView
             android:id="@+id/pocketMode"
             style="@style/PocketHeading"
             android:gravity="center"
             android:textColor="@color/flora_primary"
-            android:textSize="14sp" />
+            android:textSize="14sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/pocketElapsed"
@@ -65,12 +69,14 @@
             android:fontFamily="sans-serif-medium"
             android:fontFeatureSettings="tnum"
             android:gravity="center"
-            android:textSize="38sp" />
+            android:textSize="38sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/pocketHint"
             style="@style/PocketCaption"
-            android:gravity="center" />
+            android:layout_marginTop="0dp"
+            android:gravity="start" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/pocketRecord"
@@ -81,6 +87,7 @@
             android:textColor="?attr/colorOnPrimary"
             android:textSize="16sp"
             android:textStyle="bold"
+            android:visibility="gone"
             app:cornerRadius="16dp"
             app:icon="@drawable/ic_notification_mic"
             app:iconGravity="textStart"
