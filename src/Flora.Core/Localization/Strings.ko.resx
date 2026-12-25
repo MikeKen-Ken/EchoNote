@@ -6657,4 +6657,619 @@
   <data name="首次使用将下载语音检测和发言人模型（约 30 MB）。" xml:space="preserve">
     <value>처음 사용 시 음성 감지 및 화자 구분 모델(약 30 MB)을 다운로드합니다.</value>
   </data>
+  <data name="{0} / {1} 条记忆" xml:space="preserve">
+    <value>{0} / {1}개 기억</value>
+  </data>
+  <data name="{0} 个文件未能加入，请检查录音格式、磁盘空间和权限。" xml:space="preserve">
+    <value>{0}개 파일을 추가할 수 없습니다. 오디오 형식, 디스크 공간 및 권한을 확인하세요.</value>
+  </data>
+  <data name="· 已停止" xml:space="preserve">
+    <value>· 중지됨</value>
+  </data>
+  <data name="⏹ 停止" xml:space="preserve">
+    <value>⏹ 중지</value>
+  </data>
+  <data name="■ 停止" xml:space="preserve">
+    <value>■ 중지</value>
+  </data>
+  <data name="★ 仅标星" xml:space="preserve">
+    <value>★ 별표만</value>
+  </data>
+  <data name="✓ 保存" xml:space="preserve">
+    <value>✓ 저장</value>
+  </data>
+  <data name="「{0}」将写入本机跨源承诺台账并关联原会议来源；该记录仅保存在本机，不进入云同步。" xml:space="preserve">
+    <value>「{0}」 항목을 원본 회의에 연결된 로컬 교차 약속 원장에 기록합니다. 이 기록은 로컬에만 저장되며 클라우드 동기화되지 않습니다.</value>
+  </data>
+  <data name="上一个匹配 (Shift+Enter)" xml:space="preserve">
+    <value>이전 일치 (Shift+Enter)</value>
+  </data>
+  <data name="上一张 (←)" xml:space="preserve">
+    <value>이전 이미지 (←)</value>
+  </data>
+  <data name="下一个匹配 (Enter)" xml:space="preserve">
+    <value>다음 일치 (Enter)</value>
+  </data>
+  <data name="下一张 (→)" xml:space="preserve">
+    <value>다음 이미지 (→)</value>
+  </data>
+  <data name="与会议授权独立，默认全部不勾选。仅开放已勾选分组的项目记忆条目，自动剥离客户名字段。" xml:space="preserve">
+    <value>회의 권한과 별개이며 기본값은 모두 해제입니다. 선택한 그룹의 프로젝트 기억만 공유하며 고객명 필드는 자동으로 제거됩니다.</value>
+  </data>
+  <data name="也可以把单个或多个文件拖到这里 · 支持 WAV、MP3、M4A、MP4、FLAC 等" xml:space="preserve">
+    <value>하나 이상의 파일을 여기로 끌어다 놓을 수도 있습니다 · WAV, MP3, M4A, MP4, FLAC 등 지원</value>
+  </data>
+  <data name="云同步未开启 · 点击前往设置" xml:space="preserve">
+    <value>클라우드 동기화 꺼짐 · 클릭하여 설정</value>
+  </data>
+  <data name="云同步状态" xml:space="preserve">
+    <value>클라우드 동기화 상태</value>
+  </data>
+  <data name="仅允许客户端只读访问勾选会议的标题、纪要和逐字稿窗口，以及单独勾选的项目记忆分组（不含客户名）。客户端可能将结果发送给模型。微信和个人备注不在范围内。" xml:space="preserve">
+    <value>클라이언트에 선택한 회의의 제목, 회의록, 녹취록 창 및 별도로 선택한 프로젝트 기억 그룹(고객명 제외)에 대한 읽기 전용 접근만 허용합니다. 클라이언트가 결과를 모델로 전송할 수 있습니다. WeChat 및 개인 메모는 제외됩니다.</value>
+  </data>
+  <data name="会议录音进行中，无法同时导入音视频，请结束录音后重试" xml:space="preserve">
+    <value>회의 녹음 중에는 미디어를 가져올 수 없습니다. 녹음을 종료한 후 다시 시도하세요.</value>
+  </data>
+  <data name="便携录音正在进行中，请先停止后再开始会议" xml:space="preserve">
+    <value>포켓 녹음이 진행 중입니다. 회의를 시작하기 전에 중지하세요.</value>
+  </data>
+  <data name="保存到项目目录" xml:space="preserve">
+    <value>프로젝트 폴더에 저장</value>
+  </data>
+  <data name="保存到项目目录：{0}" xml:space="preserve">
+    <value>프로젝트 폴더에 저장: {0}</value>
+  </data>
+  <data name="保存失败" xml:space="preserve">
+    <value>저장 실패</value>
+  </data>
+  <data name="停止" xml:space="preserve">
+    <value>중지</value>
+  </data>
+  <data name="停止试听" xml:space="preserve">
+    <value>미리듣기 중지</value>
+  </data>
+  <data name="允许 MCP 只读查询所选的 {0} 场会议和 {1} 个项目记忆分组（不含客户名、微信和个人备注）？" xml:space="preserve">
+    <value>선택한 회의 {0}개 및 프로젝트 기억 그룹 {1}개에 대한 MCP 읽기 전용 조회를 허용할까요 (고객명, WeChat, 개인 메모 제외)?</value>
+  </data>
+  <data name="全部发言人" xml:space="preserve">
+    <value>모든 화자</value>
+  </data>
+  <data name="全部客户" xml:space="preserve">
+    <value>모든 고객</value>
+  </data>
+  <data name="全部来源" xml:space="preserve">
+    <value>모든 출처</value>
+  </data>
+  <data name="共 {0} 项待办 · {1} 项待完成 · {2} 项已完成 · {3} 项已确认承诺" xml:space="preserve">
+    <value>총 {0}개 · 대기 {1}개 · 완료 {2}개 · 확인된 약속 {3}개</value>
+  </data>
+  <data name="关闭会内搜索" xml:space="preserve">
+    <value>회의 내 검색 닫기</value>
+  </data>
+  <data name="关闭会内搜索 (Esc)" xml:space="preserve">
+    <value>회의 내 검색 닫기 (Esc)</value>
+  </data>
+  <data name="关闭悬浮字幕" xml:space="preserve">
+    <value>플로팅 자막 닫기</value>
+  </data>
+  <data name="内容过长，已截断" xml:space="preserve">
+    <value>내용이 너무 길어 잘렸습니다</value>
+  </data>
+  <data name="减小字号" xml:space="preserve">
+    <value>글꼴 크기 줄이기</value>
+  </data>
+  <data name="切换播放倍速 (1x → 1.25x → 1.5x → 2x → 0.75x)" xml:space="preserve">
+    <value>재생 속도 전환 (1x → 1.25x → 1.5x → 2x → 0.75x)</value>
+  </data>
+  <data name="勾选本组" xml:space="preserve">
+    <value>그룹 선택</value>
+  </data>
+  <data name="匹配 {0} 组" xml:space="preserve">
+    <value>{0}개 섹션 일치</value>
+  </data>
+  <data name="匹配 {0} 项 · 待完成 {1} · 已完成 {2}" xml:space="preserve">
+    <value>{0}개 일치 · 대기 {1} · 완료 {2}</value>
+  </data>
+  <data name="原记录内容" xml:space="preserve">
+    <value>원본 기록 내용</value>
+  </data>
+  <data name="原话" xml:space="preserve">
+    <value>원문 발언</value>
+  </data>
+  <data name="取消导入并开始" xml:space="preserve">
+    <value>가져오기 취소 후 시작</value>
+  </data>
+  <data name="取消本组" xml:space="preserve">
+    <value>그룹 선택 해제</value>
+  </data>
+  <data name="取消闭麦" xml:space="preserve">
+    <value>음소거 해제</value>
+  </data>
+  <data name="同步失败" xml:space="preserve">
+    <value>동기화 실패</value>
+  </data>
+  <data name="后台任务正在停止，请稍后再试" xml:space="preserve">
+    <value>백그라운드 작업이 중지되는 중입니다. 잠시 후 다시 시도하세요</value>
+  </data>
+  <data name="后台导入" xml:space="preserve">
+    <value>백그라운드 가져오기</value>
+  </data>
+  <data name="后台导入进行中" xml:space="preserve">
+    <value>백그라운드 가져오기 진행 중</value>
+  </data>
+  <data name="图片将保存到当前已结束会议的截图区" xml:space="preserve">
+    <value>이미지가 현재 종료된 회의의 스크린샷 영역에 저장됩니다</value>
+  </data>
+  <data name="图片格式无效、体积过大或无法读取，未添加截图" xml:space="preserve">
+    <value>이미지 형식이 잘못되었거나 너무 크거나 읽을 수 없어 추가되지 않았습니다.</value>
+  </data>
+  <data name="在本场逐字稿与纪要中搜索…" xml:space="preserve">
+    <value>이 회의의 녹취록 및 회의록 검색…</value>
+  </data>
+  <data name="增大字号" xml:space="preserve">
+    <value>글꼴 크기 키우기</value>
+  </data>
+  <data name="复制 mcp.json" xml:space="preserve">
+    <value>mcp.json 복사</value>
+  </data>
+  <data name="复制图片" xml:space="preserve">
+    <value>이미지 복사</value>
+  </data>
+  <data name="复制失败" xml:space="preserve">
+    <value>복사 실패</value>
+  </data>
+  <data name="复制建议话术到剪贴板" xml:space="preserve">
+    <value>추천 답변을 클립보드에 복사</value>
+  </data>
+  <data name="复制当前截图到剪贴板" xml:space="preserve">
+    <value>현재 스크린샷을 클립보드에 복사</value>
+  </data>
+  <data name="复制给 IDE / Agent" xml:space="preserve">
+    <value>IDE / Agent용 복사</value>
+  </data>
+  <data name="复制话术" xml:space="preserve">
+    <value>답변 복사</value>
+  </data>
+  <data name="实时会议" xml:space="preserve">
+    <value>실시간 회의</value>
+  </data>
+  <data name="客户筛选" xml:space="preserve">
+    <value>고객 필터</value>
+  </data>
+  <data name="将当前重点预填到项目记忆草稿，核对后保存" xml:space="preserve">
+    <value>이 핵심 내용을 프로젝트 기억 초안에 미리 채워 검토 후 저장합니다</value>
+  </data>
+  <data name="将打开导入音视频窗口继续导入" xml:space="preserve">
+    <value>미디어 가져오기 창을 열어 계속합니다</value>
+  </data>
+  <data name="将此 AI 纪要建议显式确认为本机承诺（仅存本机，不进入云同步）" xml:space="preserve">
+    <value>이 AI 회의록 제안을 로컬 약속으로 확정합니다 (로컬에만 저장, 클라우드 동기화 제외)</value>
+  </data>
+  <data name="将自动加入录音收件箱队列并后台转写" xml:space="preserve">
+    <value>녹음 받은편지함 대기열에 자동 추가되어 백그라운드에서 전사됩니다</value>
+  </data>
+  <data name="展开侧栏 (Ctrl+B)" xml:space="preserve">
+    <value>사이드바 펼치기 (Ctrl+B)</value>
+  </data>
+  <data name="展开头部工具栏" xml:space="preserve">
+    <value>헤더 도구 모음 펼치기</value>
+  </data>
+  <data name="已保存到项目目录：{0}" xml:space="preserve">
+    <value>프로젝트 폴더에 저장됨: {0}</value>
+  </data>
+  <data name="已停止 · 点按复制" xml:space="preserve">
+    <value>중지됨 · 탭하여 복사</value>
+  </data>
+  <data name="已停止生成" xml:space="preserve">
+    <value>생성 중지됨</value>
+  </data>
+  <data name="已加入 {0} 个文件到转写队列。" xml:space="preserve">
+    <value>{0}개 파일을 전사 대기열에 추가했습니다.</value>
+  </data>
+  <data name="已加入 {0} 个文件，{1} 个失败或不支持。请检查录音格式、磁盘空间和权限。" xml:space="preserve">
+    <value>{0}개 추가됨, {1}개 실패 또는 미지원. 형식, 디스크 공간 및 권한을 확인하세요.</value>
+  </data>
+  <data name="已加入录音收件箱 {0} 个文件，{1} 个未能导入" xml:space="preserve">
+    <value>녹음 받은편지함에 {0}개 추가, {1}개 실패</value>
+  </data>
+  <data name="已复制截图到剪贴板" xml:space="preserve">
+    <value>스크린샷을 클립보드에 복사했습니다</value>
+  </data>
+  <data name="已导出 {0} 场，失败 {1} 场" xml:space="preserve">
+    <value>{0}개 내보내기 완료, {1}개 실패</value>
+  </data>
+  <data name="已将 {0} 个文件加入录音收件箱队列" xml:space="preserve">
+    <value>{0}개 파일을 녹음 받은편지함 대기열에 추가했습니다</value>
+  </data>
+  <data name="已将 {0} 个文件加入录音收件箱队列（{1} 个失败或不支持）" xml:space="preserve">
+    <value>{0}개 파일을 녹음 받은편지함 대기열에 추가했습니다 ({1}개 실패 또는 미지원)</value>
+  </data>
+  <data name="已添加 {0} 张会议截图" xml:space="preserve">
+    <value>회의 스크린샷 {0}장 추가됨</value>
+  </data>
+  <data name="已添加 {0} 张会议截图，{1} 张读取失败" xml:space="preserve">
+    <value>스크린샷 {0}장 추가됨, {1}장 읽기 실패</value>
+  </data>
+  <data name="已确认承诺" xml:space="preserve">
+    <value>확인된 약속</value>
+  </data>
+  <data name="已确认承诺 · 跨源" xml:space="preserve">
+    <value>확인된 약속 · 교차 출처</value>
+  </data>
+  <data name="已确认承诺 · 跨源 ({0})" xml:space="preserve">
+    <value>확인된 약속 · 교차 출처 ({0})</value>
+  </data>
+  <data name="已转为确认承诺" xml:space="preserve">
+    <value>확인된 약속으로 전환됨</value>
+  </data>
+  <data name="开发文档：选择一场已结束的会议，生成需求和任务清单" xml:space="preserve">
+    <value>개발 문서: 종료된 회의를 선택해 요구사항과 작업 목록 생성</value>
+  </data>
+  <data name="开始你的第一场会议记录" xml:space="preserve">
+    <value>첫 회의 기록 시작하기</value>
+  </data>
+  <data name="当前系统无法隐藏此窗口，截图、录屏和屏幕共享里仍能看到它，请勿共享此屏幕" xml:space="preserve">
+    <value>현재 시스템에서는 이 창을 숨길 수 없습니다. 스크린샷 및 화면 공유에 표시되므로 화면을 공유하지 마세요.</value>
+  </data>
+  <data name="当前自定义模板有尚未保存的改动，关闭将丢失这些修改。按 Ctrl+S 可先保存。" xml:space="preserve">
+    <value>저장되지 않은 사용자 지정 템플릿 변경 사항이 있습니다. 닫으면 손실됩니다. Ctrl+S로 먼저 저장하세요.</value>
+  </data>
+  <data name="当前词条有尚未保存的改动，关闭将丢失这些修改。按 Ctrl+S 可先保存。" xml:space="preserve">
+    <value>저장되지 않은 용어 변경 사항이 있습니다. 닫으면 손실됩니다. Ctrl+S로 먼저 저장하세요.</value>
+  </data>
+  <data name="录音收件箱暂不可用，且所拖文件格式不支持直接导入。" xml:space="preserve">
+    <value>녹음 받은편지함을 사용할 수 없으며 끌어온 파일 형식은 직접 가져오기를 지원하지 않습니다.</value>
+  </data>
+  <data name="录音收件箱暂不可用，将仅导入首个文件（共 {0} 个）。" xml:space="preserve">
+    <value>녹음 받은편지함을 사용할 수 없어 첫 번째 파일만 가져옵니다 (총 {0}개).</value>
+  </data>
+  <data name="录音收件箱暂不可用，将仅导入首个文件（共拖入 {0} 个）。" xml:space="preserve">
+    <value>녹음 받은편지함을 사용할 수 없어 첫 번째 파일만 가져옵니다 (총 {0}개 드롭).</value>
+  </data>
+  <data name="录音收件箱暂不可用，请在「导入音视频」中逐个导入文件。" xml:space="preserve">
+    <value>녹음 받은편지함을 사용할 수 없습니다. '미디어 가져오기'에서 하나씩 가져오세요.</value>
+  </data>
+  <data name="待同步" xml:space="preserve">
+    <value>동기화 대기</value>
+  </data>
+  <data name="微信来源：一起搜索微信导出记录和本机会议" xml:space="preserve">
+    <value>WeChat 출처: WeChat 내보내기 기록과 로컬 회의를 함께 검색</value>
+  </data>
+  <data name="快进 10 秒" xml:space="preserve">
+    <value>10초 앞으로</value>
+  </data>
+  <data name="快进 5 秒 (→)" xml:space="preserve">
+    <value>5초 앞으로 (→)</value>
+  </data>
+  <data name="快退 10 秒" xml:space="preserve">
+    <value>10초 뒤로</value>
+  </data>
+  <data name="快退 5 秒 (←)" xml:space="preserve">
+    <value>5초 뒤로 (←)</value>
+  </data>
+  <data name="您有尚未点击保存按钮的配置更改（AI 服务、远程 ASR、云同步或声音复刻密钥），关闭窗口后这些更改将会丢失。" xml:space="preserve">
+    <value>저장하지 않은 설정 변경 사항(AI 서비스, 원격 ASR, 클라우드 동기화, 음성 복제 키)이 있습니다. 닫으면 손실됩니다.</value>
+  </data>
+  <data name="截图文件已损坏或暂不可读取" xml:space="preserve">
+    <value>스크린샷 파일이 손상되었거나 읽을 수 없습니다</value>
+  </data>
+  <data name="截图无法读取" xml:space="preserve">
+    <value>스크린샷을 읽을 수 없음</value>
+  </data>
+  <data name="所拖文件均无法加入录音收件箱，请改用单文件导入或检查文件格式。" xml:space="preserve">
+    <value>드롭한 파일을 녹음 받은편지함에 추가할 수 없습니다. 단일 파일 가져오기를 사용하거나 형식을 확인하세요.</value>
+  </data>
+  <data name="所选视频格式暂不支持批量入队，请在「导入音视频」中单个导入。" xml:space="preserve">
+    <value>선택한 동영상 형식은 일괄 대기열을 아직 지원하지 않습니다. '미디어 가져오기'에서 개별적으로 가져오세요.</value>
+  </data>
+  <data name="打开「研究与复盘」查看跨源承诺与原始来源" xml:space="preserve">
+    <value>'연구 및 회고'를 열어 교차 약속과 원본 출처를 확인</value>
+  </data>
+  <data name="批量导出失败，请检查分组绑定的文件夹。" xml:space="preserve">
+    <value>일괄 내보내기에 실패했습니다. 그룹에 연결된 폴더를 확인하세요.</value>
+  </data>
+  <data name="折叠侧栏 (Ctrl+B)" xml:space="preserve">
+    <value>사이드바 접기 (Ctrl+B)</value>
+  </data>
+  <data name="折叠头部工具栏" xml:space="preserve">
+    <value>헤더 도구 모음 접기</value>
+  </data>
+  <data name="折叠或展开侧栏" xml:space="preserve">
+    <value>사이드바 접기 또는 펼치기</value>
+  </data>
+  <data name="拖动调整侧栏宽度" xml:space="preserve">
+    <value>드래그하여 사이드바 너비 조정</value>
+  </data>
+  <data name="拖动调整逐字稿与纪要宽度（双击恢复均分）" xml:space="preserve">
+    <value>드래그하여 녹취록과 회의록 너비 조정 (더블클릭하여 초기화)</value>
+  </data>
+  <data name="按分组选择" xml:space="preserve">
+    <value>그룹별 선택</value>
+  </data>
+  <data name="按发言人筛选逐字稿" xml:space="preserve">
+    <value>화자별 녹취록 필터</value>
+  </data>
+  <data name="搜索内容、来源或客户" xml:space="preserve">
+    <value>내용, 출처 또는 고객 검색</value>
+  </data>
+  <data name="搜索待办、负责人或会议…" xml:space="preserve">
+    <value>할 일, 담당자 또는 회의 검색…</value>
+  </data>
+  <data name="搜索记忆" xml:space="preserve">
+    <value>기억 검색</value>
+  </data>
+  <data name="搜索设置项" xml:space="preserve">
+    <value>설정 검색</value>
+  </data>
+  <data name="搜索设置项（如：远程 ASR、隐藏共享、词库、同步）" xml:space="preserve">
+    <value>설정 검색 (예: 원격 ASR, 캡처 숨기기, 용어집, 동기화)</value>
+  </data>
+  <data name="播放 / 暂停本场录音 (Space)" xml:space="preserve">
+    <value>녹음 재생 / 일시정지 (Space)</value>
+  </data>
+  <data name="播放倍速 {0}" xml:space="preserve">
+    <value>재생 속도 {0}</value>
+  </data>
+  <data name="播放时自动高亮并滚动到当前逐字稿" xml:space="preserve">
+    <value>재생 시 현재 녹취록 줄로 자동 강조 및 스크롤</value>
+  </data>
+  <data name="支持 WAV、MP3、M4A、MP4、FLAC 等格式；查看已结束会议时也可拖入图片作为会议截图" xml:space="preserve">
+    <value>WAV, MP3, M4A, MP4, FLAC 등 지원. 종료된 회의에 이미지를 드래그하여 스크린샷으로 추가할 수 있습니다.</value>
+  </data>
+  <data name="收起更多调节" xml:space="preserve">
+    <value>추가 조절 접기</value>
+  </data>
+  <data name="放大 (+)" xml:space="preserve">
+    <value>확대 (+)</value>
+  </data>
+  <data name="放弃并关闭" xml:space="preserve">
+    <value>변경 사항 버리고 닫기</value>
+  </data>
+  <data name="放弃未保存的模板修改？" xml:space="preserve">
+    <value>저장되지 않은 템플릿 변경 사항을 버릴까요?</value>
+  </data>
+  <data name="放弃未保存的设置更改？" xml:space="preserve">
+    <value>저장되지 않은 설정 변경 사항을 버릴까요?</value>
+  </data>
+  <data name="放弃未保存的词条修改？" xml:space="preserve">
+    <value>저장되지 않은 용어 변경 사항을 버릴까요?</value>
+  </data>
+  <data name="无匹配项" xml:space="preserve">
+    <value>일치 항목 없음</value>
+  </data>
+  <data name="无法导入该文件，请检查文件格式和权限。" xml:space="preserve">
+    <value>파일을 가져올 수 없습니다. 형식과 권한을 확인하세요.</value>
+  </data>
+  <data name="无法更新本机承诺状态，请检查磁盘空间与权限后重试。" xml:space="preserve">
+    <value>로컬 약속 상태를 업데이트할 수 없습니다. 디스크 공간과 권한을 확인하세요.</value>
+  </data>
+  <data name="无法生成加密二维码，请检查本机配置后重试。" xml:space="preserve">
+    <value>암호화 QR 코드를 생성할 수 없습니다. 로컬 설정을 확인하세요.</value>
+  </data>
+  <data name="无法转为确认承诺" xml:space="preserve">
+    <value>확인된 약속으로 전환할 수 없음</value>
+  </data>
+  <data name="暂无待办事项" xml:space="preserve">
+    <value>할 일 항목 없음</value>
+  </data>
+  <data name="暂无项目分组，可先在「来源与待办」中新建分组。" xml:space="preserve">
+    <value>프로젝트 그룹이 없습니다. 먼저 '출처 및 할 일'에서 새 그룹을 만드세요.</value>
+  </data>
+  <data name="更多调节" xml:space="preserve">
+    <value>추가 조절</value>
+  </data>
+  <data name="更换程序" xml:space="preserve">
+    <value>앱 변경</value>
+  </data>
+  <data name="更新项目记忆" xml:space="preserve">
+    <value>프로젝트 기억 업데이트</value>
+  </data>
+  <data name="未保存" xml:space="preserve">
+    <value>저장 안 됨</value>
+  </data>
+  <data name="未保存更改" xml:space="preserve">
+    <value>저장되지 않은 변경</value>
+  </data>
+  <data name="未能加入录音收件箱，请检查录音格式、磁盘空间和权限。" xml:space="preserve">
+    <value>녹음 받은편지함에 추가할 수 없습니다. 형식, 디스크 공간 및 권한을 확인하세요.</value>
+  </data>
+  <data name="未能找到可追溯的原始来源。" xml:space="preserve">
+    <value>추적 가능한 원본 출처를 찾을 수 없습니다.</value>
+  </data>
+  <data name="来自会议重点记录（{0}），请核对后点击「确认保存」。" xml:space="preserve">
+    <value>회의 핵심 기록({0})에서 가져왔습니다. 확인 후 '저장'을 누르세요.</value>
+  </data>
+  <data name="来自重点记录的变更提示（{0}），请核对后点击「确认保存」。" xml:space="preserve">
+    <value>핵심 기록의 변경 안내({0})입니다. 확인 후 '저장'을 누르세요.</value>
+  </data>
+  <data name="松开鼠标导入 {0} 个音视频并添加 {1} 张截图" xml:space="preserve">
+    <value>놓아서 미디어 {0}개 가져오기 및 스크린샷 {1}장 추가</value>
+  </data>
+  <data name="松开鼠标导入音视频" xml:space="preserve">
+    <value>놓아서 미디어 가져오기</value>
+  </data>
+  <data name="松开鼠标批量导入 {0} 个音视频" xml:space="preserve">
+    <value>놓아서 미디어 {0}개 일괄 가져오기</value>
+  </data>
+  <data name="松开鼠标添加 {0} 张会议截图" xml:space="preserve">
+    <value>놓아서 스크린샷 {0}장 추가</value>
+  </data>
+  <data name="松开鼠标添加会议截图" xml:space="preserve">
+    <value>놓아서 스크린샷 추가</value>
+  </data>
+  <data name="松开鼠标，将 {0} 个音视频文件加入转写队列" xml:space="preserve">
+    <value>놓아서 미디어 {0}개를 전사 대기열에 추가</value>
+  </data>
+  <data name="松开鼠标，将 {0} 个音视频文件加入转写队列（将跳过 {1} 个不支持项）" xml:space="preserve">
+    <value>놓아서 {0}개를 대기열에 추가 (미지원 {1}개 건너뜀)</value>
+  </data>
+  <data name="松开鼠标，将音视频文件加入转写队列" xml:space="preserve">
+    <value>놓아서 미디어를 전사 대기열에 추가</value>
+  </data>
+  <data name="核对并更新项目记忆" xml:space="preserve">
+    <value>프로젝트 기억 검토 및 업데이트</value>
+  </data>
+  <data name="正在加入录音收件箱队列…" xml:space="preserve">
+    <value>녹음 받은편지함 대기열에 추가 중…</value>
+  </data>
+  <data name="正在加载待办…" xml:space="preserve">
+    <value>할 일 불러오는 중…</value>
+  </data>
+  <data name="正在同步会议记录、词库与模板…" xml:space="preserve">
+    <value>회의 기록, 용어집 및 템플릿 동기화 중…</value>
+  </data>
+  <data name="正在导入其他文件，请等待完成或取消后再拖入。" xml:space="preserve">
+    <value>다른 파일을 가져오는 중입니다. 완료 또는 취소 후 다시 놓으세요.</value>
+  </data>
+  <data name="正在执行「{0}」。要取消当前后台任务并立即开始会议吗？" xml:space="preserve">
+    <value>「{0}」 작업이 실행 중입니다. 현재 백그라운드 작업을 취소하고 지금 회의를 시작할까요?</value>
+  </data>
+  <data name="此前原话（{0}）：{1}" xml:space="preserve">
+    <value>이전 발언({0}): {1}</value>
+  </data>
+  <data name="此处没有对应录音。" xml:space="preserve">
+    <value>여기에 해당하는 녹음이 없습니다.</value>
+  </data>
+  <data name="没有匹配的记忆。" xml:space="preserve">
+    <value>일치하는 기억이 없습니다.</value>
+  </data>
+  <data name="清空搜索" xml:space="preserve">
+    <value>검색 지우기</value>
+  </data>
+  <data name="点击下方「开始收听」实时转写，或导入本地音视频文件，会议逐字稿与 AI 纪要会整理在这里。" xml:space="preserve">
+    <value>아래 '듣기 시작'으로 실시간 전사를 시작하거나 로컬 미디어를 가져오세요. 녹취록과 AI 회의록이 여기에 정리됩니다.</value>
+  </data>
+  <data name="点击任意一句右侧 ✎ 或双击行空白区可原位编辑，或点右侧「补录内容」插入缺失片段" xml:space="preserve">
+    <value>오른쪽 ✎ 또는 빈 공간을 더블클릭해 제자리에서 편집하거나 '내용 추가'로 누락 구간을 삽입하세요</value>
+  </data>
+  <data name="点击打开云同步设置" xml:space="preserve">
+    <value>클릭하여 클라우드 동기화 설정 열기</value>
+  </data>
+  <data name="点击立即同步" xml:space="preserve">
+    <value>클릭하여 지금 동기화</value>
+  </data>
+  <data name="点击筛选所有已标星的逐字稿" xml:space="preserve">
+    <value>클릭하여 별표 표시된 줄만 필터</value>
+  </data>
+  <data name="生成中…" xml:space="preserve">
+    <value>생성 중…</value>
+  </data>
+  <data name="生成会议纪要或确认跨源承诺后，待办事项会自动汇总到这里。" xml:space="preserve">
+    <value>회의록 생성 또는 교차 약속 확인 후 할 일이 자동으로 이곳에 모입니다.</value>
+  </data>
+  <data name="研究复盘" xml:space="preserve">
+    <value>연구 및 회고</value>
+  </data>
+  <data name="确认转换" xml:space="preserve">
+    <value>전환 확인</value>
+  </data>
+  <data name="立即导出本组已完成会议" xml:space="preserve">
+    <value>이 그룹의 완료된 회의 내보내기</value>
+  </data>
+  <data name="纪要建议" xml:space="preserve">
+    <value>회의록 제안</value>
+  </data>
+  <data name="纪要建议 · AI 推断" xml:space="preserve">
+    <value>회의록 제안 · AI 추정</value>
+  </data>
+  <data name="继续导入" xml:space="preserve">
+    <value>가져오기 계속</value>
+  </data>
+  <data name="编辑原文与译文…" xml:space="preserve">
+    <value>원문 및 번역 편집…</value>
+  </data>
+  <data name="编辑此句" xml:space="preserve">
+    <value>이 줄 편집</value>
+  </data>
+  <data name="缩小 (-)" xml:space="preserve">
+    <value>축소 (-)</value>
+  </data>
+  <data name="视频下载超时，请稍后重试" xml:space="preserve">
+    <value>동영상 다운로드 시간이 초과되었습니다. 나중에 다시 시도하세요.</value>
+  </data>
+  <data name="解除当前程序关联，或直接更换导出程序？" xml:space="preserve">
+    <value>현재 앱 연결을 해제할까요, 아니면 다른 앱으로 변경할까요?</value>
+  </data>
+  <data name="记入承诺跟进" xml:space="preserve">
+    <value>약속으로 기록</value>
+  </data>
+  <data name="词库：人名、产品名、术语的写法和译法" xml:space="preserve">
+    <value>용어집: 인명, 제품명, 전문 용어의 표기 및 번역</value>
+  </data>
+  <data name="试听原声（{0}）：“{1}”" xml:space="preserve">
+    <value>원본 음성 미리듣기 ({0}): &quot;{1}&quot;</value>
+  </data>
+  <data name="该确认承诺已在其他窗口更新，已刷新最新状态" xml:space="preserve">
+    <value>이 확인된 약속이 다른 창에서 업데이트되어 최신 상태로 새로고침했습니다.</value>
+  </data>
+  <data name="请先在侧边栏为所属项目分组绑定导出文件夹。" xml:space="preserve">
+    <value>먼저 사이드바에서 해당 프로젝트 그룹에 내보내기 폴더를 연결하세요.</value>
+  </data>
+  <data name="请在主窗口「研究与复盘」中查看该跨源承诺的原始来源" xml:space="preserve">
+    <value>기본 창의 '연구 및 회고'에서 이 교차 약속의 원본 출처를 확인하세요.</value>
+  </data>
+  <data name="调整侧栏宽度" xml:space="preserve">
+    <value>사이드바 너비 조정</value>
+  </data>
+  <data name="调节透明度" xml:space="preserve">
+    <value>투명도 조절</value>
+  </data>
+  <data name="跟随播放" xml:space="preserve">
+    <value>재생 따라가기</value>
+  </data>
+  <data name="转为确认承诺" xml:space="preserve">
+    <value>확인된 약속으로 전환</value>
+  </data>
+  <data name="转为确认承诺？" xml:space="preserve">
+    <value>확인된 약속으로 전환할까요?</value>
+  </data>
+  <data name="逐字稿 ({0}/{1})" xml:space="preserve">
+    <value>녹취록 ({0}/{1})</value>
+  </data>
+  <data name="逐字稿与纪要" xml:space="preserve">
+    <value>녹취록 및 회의록</value>
+  </data>
+  <data name="重置缩放 (0)" xml:space="preserve">
+    <value>확대/축소 초기화 (0)</value>
+  </data>
+  <data name="隐藏失败 · 共享中可见" xml:space="preserve">
+    <value>숨기기 실패 · 공유 중 표시됨</value>
+  </data>
+  <data name="音视频将进入导入流程，图片将附到当前会议截图区" xml:space="preserve">
+    <value>미디어는 가져오기 절차로 이동하고 이미지는 현재 회의 스크린샷 영역에 추가됩니다.</value>
+  </data>
+  <data name="项目记忆只读授权（可选，不含客户名）" xml:space="preserve">
+    <value>프로젝트 기억 읽기 전용 권한 (선택 사항, 고객명 제외)</value>
+  </data>
+  <data name="上场：{0}" xml:space="preserve">
+    <value>지난 회의: {0}</value>
+  </data>
+  <data name="不关联分组" xml:space="preserve">
+    <value>그룹 연결 안 함</value>
+  </data>
+  <data name="仅看标星" xml:space="preserve">
+    <value>별표만 보기</value>
+  </data>
+  <data name="会内搜索" xml:space="preserve">
+    <value>회의 내 검색</value>
+  </data>
+  <data name="会内搜索 (Ctrl+F)" xml:space="preserve">
+    <value>회의 내 검색 (Ctrl+F)</value>
+  </data>
+  <data name="会前简报预热" xml:space="preserve">
+    <value>회의 전 브리핑</value>
+  </data>
+  <data name="关联项目分组" xml:space="preserve">
+    <value>프로젝트 그룹 연결</value>
+  </data>
+  <data name="已加载 {0} 条项目记忆背景" xml:space="preserve">
+    <value>프로젝트 기억 {0}개 로드됨</value>
+  </data>
+  <data name="本机暂无可用的语音识别引擎，请先完成模型下载或安装 GPU 引擎。" xml:space="preserve">
+    <value>사용 가능한 음성 인식 엔진이 없습니다. 모델을 다운로드하거나 GPU 엔진을 먼저 설치하세요.</value>
+  </data>
+  <data name="本机暂无可用的本地语音识别引擎，请先下载本地模型或安装 GPU 引擎。" xml:space="preserve">
+    <value>사용 가능한 로컬 음성 인식 엔진이 없습니다. 로컬 모델을 다운로드하거나 GPU 엔진을 먼저 설치하세요.</value>
+  </data>
 </root>

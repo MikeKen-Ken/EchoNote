@@ -6657,4 +6657,619 @@ Bob: I will handle integration testing</value>
   <data name="首次使用将下载语音检测和发言人模型（约 30 MB）。" xml:space="preserve">
     <value>First use downloads speech detection and speaker models (about 30 MB).</value>
   </data>
+  <data name="{0} / {1} 条记忆" xml:space="preserve">
+    <value>{0} / {1} memories</value>
+  </data>
+  <data name="{0} 个文件未能加入，请检查录音格式、磁盘空间和权限。" xml:space="preserve">
+    <value>{0} file(s) could not be added. Please check audio format, disk space, and permissions.</value>
+  </data>
+  <data name="· 已停止" xml:space="preserve">
+    <value>· Stopped</value>
+  </data>
+  <data name="⏹ 停止" xml:space="preserve">
+    <value>⏹ Stop</value>
+  </data>
+  <data name="■ 停止" xml:space="preserve">
+    <value>■ Stop</value>
+  </data>
+  <data name="★ 仅标星" xml:space="preserve">
+    <value>★ Starred only</value>
+  </data>
+  <data name="✓ 保存" xml:space="preserve">
+    <value>✓ Save</value>
+  </data>
+  <data name="「{0}」将写入本机跨源承诺台账并关联原会议来源；该记录仅保存在本机，不进入云同步。" xml:space="preserve">
+    <value>&quot;{0}&quot; will be written to the local cross-source commitment ledger linked to its source meeting. It stays local and is not cloud-synced.</value>
+  </data>
+  <data name="上一个匹配 (Shift+Enter)" xml:space="preserve">
+    <value>Previous match (Shift+Enter)</value>
+  </data>
+  <data name="上一张 (←)" xml:space="preserve">
+    <value>Previous image (←)</value>
+  </data>
+  <data name="下一个匹配 (Enter)" xml:space="preserve">
+    <value>Next match (Enter)</value>
+  </data>
+  <data name="下一张 (→)" xml:space="preserve">
+    <value>Next image (→)</value>
+  </data>
+  <data name="与会议授权独立，默认全部不勾选。仅开放已勾选分组的项目记忆条目，自动剥离客户名字段。" xml:space="preserve">
+    <value>Independent from meeting access; unchecked by default. Only shares project memory entries from checked groups, with customer names automatically stripped.</value>
+  </data>
+  <data name="也可以把单个或多个文件拖到这里 · 支持 WAV、MP3、M4A、MP4、FLAC 等" xml:space="preserve">
+    <value>You can also drag one or more files here · Supports WAV, MP3, M4A, MP4, FLAC, etc.</value>
+  </data>
+  <data name="云同步未开启 · 点击前往设置" xml:space="preserve">
+    <value>Cloud sync off · Click to configure</value>
+  </data>
+  <data name="云同步状态" xml:space="preserve">
+    <value>Cloud sync status</value>
+  </data>
+  <data name="仅允许客户端只读访问勾选会议的标题、纪要和逐字稿窗口，以及单独勾选的项目记忆分组（不含客户名）。客户端可能将结果发送给模型。微信和个人备注不在范围内。" xml:space="preserve">
+    <value>Allows clients read-only access only to titles, notes, and transcript windows of checked meetings, plus separately checked project memory groups (without customer names). Clients may send results to a model. WeChat and personal notes are excluded.</value>
+  </data>
+  <data name="会议录音进行中，无法同时导入音视频，请结束录音后重试" xml:space="preserve">
+    <value>A meeting recording is active. Please stop recording before importing media.</value>
+  </data>
+  <data name="便携录音正在进行中，请先停止后再开始会议" xml:space="preserve">
+    <value>Pocket recording is active. Please stop it before starting a meeting.</value>
+  </data>
+  <data name="保存到项目目录" xml:space="preserve">
+    <value>Save to project folder</value>
+  </data>
+  <data name="保存到项目目录：{0}" xml:space="preserve">
+    <value>Save to project folder: {0}</value>
+  </data>
+  <data name="保存失败" xml:space="preserve">
+    <value>Save failed</value>
+  </data>
+  <data name="停止" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="停止试听" xml:space="preserve">
+    <value>Stop preview</value>
+  </data>
+  <data name="允许 MCP 只读查询所选的 {0} 场会议和 {1} 个项目记忆分组（不含客户名、微信和个人备注）？" xml:space="preserve">
+    <value>Allow MCP read-only queries for {0} selected meeting(s) and {1} project memory group(s) (excluding customer names, WeChat, and personal notes)?</value>
+  </data>
+  <data name="全部发言人" xml:space="preserve">
+    <value>All speakers</value>
+  </data>
+  <data name="全部客户" xml:space="preserve">
+    <value>All customers</value>
+  </data>
+  <data name="全部来源" xml:space="preserve">
+    <value>All sources</value>
+  </data>
+  <data name="共 {0} 项待办 · {1} 项待完成 · {2} 项已完成 · {3} 项已确认承诺" xml:space="preserve">
+    <value>{0} to-dos · {1} pending · {2} done · {3} confirmed commitments</value>
+  </data>
+  <data name="关闭会内搜索" xml:space="preserve">
+    <value>Close in-meeting search</value>
+  </data>
+  <data name="关闭会内搜索 (Esc)" xml:space="preserve">
+    <value>Close in-meeting search (Esc)</value>
+  </data>
+  <data name="关闭悬浮字幕" xml:space="preserve">
+    <value>Close floating subtitles</value>
+  </data>
+  <data name="内容过长，已截断" xml:space="preserve">
+    <value>Content too long, truncated</value>
+  </data>
+  <data name="减小字号" xml:space="preserve">
+    <value>Decrease font size</value>
+  </data>
+  <data name="切换播放倍速 (1x → 1.25x → 1.5x → 2x → 0.75x)" xml:space="preserve">
+    <value>Cycle playback speed (1x → 1.25x → 1.5x → 2x → 0.75x)</value>
+  </data>
+  <data name="勾选本组" xml:space="preserve">
+    <value>Select group</value>
+  </data>
+  <data name="匹配 {0} 组" xml:space="preserve">
+    <value>{0} section(s) matched</value>
+  </data>
+  <data name="匹配 {0} 项 · 待完成 {1} · 已完成 {2}" xml:space="preserve">
+    <value>{0} matched · {1} pending · {2} done</value>
+  </data>
+  <data name="原记录内容" xml:space="preserve">
+    <value>Original entry</value>
+  </data>
+  <data name="原话" xml:space="preserve">
+    <value>Original quote</value>
+  </data>
+  <data name="取消导入并开始" xml:space="preserve">
+    <value>Cancel import and start</value>
+  </data>
+  <data name="取消本组" xml:space="preserve">
+    <value>Unselect group</value>
+  </data>
+  <data name="取消闭麦" xml:space="preserve">
+    <value>Unmute</value>
+  </data>
+  <data name="同步失败" xml:space="preserve">
+    <value>Sync failed</value>
+  </data>
+  <data name="后台任务正在停止，请稍后再试" xml:space="preserve">
+    <value>Background task is stopping, please try again shortly</value>
+  </data>
+  <data name="后台导入" xml:space="preserve">
+    <value>Background import</value>
+  </data>
+  <data name="后台导入进行中" xml:space="preserve">
+    <value>Background import in progress</value>
+  </data>
+  <data name="图片将保存到当前已结束会议的截图区" xml:space="preserve">
+    <value>Images will be saved to the current ended meeting's screenshots</value>
+  </data>
+  <data name="图片格式无效、体积过大或无法读取，未添加截图" xml:space="preserve">
+    <value>Invalid format, file too large, or unreadable image. Screenshot not added.</value>
+  </data>
+  <data name="在本场逐字稿与纪要中搜索…" xml:space="preserve">
+    <value>Search transcript and notes in this meeting…</value>
+  </data>
+  <data name="增大字号" xml:space="preserve">
+    <value>Increase font size</value>
+  </data>
+  <data name="复制 mcp.json" xml:space="preserve">
+    <value>Copy mcp.json</value>
+  </data>
+  <data name="复制图片" xml:space="preserve">
+    <value>Copy image</value>
+  </data>
+  <data name="复制失败" xml:space="preserve">
+    <value>Copy failed</value>
+  </data>
+  <data name="复制建议话术到剪贴板" xml:space="preserve">
+    <value>Copy suggested reply to clipboard</value>
+  </data>
+  <data name="复制当前截图到剪贴板" xml:space="preserve">
+    <value>Copy current screenshot to clipboard</value>
+  </data>
+  <data name="复制给 IDE / Agent" xml:space="preserve">
+    <value>Copy for IDE / Agent</value>
+  </data>
+  <data name="复制话术" xml:space="preserve">
+    <value>Copy reply</value>
+  </data>
+  <data name="实时会议" xml:space="preserve">
+    <value>Live meeting</value>
+  </data>
+  <data name="客户筛选" xml:space="preserve">
+    <value>Filter by customer</value>
+  </data>
+  <data name="将当前重点预填到项目记忆草稿，核对后保存" xml:space="preserve">
+    <value>Prefill this highlight into a project memory draft to review and save</value>
+  </data>
+  <data name="将打开导入音视频窗口继续导入" xml:space="preserve">
+    <value>Opens the import media window to continue</value>
+  </data>
+  <data name="将此 AI 纪要建议显式确认为本机承诺（仅存本机，不进入云同步）" xml:space="preserve">
+    <value>Explicitly confirm this AI note suggestion as a local commitment (stored locally only, not cloud-synced)</value>
+  </data>
+  <data name="将自动加入录音收件箱队列并后台转写" xml:space="preserve">
+    <value>Will be queued in Recording Inbox for background transcription</value>
+  </data>
+  <data name="展开侧栏 (Ctrl+B)" xml:space="preserve">
+    <value>Expand sidebar (Ctrl+B)</value>
+  </data>
+  <data name="展开头部工具栏" xml:space="preserve">
+    <value>Expand header toolbar</value>
+  </data>
+  <data name="已保存到项目目录：{0}" xml:space="preserve">
+    <value>Saved to project folder: {0}</value>
+  </data>
+  <data name="已停止 · 点按复制" xml:space="preserve">
+    <value>Stopped · Tap to copy</value>
+  </data>
+  <data name="已停止生成" xml:space="preserve">
+    <value>Generation stopped</value>
+  </data>
+  <data name="已加入 {0} 个文件到转写队列。" xml:space="preserve">
+    <value>Added {0} file(s) to the transcription queue.</value>
+  </data>
+  <data name="已加入 {0} 个文件，{1} 个失败或不支持。请检查录音格式、磁盘空间和权限。" xml:space="preserve">
+    <value>Added {0} file(s); {1} failed or unsupported. Please check format, disk space, and permissions.</value>
+  </data>
+  <data name="已加入录音收件箱 {0} 个文件，{1} 个未能导入" xml:space="preserve">
+    <value>Added {0} file(s) to Recording Inbox; {1} failed</value>
+  </data>
+  <data name="已复制截图到剪贴板" xml:space="preserve">
+    <value>Screenshot copied to clipboard</value>
+  </data>
+  <data name="已导出 {0} 场，失败 {1} 场" xml:space="preserve">
+    <value>Exported {0}, failed {1}</value>
+  </data>
+  <data name="已将 {0} 个文件加入录音收件箱队列" xml:space="preserve">
+    <value>Added {0} file(s) to Recording Inbox queue</value>
+  </data>
+  <data name="已将 {0} 个文件加入录音收件箱队列（{1} 个失败或不支持）" xml:space="preserve">
+    <value>Added {0} file(s) to Recording Inbox queue ({1} failed or unsupported)</value>
+  </data>
+  <data name="已添加 {0} 张会议截图" xml:space="preserve">
+    <value>Added {0} meeting screenshot(s)</value>
+  </data>
+  <data name="已添加 {0} 张会议截图，{1} 张读取失败" xml:space="preserve">
+    <value>Added {0} screenshot(s); {1} failed to read</value>
+  </data>
+  <data name="已确认承诺" xml:space="preserve">
+    <value>Confirmed commitment</value>
+  </data>
+  <data name="已确认承诺 · 跨源" xml:space="preserve">
+    <value>Confirmed commitment · Cross-source</value>
+  </data>
+  <data name="已确认承诺 · 跨源 ({0})" xml:space="preserve">
+    <value>Confirmed commitment · Cross-source ({0})</value>
+  </data>
+  <data name="已转为确认承诺" xml:space="preserve">
+    <value>Converted to confirmed commitment</value>
+  </data>
+  <data name="开发文档：选择一场已结束的会议，生成需求和任务清单" xml:space="preserve">
+    <value>Dev brief: pick an ended meeting to generate requirements and tasks</value>
+  </data>
+  <data name="开始你的第一场会议记录" xml:space="preserve">
+    <value>Start your first meeting note</value>
+  </data>
+  <data name="当前系统无法隐藏此窗口，截图、录屏和屏幕共享里仍能看到它，请勿共享此屏幕" xml:space="preserve">
+    <value>This system cannot hide this window from captures or screen sharing. Do not share this screen.</value>
+  </data>
+  <data name="当前自定义模板有尚未保存的改动，关闭将丢失这些修改。按 Ctrl+S 可先保存。" xml:space="preserve">
+    <value>Unsaved custom template changes will be lost if you close. Press Ctrl+S to save first.</value>
+  </data>
+  <data name="当前词条有尚未保存的改动，关闭将丢失这些修改。按 Ctrl+S 可先保存。" xml:space="preserve">
+    <value>Unsaved glossary entry changes will be lost if you close. Press Ctrl+S to save first.</value>
+  </data>
+  <data name="录音收件箱暂不可用，且所拖文件格式不支持直接导入。" xml:space="preserve">
+    <value>Recording Inbox is unavailable and the dragged file format is not supported for direct import.</value>
+  </data>
+  <data name="录音收件箱暂不可用，将仅导入首个文件（共 {0} 个）。" xml:space="preserve">
+    <value>Recording Inbox is unavailable; only the first file will be imported ({0} total).</value>
+  </data>
+  <data name="录音收件箱暂不可用，将仅导入首个文件（共拖入 {0} 个）。" xml:space="preserve">
+    <value>Recording Inbox is unavailable; only the first dropped file will be imported ({0} total).</value>
+  </data>
+  <data name="录音收件箱暂不可用，请在「导入音视频」中逐个导入文件。" xml:space="preserve">
+    <value>Recording Inbox is unavailable. Please import files one by one in Import Media.</value>
+  </data>
+  <data name="待同步" xml:space="preserve">
+    <value>Pending sync</value>
+  </data>
+  <data name="微信来源：一起搜索微信导出记录和本机会议" xml:space="preserve">
+    <value>WeChat source: search WeChat exports alongside local meetings</value>
+  </data>
+  <data name="快进 10 秒" xml:space="preserve">
+    <value>Forward 10s</value>
+  </data>
+  <data name="快进 5 秒 (→)" xml:space="preserve">
+    <value>Forward 5s (→)</value>
+  </data>
+  <data name="快退 10 秒" xml:space="preserve">
+    <value>Rewind 10s</value>
+  </data>
+  <data name="快退 5 秒 (←)" xml:space="preserve">
+    <value>Rewind 5s (←)</value>
+  </data>
+  <data name="您有尚未点击保存按钮的配置更改（AI 服务、远程 ASR、云同步或声音复刻密钥），关闭窗口后这些更改将会丢失。" xml:space="preserve">
+    <value>You have unsaved configuration changes (AI service, remote ASR, cloud sync, or voice clone key). Closing will discard them.</value>
+  </data>
+  <data name="截图文件已损坏或暂不可读取" xml:space="preserve">
+    <value>Screenshot file is corrupted or unreadable</value>
+  </data>
+  <data name="截图无法读取" xml:space="preserve">
+    <value>Cannot read screenshot</value>
+  </data>
+  <data name="所拖文件均无法加入录音收件箱，请改用单文件导入或检查文件格式。" xml:space="preserve">
+    <value>None of the dropped files could be added to Recording Inbox. Try single-file import or check formats.</value>
+  </data>
+  <data name="所选视频格式暂不支持批量入队，请在「导入音视频」中单个导入。" xml:space="preserve">
+    <value>Selected video format cannot be batch-queued yet. Please import it individually in Import Media.</value>
+  </data>
+  <data name="打开「研究与复盘」查看跨源承诺与原始来源" xml:space="preserve">
+    <value>Open Research &amp; Review to view cross-source commitments and original sources</value>
+  </data>
+  <data name="批量导出失败，请检查分组绑定的文件夹。" xml:space="preserve">
+    <value>Batch export failed. Please check the folder bound to this group.</value>
+  </data>
+  <data name="折叠侧栏 (Ctrl+B)" xml:space="preserve">
+    <value>Collapse sidebar (Ctrl+B)</value>
+  </data>
+  <data name="折叠头部工具栏" xml:space="preserve">
+    <value>Collapse header toolbar</value>
+  </data>
+  <data name="折叠或展开侧栏" xml:space="preserve">
+    <value>Collapse or expand sidebar</value>
+  </data>
+  <data name="拖动调整侧栏宽度" xml:space="preserve">
+    <value>Drag to resize sidebar</value>
+  </data>
+  <data name="拖动调整逐字稿与纪要宽度（双击恢复均分）" xml:space="preserve">
+    <value>Drag to resize transcript and notes panes (double-click to reset)</value>
+  </data>
+  <data name="按分组选择" xml:space="preserve">
+    <value>Select by group</value>
+  </data>
+  <data name="按发言人筛选逐字稿" xml:space="preserve">
+    <value>Filter transcript by speaker</value>
+  </data>
+  <data name="搜索内容、来源或客户" xml:space="preserve">
+    <value>Search content, source, or customer</value>
+  </data>
+  <data name="搜索待办、负责人或会议…" xml:space="preserve">
+    <value>Search to-dos, owners, or meetings…</value>
+  </data>
+  <data name="搜索记忆" xml:space="preserve">
+    <value>Search memories</value>
+  </data>
+  <data name="搜索设置项" xml:space="preserve">
+    <value>Search settings</value>
+  </data>
+  <data name="搜索设置项（如：远程 ASR、隐藏共享、词库、同步）" xml:space="preserve">
+    <value>Search settings (e.g. remote ASR, hide capture, glossary, sync)</value>
+  </data>
+  <data name="播放 / 暂停本场录音 (Space)" xml:space="preserve">
+    <value>Play / pause recording (Space)</value>
+  </data>
+  <data name="播放倍速 {0}" xml:space="preserve">
+    <value>Playback speed {0}</value>
+  </data>
+  <data name="播放时自动高亮并滚动到当前逐字稿" xml:space="preserve">
+    <value>Auto-highlight and scroll to the current transcript line during playback</value>
+  </data>
+  <data name="支持 WAV、MP3、M4A、MP4、FLAC 等格式；查看已结束会议时也可拖入图片作为会议截图" xml:space="preserve">
+    <value>Supports WAV, MP3, M4A, MP4, FLAC, etc. Drag images onto an ended meeting to add screenshots.</value>
+  </data>
+  <data name="收起更多调节" xml:space="preserve">
+    <value>Hide extra controls</value>
+  </data>
+  <data name="放大 (+)" xml:space="preserve">
+    <value>Zoom in (+)</value>
+  </data>
+  <data name="放弃并关闭" xml:space="preserve">
+    <value>Discard and close</value>
+  </data>
+  <data name="放弃未保存的模板修改？" xml:space="preserve">
+    <value>Discard unsaved template changes?</value>
+  </data>
+  <data name="放弃未保存的设置更改？" xml:space="preserve">
+    <value>Discard unsaved settings changes?</value>
+  </data>
+  <data name="放弃未保存的词条修改？" xml:space="preserve">
+    <value>Discard unsaved glossary changes?</value>
+  </data>
+  <data name="无匹配项" xml:space="preserve">
+    <value>No matches</value>
+  </data>
+  <data name="无法导入该文件，请检查文件格式和权限。" xml:space="preserve">
+    <value>Could not import this file. Please check format and permissions.</value>
+  </data>
+  <data name="无法更新本机承诺状态，请检查磁盘空间与权限后重试。" xml:space="preserve">
+    <value>Could not update local commitment status. Please check disk space and permissions.</value>
+  </data>
+  <data name="无法生成加密二维码，请检查本机配置后重试。" xml:space="preserve">
+    <value>Could not generate encrypted QR code. Please check local settings and retry.</value>
+  </data>
+  <data name="无法转为确认承诺" xml:space="preserve">
+    <value>Could not convert to confirmed commitment</value>
+  </data>
+  <data name="暂无待办事项" xml:space="preserve">
+    <value>No to-do items yet</value>
+  </data>
+  <data name="暂无项目分组，可先在「来源与待办」中新建分组。" xml:space="preserve">
+    <value>No project groups yet. Create one in Sources &amp; To-dos first.</value>
+  </data>
+  <data name="更多调节" xml:space="preserve">
+    <value>More controls</value>
+  </data>
+  <data name="更换程序" xml:space="preserve">
+    <value>Change app</value>
+  </data>
+  <data name="更新项目记忆" xml:space="preserve">
+    <value>Update project memory</value>
+  </data>
+  <data name="未保存" xml:space="preserve">
+    <value>Unsaved</value>
+  </data>
+  <data name="未保存更改" xml:space="preserve">
+    <value>Unsaved changes</value>
+  </data>
+  <data name="未能加入录音收件箱，请检查录音格式、磁盘空间和权限。" xml:space="preserve">
+    <value>Could not add to Recording Inbox. Please check format, disk space, and permissions.</value>
+  </data>
+  <data name="未能找到可追溯的原始来源。" xml:space="preserve">
+    <value>Could not find a traceable original source.</value>
+  </data>
+  <data name="来自会议重点记录（{0}），请核对后点击「确认保存」。" xml:space="preserve">
+    <value>From meeting highlights ({0}). Review and click Confirm Save.</value>
+  </data>
+  <data name="来自重点记录的变更提示（{0}），请核对后点击「确认保存」。" xml:space="preserve">
+    <value>Change hint from highlights ({0}). Review and click Confirm Save.</value>
+  </data>
+  <data name="松开鼠标导入 {0} 个音视频并添加 {1} 张截图" xml:space="preserve">
+    <value>Drop to import {0} media file(s) and add {1} screenshot(s)</value>
+  </data>
+  <data name="松开鼠标导入音视频" xml:space="preserve">
+    <value>Drop to import media</value>
+  </data>
+  <data name="松开鼠标批量导入 {0} 个音视频" xml:space="preserve">
+    <value>Drop to batch import {0} media file(s)</value>
+  </data>
+  <data name="松开鼠标添加 {0} 张会议截图" xml:space="preserve">
+    <value>Drop to add {0} screenshot(s)</value>
+  </data>
+  <data name="松开鼠标添加会议截图" xml:space="preserve">
+    <value>Drop to add screenshot</value>
+  </data>
+  <data name="松开鼠标，将 {0} 个音视频文件加入转写队列" xml:space="preserve">
+    <value>Drop to queue {0} media file(s) for transcription</value>
+  </data>
+  <data name="松开鼠标，将 {0} 个音视频文件加入转写队列（将跳过 {1} 个不支持项）" xml:space="preserve">
+    <value>Drop to queue {0} media file(s) ({1} unsupported skipped)</value>
+  </data>
+  <data name="松开鼠标，将音视频文件加入转写队列" xml:space="preserve">
+    <value>Drop to queue media file(s) for transcription</value>
+  </data>
+  <data name="核对并更新项目记忆" xml:space="preserve">
+    <value>Review and update project memory</value>
+  </data>
+  <data name="正在加入录音收件箱队列…" xml:space="preserve">
+    <value>Adding to Recording Inbox queue…</value>
+  </data>
+  <data name="正在加载待办…" xml:space="preserve">
+    <value>Loading to-dos…</value>
+  </data>
+  <data name="正在同步会议记录、词库与模板…" xml:space="preserve">
+    <value>Syncing meetings, glossary, and templates…</value>
+  </data>
+  <data name="正在导入其他文件，请等待完成或取消后再拖入。" xml:space="preserve">
+    <value>Another import is running. Wait or cancel before dropping more files.</value>
+  </data>
+  <data name="正在执行「{0}」。要取消当前后台任务并立即开始会议吗？" xml:space="preserve">
+    <value>&quot;{0}&quot; is running in the background. Cancel it and start the meeting now?</value>
+  </data>
+  <data name="此前原话（{0}）：{1}" xml:space="preserve">
+    <value>Earlier quote ({0}): {1}</value>
+  </data>
+  <data name="此处没有对应录音。" xml:space="preserve">
+    <value>No matching recording here.</value>
+  </data>
+  <data name="没有匹配的记忆。" xml:space="preserve">
+    <value>No matching memories.</value>
+  </data>
+  <data name="清空搜索" xml:space="preserve">
+    <value>Clear search</value>
+  </data>
+  <data name="点击下方「开始收听」实时转写，或导入本地音视频文件，会议逐字稿与 AI 纪要会整理在这里。" xml:space="preserve">
+    <value>Click Start Listening below for live transcription, or import a local media file. Transcripts and AI notes will appear here.</value>
+  </data>
+  <data name="点击任意一句右侧 ✎ 或双击行空白区可原位编辑，或点右侧「补录内容」插入缺失片段" xml:space="preserve">
+    <value>Click ✎ on the right or double-click a row to edit inline, or click Insert Lines to add missing text</value>
+  </data>
+  <data name="点击打开云同步设置" xml:space="preserve">
+    <value>Click to open cloud sync settings</value>
+  </data>
+  <data name="点击立即同步" xml:space="preserve">
+    <value>Click to sync now</value>
+  </data>
+  <data name="点击筛选所有已标星的逐字稿" xml:space="preserve">
+    <value>Click to filter starred transcript lines</value>
+  </data>
+  <data name="生成中…" xml:space="preserve">
+    <value>Generating…</value>
+  </data>
+  <data name="生成会议纪要或确认跨源承诺后，待办事项会自动汇总到这里。" xml:space="preserve">
+    <value>To-do items appear here automatically after generating meeting notes or confirming cross-source commitments.</value>
+  </data>
+  <data name="研究复盘" xml:space="preserve">
+    <value>Research &amp; Review</value>
+  </data>
+  <data name="确认转换" xml:space="preserve">
+    <value>Confirm conversion</value>
+  </data>
+  <data name="立即导出本组已完成会议" xml:space="preserve">
+    <value>Export completed meetings in this group</value>
+  </data>
+  <data name="纪要建议" xml:space="preserve">
+    <value>Note suggestion</value>
+  </data>
+  <data name="纪要建议 · AI 推断" xml:space="preserve">
+    <value>Note suggestion · AI inferred</value>
+  </data>
+  <data name="继续导入" xml:space="preserve">
+    <value>Continue import</value>
+  </data>
+  <data name="编辑原文与译文…" xml:space="preserve">
+    <value>Edit original and translation…</value>
+  </data>
+  <data name="编辑此句" xml:space="preserve">
+    <value>Edit this line</value>
+  </data>
+  <data name="缩小 (-)" xml:space="preserve">
+    <value>Zoom out (-)</value>
+  </data>
+  <data name="视频下载超时，请稍后重试" xml:space="preserve">
+    <value>Video download timed out. Please try again later.</value>
+  </data>
+  <data name="解除当前程序关联，或直接更换导出程序？" xml:space="preserve">
+    <value>Unlink the current app, or switch to another export app?</value>
+  </data>
+  <data name="记入承诺跟进" xml:space="preserve">
+    <value>Track as commitment</value>
+  </data>
+  <data name="词库：人名、产品名、术语的写法和译法" xml:space="preserve">
+    <value>Glossary: spellings and translations for names, products, and terms</value>
+  </data>
+  <data name="试听原声（{0}）：“{1}”" xml:space="preserve">
+    <value>Preview audio ({0}): &quot;{1}&quot;</value>
+  </data>
+  <data name="该确认承诺已在其他窗口更新，已刷新最新状态" xml:space="preserve">
+    <value>This confirmed commitment was updated in another window and has been refreshed.</value>
+  </data>
+  <data name="请先在侧边栏为所属项目分组绑定导出文件夹。" xml:space="preserve">
+    <value>Bind an export folder to this project group in the sidebar first.</value>
+  </data>
+  <data name="请在主窗口「研究与复盘」中查看该跨源承诺的原始来源" xml:space="preserve">
+    <value>View the original source of this commitment in Research &amp; Review in the main window.</value>
+  </data>
+  <data name="调整侧栏宽度" xml:space="preserve">
+    <value>Resize sidebar</value>
+  </data>
+  <data name="调节透明度" xml:space="preserve">
+    <value>Adjust opacity</value>
+  </data>
+  <data name="跟随播放" xml:space="preserve">
+    <value>Follow playback</value>
+  </data>
+  <data name="转为确认承诺" xml:space="preserve">
+    <value>Convert to commitment</value>
+  </data>
+  <data name="转为确认承诺？" xml:space="preserve">
+    <value>Convert to confirmed commitment?</value>
+  </data>
+  <data name="逐字稿 ({0}/{1})" xml:space="preserve">
+    <value>Transcript ({0}/{1})</value>
+  </data>
+  <data name="逐字稿与纪要" xml:space="preserve">
+    <value>Transcript &amp; notes</value>
+  </data>
+  <data name="重置缩放 (0)" xml:space="preserve">
+    <value>Reset zoom (0)</value>
+  </data>
+  <data name="隐藏失败 · 共享中可见" xml:space="preserve">
+    <value>Hide failed · Visible in share</value>
+  </data>
+  <data name="音视频将进入导入流程，图片将附到当前会议截图区" xml:space="preserve">
+    <value>Media will enter the import flow; images will attach to the current meeting's screenshots.</value>
+  </data>
+  <data name="项目记忆只读授权（可选，不含客户名）" xml:space="preserve">
+    <value>Read-only project memory access (optional, no customer names)</value>
+  </data>
+  <data name="上场：{0}" xml:space="preserve">
+    <value>Last: {0}</value>
+  </data>
+  <data name="不关联分组" xml:space="preserve">
+    <value>No group</value>
+  </data>
+  <data name="仅看标星" xml:space="preserve">
+    <value>Starred only</value>
+  </data>
+  <data name="会内搜索" xml:space="preserve">
+    <value>Search in meeting</value>
+  </data>
+  <data name="会内搜索 (Ctrl+F)" xml:space="preserve">
+    <value>Search in meeting (Ctrl+F)</value>
+  </data>
+  <data name="会前简报预热" xml:space="preserve">
+    <value>Pre-meeting brief</value>
+  </data>
+  <data name="关联项目分组" xml:space="preserve">
+    <value>Link project group</value>
+  </data>
+  <data name="已加载 {0} 条项目记忆背景" xml:space="preserve">
+    <value>Loaded {0} project memory note(s)</value>
+  </data>
+  <data name="本机暂无可用的语音识别引擎，请先完成模型下载或安装 GPU 引擎。" xml:space="preserve">
+    <value>No speech recognition engine available. Download an on-device model or install the GPU engine first.</value>
+  </data>
+  <data name="本机暂无可用的本地语音识别引擎，请先下载本地模型或安装 GPU 引擎。" xml:space="preserve">
+    <value>No local speech recognition engine available. Download an on-device model or install the GPU engine first.</value>
+  </data>
 </root>

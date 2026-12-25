@@ -552,10 +552,50 @@ public sealed class NotesEngine
         }
     }
 
+    private readonly object sessionCtsGate = new();
+    private readonly Dictionary<string, CancellationTokenSource> sessionCts = new(StringComparer.Ordinal);
+
+    private CancellationToken GetSessionToken(string id)
+    {
+        lock (sessionCtsGate)
+        {
+            if (!sessionCts.TryGetValue(id, out var cts) || cts.IsCancellationRequested)
+            {
+                cts = new CancellationTokenSource();
+                sessionCts[id] = cts;
+            }
+            return cts.Token;
+        }
+    }
+
+    public void CancelSession(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return;
+        CancellationTokenSource? cts;
+        lock (sessionCtsGate)
+            sessionCts.Remove(id, out cts);
+        try { cts?.Cancel(); } catch { }
+
+        List<PendingFinalJob> dropped = [];
+        lock (stateGate)
+        {
+            for (var i = pendingFinals.Count - 1; i >= 0; i--)
+            {
+                if (pendingFinals[i].Id == id)
+                {
+                    dropped.Add(pendingFinals[i]);
+                    pendingFinals.RemoveAt(i);
+                }
+            }
+        }
+        foreach (var job in dropped) job.Completion.TrySetCanceled();
+    }
+
     public NotesEngine(AiClient ai, SessionStore store)
     {
         this.ai = ai;
         this.store = store;
+        store.SessionDeleted += CancelSession;
     }
 
     /// Names for the translation glossary: "江充 (heard as 江松, 江冲)".
@@ -758,8 +798,10 @@ public sealed class NotesEngine
 
     private async Task RunUpdateAsync(string id, bool final, bool automatic, TaskCompletionSource? completion)
     {
+        var ct = GetSessionToken(id);
         try
         {
+            if (ct.IsCancellationRequested) return;
             var session = store.Snapshot(id, freezeLines: true);
             if (session == null || session.Lines.Count == 0)
             {
@@ -864,9 +906,9 @@ public sealed class NotesEngine
                     // No token limit: notes are used however long they come. A limit cut long replies off
                     // mid-JSON, and a cut-off reply is no notes at all (issue #4).
                     p => ai.Chat(p + glossary + userNotesExtra, $"Update the notes. Write them in {lang}. Preserve all distinct details.",
-                        AiClient.Priority.Notes, json: true, maxTokens: null, timeout: NotesTimeout),
+                        AiClient.Priority.Notes, json: true, maxTokens: null, timeout: NotesTimeout, ct: ct),
                     finalChat: p => ai.Chat(p + glossary + userNotesExtra, $"Update the notes. Write them in {lang}.",
-                        AiClient.Priority.Notes, json: true, maxTokens: null, timeout: NotesTimeout),
+                        AiClient.Priority.Notes, json: true, maxTokens: null, timeout: NotesTimeout, ct: ct),
                     from: from, previous: from > 0 ? based : null, changed: changed);
             }
             else
@@ -874,7 +916,7 @@ public sealed class NotesEngine
                 for (var attempt = 1; attempt <= (final ? 2 : 1); attempt++)
                 {
                     var raw = await ai.Chat(prompt, $"Update the notes. Write them in {lang}.", AiClient.Priority.Notes,
-                        json: true, maxTokens: null, timeout: NotesTimeout);
+                        json: true, maxTokens: null, timeout: NotesTimeout, ct: ct);
                     var parsed = NotesPrompt.Parse(raw, lines.Select(l => l.T).ToList(), lines.FirstOrDefault()?.T ?? 0, template);
                     if (parsed == null) break;
                     if (NotesPrompt.Written(parsed, lang)) { next = parsed; break; }
@@ -904,6 +946,7 @@ public sealed class NotesEngine
             next.Covered = lines.Count;
             next.UpdatedAt = DateTime.UtcNow;
             next.Final = final;
+            if (ct.IsCancellationRequested) return;
             RecordCheckpoint(id, next, lines.Select(LineStamp.Of).ToHashSet(), mergedUserNotes);
             if (id == ShownId) Notes = next;
             store.SetNotes(id, next);
@@ -915,6 +958,10 @@ public sealed class NotesEngine
                 catch (Exception ex) { Log.Debug($"notes: final hook failed ({ex.GetType().Name})"); }
             }
             Log.Debug($"notes: {(final ? "final" : "live")} update {changed.Length} new or updated lines → {next.Topics.Count} topics in {(int)(DateTime.Now - started).TotalSeconds} s");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Log.Debug($"notes: canceled for deleted session {id}");
         }
         catch (AiException e)
         {

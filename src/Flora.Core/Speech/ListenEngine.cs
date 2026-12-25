@@ -145,6 +145,7 @@ public sealed class ListenEngine : IDisposable
         isRunning = true;
         eventsClosed = false;
         isPaused = false;
+        lock (pcTextGate) recentPcUtterances.Clear();
         completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var prevCts = cancellation;
         cancellation = new();
@@ -251,6 +252,7 @@ public sealed class ListenEngine : IDisposable
         if (!isRunning) return;
         isRunning = false;
         isPaused = false;
+        lock (pcTextGate) recentPcUtterances.Clear();
         var currentChannels = channels;
         foreach (var c in currentChannels)
         {
@@ -795,6 +797,44 @@ public sealed class ListenEngine : IDisposable
         return outp;
     }
 
+    private readonly object pcTextGate = new();
+    private readonly List<(long From, long To, string Text)> recentPcUtterances = [];
+    private const int MaxRecentPcUtterances = 24;
+
+    private void RecordPcUtterance(long from, long to, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        lock (pcTextGate)
+        {
+            recentPcUtterances.Add((from, to, text));
+            var minKeep = to - (long)(EchoCheck.MaxLag * Recognizer.SampleRate * 2.5);
+            recentPcUtterances.RemoveAll(u => u.To < minKeep);
+            if (recentPcUtterances.Count > MaxRecentPcUtterances)
+                recentPcUtterances.RemoveRange(0, recentPcUtterances.Count - MaxRecentPcUtterances);
+        }
+    }
+
+    private string? TryGetRecentPcText(long from, long to, long maxAllowedLagSamples)
+    {
+        lock (pcTextGate)
+        {
+            if (recentPcUtterances.Count == 0) return null;
+            var parts = recentPcUtterances
+                .Where(u =>
+                {
+                    var overlap = Math.Min(u.To, to) - Math.Max(u.From, from);
+                    var dur = Math.Max(1, u.To - u.From);
+                    return overlap > 0 && overlap * 2 >= Math.Min(dur, to - from);
+                })
+                .ToList();
+            if (parts.Count == 0) return null;
+            var latestEnd = parts.Max(u => u.To);
+            // Only trust the cache when it covers close to the tail of the requested window.
+            if (to - latestEnd > maxAllowedLagSamples) return null;
+            return string.Join(" ", parts.Select(u => u.Text));
+        }
+    }
+
     /// The microphone hearing the speakers: the PC played the same words a moment before, so it is
     /// the far side again, not someone in the room.
     private bool IsEcho(Channel c, long start, int length, string heard)
@@ -804,6 +844,13 @@ public sealed class ListenEngine : IDisposable
         var rate = Recognizer.SampleRate;
         var from = Math.Max(0, start - (long)(EchoCheck.MaxLag * rate));
         var to = start + length + rate / 4;
+        // Guard short utterances (< 8 letters) against false echo suppression from text-cache fast path.
+        var allowTextCache = StableDraft.Letters(heard) >= 8;
+        if (allowTextCache && TryGetRecentPcText(from, to, rate / 2) is { } cachedText && EchoCheck.IsEcho(heard, cachedText))
+        {
+            Log.Debug($"listen: microphone {length / (double)rate:F1} s matched cached PC utterance, skipped duplicate ASR decode");
+            return true;
+        }
         // The PC's channel may be slightly behind on its own thread: wait on its feed signal with a
         // short bounded deadline (400 ms) rather than blocking mic decoding for 2 s when PC lags.
         const int maxWaitMs = 400;
@@ -819,6 +866,12 @@ public sealed class ListenEngine : IDisposable
         }
         to = Math.Min(to, Interlocked.Read(ref pc.Fed));
         if (to - from > pc.History.Length || to - from < rate / 2) return false;
+        // Re-check cached text after waiting for PC channel to catch up.
+        if (allowTextCache && TryGetRecentPcText(from, to, rate / 2) is { } lateCachedText && EchoCheck.IsEcho(heard, lateCachedText))
+        {
+            Log.Debug($"listen: microphone {length / (double)rate:F1} s matched caught-up PC utterance, skipped duplicate ASR decode");
+            return true;
+        }
         var played = Slice(pc.History, from, to);
         if (!EchoCheck.Playing(played)) return false;
         var said = HeardText.Clean(recognizer.Recognize(played).Text);
@@ -864,6 +917,8 @@ public sealed class ListenEngine : IDisposable
                 Log.Debug($"listen: {piece.Length / (double)rate:F1} s on the microphone is the speakers' echo, left out");
                 continue;
             }
+            if (c.Index == 0)
+                RecordPcUtterance(start + edges[k], start + edges[k + 1], text);
             said = true;
             if (!eventsClosed)
             {

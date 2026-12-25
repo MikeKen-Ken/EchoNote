@@ -92,6 +92,63 @@ public sealed class MeetingController
     private readonly object lifecycleGate = new();
     private readonly object postProcessGate = new();
     private readonly List<Task> postProcessTasks = [];
+    private readonly Queue<(string Id, string?[] Paths, List<TranscriptLine> Lines)> deferredRedos = new();
+    private readonly object sessionCtsGate = new();
+    private readonly Dictionary<string, CancellationTokenSource> sessionCts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> refineDelayCts = new(StringComparer.Ordinal);
+
+    private CancellationToken GetSessionToken(string sessionId)
+    {
+        lock (sessionCtsGate)
+        {
+            if (!sessionCts.TryGetValue(sessionId, out var cts) || cts.IsCancellationRequested)
+            {
+                cts?.Dispose();
+                cts = new CancellationTokenSource();
+                sessionCts[sessionId] = cts;
+            }
+            return cts.Token;
+        }
+    }
+
+    public void CancelSessionWork(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId)) return;
+        CancellationTokenSource? cts;
+        CancellationTokenSource? delay;
+        lock (sessionCtsGate)
+        {
+            sessionCts.Remove(sessionId, out cts);
+            refineDelayCts.Remove(sessionId, out delay);
+        }
+        // Cancel without synchronous Dispose so in-flight async waiters cannot hit ObjectDisposedException.
+        try { delay?.Cancel(); } catch { }
+        try { cts?.Cancel(); } catch { }
+    }
+
+    private void ReleaseRefineDelayForSession(string sessionId)
+    {
+        CancellationTokenSource? delay;
+        lock (sessionCtsGate)
+        {
+            if (!refineDelayCts.Remove(sessionId, out delay)) return;
+        }
+        try { delay.Cancel(); } catch { }
+    }
+
+    private CancellationToken GetRefineDelayToken(string sessionId)
+    {
+        lock (sessionCtsGate)
+        {
+            if (!refineDelayCts.TryGetValue(sessionId, out var delay) || delay.IsCancellationRequested)
+            {
+                delay?.Dispose();
+                delay = new CancellationTokenSource();
+                refineDelayCts[sessionId] = delay;
+            }
+            return delay.Token;
+        }
+    }
 
     public bool IsRedoing
     {
@@ -216,6 +273,7 @@ public sealed class MeetingController
         if (speakers != null) speakers.Merged += Relabel;
         this.settings = settings;
         this.store = store;
+        store.SessionDeleted += CancelSessionWork;
         this.translator = translator;
         this.notes = notes;
         this.listen = listen;
@@ -416,8 +474,10 @@ public sealed class MeetingController
                     savedSessionId = id;
                     namer?.Guess(id, force: true);
                 }
+                if (id != null) ReleaseRefineDelayForSession(id);
                 notes.Finish();
                 Log.Debug($"meeting: ended {id}");
+                var startedPostProcess = false;
                 if (id != null && audio.Any(a => a != null))
                 {
                     var keepAudio = !KeepLocalWav && preserveAudio && savedSessionId != null;
@@ -432,6 +492,7 @@ public sealed class MeetingController
                     }
                     else
                     {
+                        startedPostProcess = true;
                         lock (postProcessGate)
                         {
                             Task? redoTask = null;
@@ -457,6 +518,7 @@ public sealed class MeetingController
                                     }
                                     if (endedLines != null) RedoSpeakers(id, audio, endedLines);
                                     else if (!KeepLocalWav) foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
+                                    FlushDeferredRedos();
                                 }
                                 finally
                                 {
@@ -470,6 +532,33 @@ public sealed class MeetingController
                                 }
                             });
                             postProcessTasks.Add(redoTask);
+                        }
+                    }
+                }
+                if (!startedPostProcess)
+                {
+                    bool hasDeferred;
+                    lock (postProcessGate) hasDeferred = deferredRedos.Count > 0;
+                    if (hasDeferred)
+                    {
+                        lock (postProcessGate)
+                        {
+                            Task? flushTask = null;
+                            flushTask = Task.Run(() =>
+                            {
+                                try { FlushDeferredRedos(); }
+                                finally
+                                {
+                                    bool idle;
+                                    lock (postProcessGate)
+                                    {
+                                        postProcessTasks.Remove(flushTask!);
+                                        idle = postProcessTasks.Count == 0;
+                                    }
+                                    if (idle) StateChanged?.Invoke();
+                                }
+                            });
+                            postProcessTasks.Add(flushTask);
                         }
                     }
                 }
@@ -566,25 +655,65 @@ public sealed class MeetingController
         }
     }
 
+    private void FlushDeferredRedos()
+    {
+        while (!IsListening)
+        {
+            (string Id, string?[] Paths, List<TranscriptLine> Lines) next;
+            lock (postProcessGate)
+            {
+                if (deferredRedos.Count == 0) return;
+                next = deferredRedos.Dequeue();
+            }
+            RedoSpeakers(next.Id, next.Paths, next.Lines);
+        }
+    }
+
     /// Who said what, checked again over the whole meeting, each channel against its own
     /// recording (so my words are never re-heard as the video's); then the recordings are deleted.
     private void RedoSpeakers(string id, string?[] paths, List<TranscriptLine> endedLines)
     {
-        RedoGate.Wait();
+        if (IsListening)
+        {
+            lock (postProcessGate) deferredRedos.Enqueue((id, paths, endedLines));
+            Log.Debug($"redo: deferred {id} until current meeting ends");
+            return;
+        }
+        if (!RedoGate.Wait(0))
+        {
+            if (IsListening)
+            {
+                lock (postProcessGate) deferredRedos.Enqueue((id, paths, endedLines));
+                return;
+            }
+            RedoGate.Wait();
+        }
         var thread = Thread.CurrentThread;
         var priority = thread.Priority;
+        var deferred = false;
         try
         {
             // Background work: whatever the user does meanwhile comes first.
             thread.Priority = ThreadPriority.BelowNormal;
             for (var ch = 0; ch < paths.Length; ch++)
-                if (paths[ch] is { } path)
-                    RedoSpeakers(id, path, endedLines.Where(l => l.ViaMicrophone == (ch == 1)).ToList());
+            {
+                if (paths[ch] is not { } path) continue;
+                if (IsListening)
+                {
+                    var remainingPaths = paths.Select((p, idx) => idx >= ch ? p : null).ToArray();
+                    lock (postProcessGate) deferredRedos.Enqueue((id, remainingPaths, endedLines));
+                    deferred = true;
+                    Log.Debug($"redo: paused and released gate for {id} ch={ch} while a new meeting is heard");
+                    break;
+                }
+                RedoSpeakers(id, path, endedLines.Where(l => l.ViaMicrophone == (ch == 1)).ToList());
+            }
         }
         finally
         {
             thread.Priority = priority;
             RedoGate.Release();
+            if (deferred) Log.Debug($"redo: gate released for deferred {id}");
         }
     }
 
@@ -651,31 +780,38 @@ public sealed class MeetingController
 
     private void RedoSpeakers(string id, string path, List<TranscriptLine> lines)
     {
+        var interrupted = false;
         try
         {
             if (store.Get(id) == null || Redo == null || lines.Count(l => l.Speaker == "them") < 4) return;
             using var recording = new RecordingReader(path);
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var said = watch.Elapsed;
-            var paused = TimeSpan.Zero;
             void Step(int done, int total)
             {
-                // A new meeting is being heard: it needs the recognizer; carry on once it ends.
+                // Never hold RedoGate or RecordingReader while waiting for a new meeting; abort cleanly so the caller re-queues.
                 if (IsListening)
                 {
-                    var at = watch.Elapsed;
-                    Log.Debug($"redo: paused at {done}/{total} while a meeting is heard");
-                    while (IsListening) Thread.Sleep(1000);
-                    paused += watch.Elapsed - at;
+                    interrupted = true;
+                    throw new OperationCanceledException("Meeting started during redo.");
                 }
                 if (watch.Elapsed - said < TimeSpan.FromSeconds(60)) return;
                 said = watch.Elapsed;
                 Log.Debug($"redo: {done}/{total} steps, {watch.Elapsed.TotalSeconds:F0} s");
             }
             var originals = lines.ToDictionary(l => l.Id);
-            var plan = Redo(recording.Slice, lines, Step);
+            MeetingRedo.Plan? plan;
+            try
+            {
+                plan = Redo(recording.Slice, lines, Step);
+            }
+            catch (OperationCanceledException) when (interrupted)
+            {
+                lock (postProcessGate) deferredRedos.Enqueue((id, [path], lines));
+                Log.Debug($"redo: yielded {id} cleanly without holding gate/file handle");
+                return;
+            }
             Log.Debug($"redo: {recording.Seconds:F0} s checked in {watch.ElapsedMilliseconds} ms" +
-                      (paused > TimeSpan.Zero ? $" ({paused.TotalSeconds:F0} s of it paused)" : "") +
                       $", {plan?.Relabelled ?? 0} relabelled, {plan?.Split ?? 0} split");
             if (plan == null || plan.Lines.Count == 0) return;
             var added = new List<string>();
@@ -693,7 +829,7 @@ public sealed class MeetingController
         }
         finally
         {
-            if (!KeepLocalWav) try { File.Delete(path); } catch { }
+            if (!KeepLocalWav && !interrupted) try { File.Delete(path); } catch { }
         }
     }
 
@@ -1065,12 +1201,13 @@ public sealed class MeetingController
         Render();
         if (voice is { } v && speakers?.CentroidOf(v) is { } centroid)
             UpdateVoiceProfile(id, v, centroid);
+        var deferForRefine = !settings.UseRemoteAsr && settings.RefineWithRemoteAsr && RefineLine is not null
+            && seg.Samples is { Length: >= 4800 };
         if (missing != null) _ = AddMissing(id, lineId, missing, seg.Lang, target, expect!);
-        TranslateLine(id, lineId);
+        TranslateLine(id, lineId, delayForRefine: deferForRefine);
         if (CheckLine is { } check) _ = Check(check, id, lineId, seg.Text);
-        if (!settings.UseRemoteAsr && settings.RefineWithRemoteAsr && RefineLine is { } refine
-            && seg.Samples is { Length: >= 4800 })
-            QueueRefine(refine, id, lineId, seg.Text, seg.Samples, voice != null);
+        if (deferForRefine && RefineLine is { } refine)
+            QueueRefine(refine, id, lineId, seg.Text, seg.Samples!, voice != null);
         // Trigger early name extraction when a cue keyword appears, else check every 20 lines.
         namer?.OnLine(id, seg.Text, voice != null);
     }
@@ -1147,14 +1284,15 @@ public sealed class MeetingController
             Log.Debug("remote-asr: refine queue full, skipping segment");
             return;
         }
+        var sessionToken = GetSessionToken(sessionId);
         _ = Task.Run(async () =>
         {
             var acquired = false;
             try
             {
-                await refineSlots.WaitAsync().ConfigureAwait(false);
+                await refineSlots.WaitAsync(sessionToken).ConfigureAwait(false);
                 acquired = true;
-                var refined = await refine(samples, CancellationToken.None).ConfigureAwait(false);
+                var refined = await refine(samples, sessionToken).ConfigureAwait(false);
                 if (refined == null || string.IsNullOrWhiteSpace(refined.Text)) return;
 
                 var cleanRefined = refined.Text.Trim();
@@ -1264,7 +1402,7 @@ public sealed class MeetingController
         lock (gate) return standIns.GetValueOrDefault(lineId);
     }
 
-    internal void TranslateLine(string sessionId, string lineId, int attempt = 0)
+    internal void TranslateLine(string sessionId, string lineId, int attempt = 0, bool delayForRefine = false)
     {
         var line = store.TryGetLine(sessionId, lineId);
         if (line == null || line.ManualText || !settings.TranslationOn) return;
@@ -1274,17 +1412,29 @@ public sealed class MeetingController
         if (Languages.SameLanguage(srcLang, dstLang)) return;
         string? shown;
         lock (gate) shown = standIns.GetValueOrDefault(lineId);
+        var sessionToken = GetSessionToken(sessionId);
+        var delayToken = delayForRefine ? GetRefineDelayToken(sessionId) : CancellationToken.None;
         _ = Task.Run(async () =>
         {
             try
             {
+                if (delayForRefine && attempt == 0)
+                {
+                    try { await Task.Delay(550, delayToken).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { }
+                    if (sessionToken.IsCancellationRequested) return;
+                    var latestAfterWait = store.TryGetLine(sessionId, lineId);
+                    if (latestAfterWait == null || latestAfterWait.ManualText || latestAfterWait.Src != src)
+                        return;
+                }
+                if (sessionToken.IsCancellationRequested) return;
                 var outText = await translator.Translate(src, srcLang, dstLang, TranslationService.Kind.Sentence, shown);
                 if (outText == null)
                 {
                     // No translator answered: try again later so the record ends up bilingual.
-                    if (attempt < 3)
+                    if (attempt < 3 && !sessionToken.IsCancellationRequested)
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(20 * (attempt + 1)));
+                        await Task.Delay(TimeSpan.FromSeconds(20 * (attempt + 1)), sessionToken).ConfigureAwait(false);
                         var latest = store.TryGetLine(sessionId, lineId);
                         if (latest != null && !latest.ManualText && latest.Dst == null && latest.Src == src
                             && latest.SrcLang == srcLang && latest.DstLang == dstLang)

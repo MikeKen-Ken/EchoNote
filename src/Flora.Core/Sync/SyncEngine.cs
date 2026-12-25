@@ -1547,7 +1547,8 @@ public sealed class SyncEngine : IDisposable
         var copy = JsonSerializer.Deserialize<Session>(JsonSerializer.Serialize(primary, Json.Options), Json.Options)!;
 
         // Keep the fuller transcript if one side has more lines.
-        if (secondary.Lines.Count > copy.Lines.Count)
+        var tookSecondaryLines = secondary.Lines.Count > copy.Lines.Count;
+        if (tookSecondaryLines)
             copy.Lines = JsonSerializer.Deserialize<List<TranscriptLine>>(JsonSerializer.Serialize(secondary.Lines, Json.Options), Json.Options)!;
 
         if (copy.Notes is null or { IsEmpty: true } && secondary.Notes is { IsEmpty: false })
@@ -1564,12 +1565,42 @@ public sealed class SyncEngine : IDisposable
         copy.AutomaticNotesDisabled |= secondary.AutomaticNotesDisabled;
         if (string.IsNullOrWhiteSpace(copy.UserNotes) && !string.IsNullOrWhiteSpace(secondary.UserNotes))
             copy.UserNotes = secondary.UserNotes;
-        // Preserve starred highlights from either side.
-        var secondaryStarred = secondary.Lines.Where(l => l.Starred == true).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
-        if (secondaryStarred.Count > 0)
+        // Restore [JsonIgnore] flags from the chosen base side, then merge manual edits and stars from the other side.
+        var baseSource = tookSecondaryLines ? secondary : primary;
+        var otherSource = tookSecondaryLines ? primary : secondary;
+        var baseById = baseSource.Lines
+            .Where(l => !string.IsNullOrEmpty(l.Id))
+            .GroupBy(l => l.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var otherById = otherSource.Lines
+            .Where(l => !string.IsNullOrEmpty(l.Id))
+            .GroupBy(l => l.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var l in copy.Lines)
         {
-            foreach (var l in copy.Lines)
-                if (secondaryStarred.Contains(l.Id)) l.Starred = true;
+            if (baseById.TryGetValue(l.Id, out var orig))
+            {
+                l.ManualText = orig.ManualText;
+                l.ManualSpeaker = orig.ManualSpeaker;
+                l.ViaMicrophone = orig.ViaMicrophone;
+            }
+            if (!otherById.TryGetValue(l.Id, out var other)) continue;
+            if (other.Starred == true) l.Starred = true;
+            if (!l.ManualText && other.ManualText)
+            {
+                l.Src = other.Src;
+                l.Dst = other.Dst;
+                l.SrcLang = other.SrcLang;
+                l.DstLang = other.DstLang;
+                l.Fixes = other.Fixes?.ToList();
+                l.ManualText = true;
+            }
+            if (!l.ManualSpeaker && other.ManualSpeaker)
+            {
+                l.Speaker = other.Speaker;
+                l.Voice = other.Voice;
+                l.ManualSpeaker = true;
+            }
         }
         // Preserve completed todo checkmarks from either side.
         if (copy.Notes != null && secondary.Notes != null)

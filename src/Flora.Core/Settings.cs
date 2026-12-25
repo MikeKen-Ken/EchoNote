@@ -106,6 +106,68 @@ public sealed class AppSettings
     public double ReadingScale { get; set; } = 1.0;
     public static double ClampReadingScale(double value) =>
         Math.Clamp(double.IsNaN(value) || double.IsInfinity(value) ? 1.0 : value, 0.8, 2.0);
+    /// Persisted desktop layout and replay preferences.
+    public double SidebarWidth { get; set; } = 268;
+    public bool SidebarCollapsed { get; set; }
+    public double RecordSplitRatio { get; set; } = 0.5;
+    public double LiveSplitRatio { get; set; } = 0.5;
+    public double AudioPlaybackRate { get; set; } = 1.0;
+    public WindowBounds? SubtitleBounds { get; set; }
+
+    public sealed class WindowBounds
+    {
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+    }
+
+    public static double ClampSidebarWidth(double value) =>
+        Math.Clamp(double.IsFinite(value) ? value : 268, 200, 460);
+
+    public static double ClampSplitRatio(double value) =>
+        Math.Clamp(double.IsFinite(value) ? value : 0.5, 0.22, 0.78);
+
+    public static double ClampPlaybackRate(double value) =>
+        Math.Clamp(double.IsFinite(value) ? value : 1.0, 0.75, 2.0);
+
+    /// Validates saved floating subtitle coordinates against the current virtual desktop.
+    /// Falls back to the primary work area bottom-center when disconnected monitors leave the window off-screen.
+    public static WindowBounds ClampWindowBounds(
+        WindowBounds? saved,
+        double vLeft, double vTop, double vWidth, double vHeight,
+        double workLeft, double workTop, double workWidth, double workHeight)
+    {
+        var defaultWidth = Math.Min(1000, Math.Max(320, workWidth * 0.66));
+        var fallback = new WindowBounds
+        {
+            Width = defaultWidth,
+            Height = 160,
+            Left = workLeft + (workWidth - defaultWidth) / 2,
+            Top = Math.Max(workTop, workTop + workHeight - 200),
+        };
+        if (saved == null ||
+            !double.IsFinite(saved.Left) || !double.IsFinite(saved.Top) ||
+            !double.IsFinite(saved.Width) || !double.IsFinite(saved.Height) ||
+            saved.Width < 200 || saved.Height < 40 ||
+            vWidth <= 0 || vHeight <= 0)
+        {
+            return fallback;
+        }
+
+        var vRight = vLeft + vWidth;
+        var vBottom = vTop + vHeight;
+        var width = Math.Clamp(saved.Width, 320, Math.Max(320, vWidth));
+        var height = Math.Clamp(saved.Height, 60, Math.Max(60, vHeight));
+        var overlapW = Math.Min(saved.Left + width, vRight) - Math.Max(saved.Left, vLeft);
+        var overlapH = Math.Min(saved.Top + height, vBottom) - Math.Max(saved.Top, vTop);
+        if (overlapW < Math.Min(120, width * 0.3) || overlapH < Math.Min(48, height * 0.4))
+            return fallback;
+
+        var left = Math.Clamp(saved.Left, vLeft, Math.Max(vLeft, vRight - width));
+        var top = Math.Clamp(saved.Top, vTop, Math.Max(vTop, vBottom - Math.Min(height, 140)));
+        return new WindowBounds { Left = left, Top = top, Width = width, Height = height };
+    }
     /// The notes template new meetings use (built-in id or one of the user's).
     public string DefaultTemplateId { get; set; } = NoteTemplates.DefaultId;
     /// "auto": the notes follow the subtitles' target language.

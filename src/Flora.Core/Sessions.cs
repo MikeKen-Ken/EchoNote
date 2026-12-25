@@ -291,8 +291,26 @@ public sealed partial class SessionStore
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
     }
 
+    public sealed record SessionSummary(
+        string Id,
+        string Title,
+        string DisplayTitle,
+        bool Renamed,
+        DateTime StartedAt,
+        DateTime? EndedAt,
+        TimeSpan Duration,
+        int LineCount,
+        int SpeakerCount,
+        bool HasAudio,
+        bool HasNotes,
+        bool HasUserNotes,
+        string? Preview,
+        long EditVersion,
+        long NotesVersion);
+
     private readonly object gate = new();
     private readonly Dictionary<string, Session> byId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> lastSavedVersions = new(StringComparer.Ordinal);
     private readonly IndexedSessionList sessions;
     private readonly string root;
     private readonly string fullRoot;
@@ -301,6 +319,7 @@ public sealed partial class SessionStore
 
     public string? LiveId { get; private set; }
     public event Action? Changed;
+    public event Action<string>? SessionDeleted;
 
     public SessionStore(string? rootFolder = null)
     {
@@ -332,6 +351,63 @@ public sealed partial class SessionStore
     {
         if (string.IsNullOrEmpty(id)) return null;
         lock (gate) return byId.GetValueOrDefault(id);
+    }
+
+    public SessionSummary? GetSummary(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (gate)
+            return byId.TryGetValue(id, out var s) ? ToSummaryLocked(s) : null;
+    }
+
+    public IReadOnlyList<SessionSummary> GetSummaries()
+    {
+        lock (gate)
+        {
+            var list = new List<SessionSummary>(sessions.Count);
+            foreach (var s in sessions) list.Add(ToSummaryLocked(s));
+            return list;
+        }
+    }
+
+    private static SessionSummary ToSummaryLocked(Session s)
+    {
+        var preview = "";
+        var names = s.Notes is { IsEmpty: false } ? SpeakerLabels.Names(s) : null;
+        if (!string.IsNullOrWhiteSpace(s.Notes?.Summary))
+        {
+            preview = SpeakerLabels.WithNames(s.Notes.Summary.Trim(), names!);
+        }
+        else if (s.Notes?.Topics is { Count: > 0 } topics)
+        {
+            var firstTopic = topics.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Summary) || !string.IsNullOrWhiteSpace(t.Title));
+            if (firstTopic != null)
+            {
+                var topicText = !string.IsNullOrWhiteSpace(firstTopic.Summary) ? firstTopic.Summary! : firstTopic.Title!;
+                preview = SpeakerLabels.WithNames(topicText.Trim(), names!);
+            }
+        }
+        if (preview.Length == 0)
+        {
+            var firstLine = s.Lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l.Src));
+            if (firstLine != null) preview = firstLine.Src.Trim();
+        }
+        return new SessionSummary(
+            s.Id,
+            s.Title,
+            s.DisplayTitle,
+            s.Renamed == true,
+            s.StartedAt,
+            s.EndedAt,
+            s.Duration,
+            s.Lines.Count,
+            SpeakerLabels.ShownCount(s.Lines),
+            s.HasAudio,
+            s.Notes is { IsEmpty: false },
+            !string.IsNullOrWhiteSpace(s.UserNotes),
+            preview,
+            s.EditVersion,
+            s.NotesVersion);
     }
 
     public bool HasSession(string id)
@@ -530,6 +606,8 @@ public sealed partial class SessionStore
     public void End(DateTime? at = null, bool keepRecording = false)
     {
         string? id;
+        var deletedEmpty = false;
+        string? deletedEmptyId = null;
         lock (saveGate)
         lock (gate)
         {
@@ -545,8 +623,11 @@ public sealed partial class SessionStore
             {
                 // A silent capture can still contain material saved by the user.
                 s.Deleted = true;
+                deletedEmpty = true;
+                deletedEmptyId = s.Id;
                 sessions.Remove(s);
                 dirty.Remove(s.Id);
+                lastSavedVersions.Remove(s.Id);
                 lock (coachIoGate)
                 {
                     coachLogs.Remove(s.Id);
@@ -562,6 +643,7 @@ public sealed partial class SessionStore
             }
         }
         if (id != null) SaveNow(id);
+        if (deletedEmpty && deletedEmptyId != null) SessionDeleted?.Invoke(deletedEmptyId);
         Changed?.Invoke();
     }
 
@@ -1050,13 +1132,18 @@ public sealed partial class SessionStore
                 }
                 sessions.RemoveAll(s => s.Id == id);
                 dirty.Remove(id);
+                lastSavedVersions.Remove(id);
                 removed = true;
                 RemoveOrganization(id);
             }
         }
         finally
         {
-            if (removed) Changed?.Invoke();
+            if (removed)
+            {
+                SessionDeleted?.Invoke(id);
+                Changed?.Invoke();
+            }
         }
     }
 
@@ -1073,8 +1160,14 @@ public sealed partial class SessionStore
         try { folder = Folder(session.Id); }
         catch (ArgumentException) { return false; }
 
-        var copy = JsonSerializer.Deserialize<Session>(JsonSerializer.Serialize(session, Json.Options), Json.Options)!;
+        var json = JsonSerializer.Serialize(session, Json.Options);
+        var copy = JsonSerializer.Deserialize<Session>(json, Json.Options)!;
+        var beforeSnaps = copy.Snapshots;
+        var beforeSnapCount = beforeSnaps?.Count ?? 0;
         MeetingSnapshot.Sanitize(copy);
+        var sanitizedChanged = !ReferenceEquals(beforeSnaps, copy.Snapshots)
+            || (copy.Snapshots?.Count ?? 0) != beforeSnapCount;
+        var sanitizedJson = sanitizedChanged ? JsonSerializer.Serialize(copy, Json.Options) : json;
         lock (saveGate)
         lock (gate)
         {
@@ -1082,11 +1175,14 @@ public sealed partial class SessionStore
             if (MeetingSnapshot.IsReparsePoint(folder)) return false;
             var prior = byId.GetValueOrDefault(copy.Id);
             // Deletion can occur while a remote download or conflict merge is in flight.
-            if (prior?.VoiceVectors is { Count: 0 }) copy.VoiceVectors = new();
-            var json = JsonSerializer.Serialize(copy, Json.Options);
+            if (prior?.VoiceVectors is { Count: 0 })
+            {
+                copy.VoiceVectors = new();
+                sanitizedJson = JsonSerializer.Serialize(copy, Json.Options);
+            }
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, "session.json");
-            File.WriteAllText(file + ".tmp", json);
+            File.WriteAllText(file + ".tmp", sanitizedJson);
             File.Move(file + ".tmp", file, true);
             if (prior != null)
             {
@@ -1095,6 +1191,7 @@ public sealed partial class SessionStore
                 // Share the tombstone token so a subsequent Delete invalidates any pre-upsert Coach write too.
                 copy.Tombstone = prior.Tombstone;
             }
+            lastSavedVersions[copy.Id] = copy.EditVersion;
             LoadTags(folder, copy);
             sessions.RemoveAll(s => s.Id == copy.Id);
             sessions.Add(copy);
@@ -1126,10 +1223,15 @@ public sealed partial class SessionStore
             }
             sessions.RemoveAll(s => s.Id == id);
             dirty.Remove(id);
+            lastSavedVersions.Remove(id);
             RemoveOrganization(id);
             removed = true;
         }
-        if (removed) Changed?.Invoke();
+        if (removed)
+        {
+            SessionDeleted?.Invoke(id);
+            Changed?.Invoke();
+        }
         return removed;
     }
 
@@ -1206,8 +1308,10 @@ public sealed partial class SessionStore
             folder = Folder(id);
             tagsUnreadable = s.TagsUnreadable;
             version = s.EditVersion;
-            snapshot = SnapshotLocked(s, freezeLines: true);
             dirty.Remove(id);
+            if (!tagsUnreadable && lastSavedVersions.TryGetValue(id, out var savedVer) && savedVer == version && File.Exists(Path.Combine(folder, "session.json")))
+                return;
+            snapshot = SnapshotLocked(s, freezeLines: true);
         }
 
         if (tagsUnreadable && TryReadLineTagsOffLock(folder, out var tagIndex) && tagIndex != null)
@@ -1220,6 +1324,7 @@ public sealed partial class SessionStore
                 live.TagsUnreadable = false;
                 if (live.EditVersion != version)
                 {
+                    version = live.EditVersion;
                     snapshot = SnapshotLocked(live, freezeLines: true);
                     dirty.Remove(id);
                     versionChanged = true;
@@ -1232,14 +1337,18 @@ public sealed partial class SessionStore
 
         try
         {
-            var json = JsonSerializer.Serialize(snapshot, Json.Options);
             var tags = tagsUnreadable ? null : LineTags(snapshot);
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, "session.json");
-            // Write then swap, so a crash mid-save never leaves half a file.
-            File.WriteAllText(file + ".tmp", json);
-            File.Move(file + ".tmp", file, true);
+            var tmp = file + ".tmp";
+            // Stream directly to UTF-8 file using Json.Options (preserves UnsafeRelaxedJsonEscaping for CJK).
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                JsonSerializer.Serialize(fs, snapshot, Json.Options);
+            }
+            File.Move(tmp, file, true);
             if (tags != null) SaveTags(folder, tags);
+            lock (gate) lastSavedVersions[id] = version;
         }
         catch (Exception e)
         {
