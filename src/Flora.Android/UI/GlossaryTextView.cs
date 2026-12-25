@@ -1,3 +1,4 @@
+using System.Text;
 using Android.Content;
 using Android.Graphics;
 using Android.Runtime;
@@ -20,8 +21,16 @@ public sealed class GlossaryTextView : AppCompatTextView
     internal static readonly Color SearchActiveBg = Color.Rgb(0x4F, 0x5B, 0xD5);
     internal static readonly Color SearchActiveFg = Color.White;
 
+    private readonly List<(int Start, int End)> fixRanges = [];
     private Paint? dashPaint;
     private Android.Graphics.Path? dashPath;
+
+    private bool hasTranscriptState;
+    private string? lastText;
+    private string? lastFixesKey;
+    private string? lastHighlightQuery;
+    private int lastActiveMatchOrdinal = -1;
+    private string? lastLanguage;
 
     public GlossaryTextView(Context context) : base(context) { }
 
@@ -40,21 +49,38 @@ public sealed class GlossaryTextView : AppCompatTextView
 
     public void SetTranscriptText(string text, IReadOnlyList<LineFix>? fixes, string? highlightQuery, int activeMatchOrdinal = -1)
     {
+        text ??= "";
+        var normalizedQuery = string.IsNullOrEmpty(highlightQuery) ? null : highlightQuery;
+        var normalizedOrdinal = normalizedQuery == null ? -1 : activeMatchOrdinal;
+        var fixesKey = BuildFixesKey(fixes);
+        var lang = L.Language;
+
+        if (hasTranscriptState
+            && string.Equals(lastText, text, StringComparison.Ordinal)
+            && string.Equals(lastFixesKey, fixesKey, StringComparison.Ordinal)
+            && string.Equals(lastHighlightQuery, normalizedQuery, StringComparison.Ordinal)
+            && lastActiveMatchOrdinal == normalizedOrdinal
+            && string.Equals(lastLanguage, lang, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        hasTranscriptState = true;
+        lastText = text;
+        lastFixesKey = fixesKey;
+        lastHighlightQuery = normalizedQuery;
+        lastActiveMatchOrdinal = normalizedOrdinal;
+        lastLanguage = lang;
+
+        fixRanges.Clear();
+
         var marks = fixes?.Where(m => m.To.Length > 0)
             .OrderByDescending(m => m.To.Length)
             .ToList();
 
         var hasMarks = marks is { Count: > 0 };
-        var hasQuery = !string.IsNullOrEmpty(highlightQuery);
+        var hasQuery = normalizedQuery != null;
 
-        if (!hasMarks && !hasQuery)
-        {
-            FixesSummary = null;
-            Text = text;
-            return;
-        }
-
-        var spannable = new SpannableString(text);
         if (hasMarks)
         {
             var descriptions = new List<string>();
@@ -68,8 +94,8 @@ public sealed class GlossaryTextView : AppCompatTextView
                     continue;
                 }
 
+                fixRanges.Add((i, i + hit.To.Length));
                 var froms = string.Join("、", marks!.Where(m => m.To == hit.To).Select(m => m.From).Distinct());
-                spannable.SetSpan(new GlossaryFixSpan(), i, i + hit.To.Length, SpanTypes.ExclusiveExclusive);
                 var desc = L.F("识别为「{0}」，已按词库改成「{1}」", froms, hit.To);
                 if (!descriptions.Contains(desc)) descriptions.Add(desc);
                 i += hit.To.Length;
@@ -81,12 +107,31 @@ public sealed class GlossaryTextView : AppCompatTextView
             FixesSummary = null;
         }
 
-        if (hasQuery)
+        if (hasQuery && text.IndexOf(normalizedQuery!, 0, StringComparison.OrdinalIgnoreCase) >= 0)
         {
-            ApplySearchSpans(spannable, text, highlightQuery!, activeMatchOrdinal);
+            var spannable = new SpannableString(text);
+            ApplySearchSpans(spannable, text, normalizedQuery!, normalizedOrdinal);
+            TextFormatted = spannable;
+        }
+        else
+        {
+            Text = text;
         }
 
-        TextFormatted = spannable;
+        Invalidate();
+    }
+
+    private static string BuildFixesKey(IReadOnlyList<LineFix>? fixes)
+    {
+        if (fixes == null || fixes.Count == 0) return "";
+        if (fixes.Count == 1) return $"{fixes[0].From}\u001F{fixes[0].To}";
+        var sb = new StringBuilder(fixes.Count * 16);
+        for (var i = 0; i < fixes.Count; i++)
+        {
+            if (i > 0) sb.Append('\u001E');
+            sb.Append(fixes[i].From).Append('\u001F').Append(fixes[i].To);
+        }
+        return sb.ToString();
     }
 
     public static void SetHighlightedText(TextView view, string text, string? highlightQuery, int activeMatchOrdinal = -1)
@@ -134,10 +179,12 @@ public sealed class GlossaryTextView : AppCompatTextView
     protected override void OnDraw(Canvas canvas)
     {
         base.OnDraw(canvas);
-        if (TextFormatted is not ISpanned spanned || Layout is not { } layout) return;
+        if (fixRanges.Count == 0 || Layout is not { } layout) return;
 
-        var spans = spanned.GetSpans(0, spanned.Length(), Java.Lang.Class.FromType(typeof(GlossaryFixSpan)));
-        if (spans == null || spans.Length == 0) return;
+        var lineCount = layout.LineCount;
+        if (lineCount <= 0) return;
+        var maxOffset = layout.GetLineEnd(lineCount - 1);
+        if (maxOffset <= 0) return;
 
         var dp = Resources?.DisplayMetrics?.Density ?? 1f;
         if (dashPaint == null)
@@ -155,11 +202,11 @@ public sealed class GlossaryTextView : AppCompatTextView
         canvas.Save();
         canvas.Translate(TotalPaddingLeft, TotalPaddingTop);
 
-        foreach (var spanObj in spans)
+        for (var idx = 0; idx < fixRanges.Count; idx++)
         {
-            var spanStart = spanned.GetSpanStart(spanObj);
-            var spanEnd = spanned.GetSpanEnd(spanObj);
-            if (spanStart < 0 || spanEnd <= spanStart) continue;
+            var (spanStart, spanEnd) = fixRanges[idx];
+            if (spanStart < 0 || spanEnd <= spanStart || spanStart >= maxOffset) continue;
+            if (spanEnd > maxOffset) spanEnd = maxOffset;
 
             var startLine = layout.GetLineForOffset(spanStart);
             var endLine = layout.GetLineForOffset(spanEnd);
@@ -188,9 +235,5 @@ public sealed class GlossaryTextView : AppCompatTextView
         }
 
         canvas.Restore();
-    }
-
-    private sealed class GlossaryFixSpan : Java.Lang.Object
-    {
     }
 }

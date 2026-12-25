@@ -45,6 +45,10 @@ public sealed class FloatingSubtitleOverlay
     private View? accentStrip;
     private LinearLayout? speakerBadge;
     private View? speakerDot;
+    private GradientDrawable? overlayBg;
+    private GradientDrawable? accentStripBg;
+    private GradientDrawable? speakerBadgeBg;
+    private GradientDrawable? speakerDotBg;
     private TextView? speakerText;
     private TextView? statusText;
     private TextView? micMiniBtn;
@@ -86,12 +90,15 @@ public sealed class FloatingSubtitleOverlay
     {
         if (overlayView == null) return;
         var dp = appContext.Resources!.DisplayMetrics!.Density;
-        var bg = new GradientDrawable();
-        bg.SetShape(ShapeType.Rectangle);
-        bg.SetCornerRadius(14 * dp);
-        bg.SetColor(new Color(ColorOverlayBg));
-        bg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(ColorOverlayBorder));
-        overlayView.Background = bg;
+        if (overlayBg == null)
+        {
+            overlayBg = new GradientDrawable();
+            overlayBg.SetShape(ShapeType.Rectangle);
+            overlayBg.SetCornerRadius(14 * dp);
+            overlayView.Background = overlayBg;
+        }
+        overlayBg.SetColor(new Color(ColorOverlayBg));
+        overlayBg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(ColorOverlayBorder));
 
         statusText?.SetTextColor(new Color(ColorStatusText));
         primaryText?.SetTextColor(new Color(ColorPrimaryText));
@@ -297,30 +304,39 @@ public sealed class FloatingSubtitleOverlay
     private void SetStripColor(int color, float dp)
     {
         if (accentStrip == null) return;
-        var bg = new GradientDrawable();
-        bg.SetShape(ShapeType.Rectangle);
-        bg.SetCornerRadius(2 * dp);
-        bg.SetColor(new Color(color));
-        accentStrip.Background = bg;
+        if (accentStripBg == null)
+        {
+            accentStripBg = new GradientDrawable();
+            accentStripBg.SetShape(ShapeType.Rectangle);
+            accentStripBg.SetCornerRadius(2 * dp);
+            accentStrip.Background = accentStripBg;
+        }
+        accentStripBg.SetColor(new Color(color));
     }
 
     private void SetBadgeStyle(int fillColor, int borderColor, int dotColor, int textColor, float dp)
     {
         if (speakerBadge != null)
         {
-            var bg = new GradientDrawable();
-            bg.SetShape(ShapeType.Rectangle);
-            bg.SetCornerRadius(10 * dp);
-            bg.SetColor(new Color(fillColor));
-            bg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(borderColor));
-            speakerBadge.Background = bg;
+            if (speakerBadgeBg == null)
+            {
+                speakerBadgeBg = new GradientDrawable();
+                speakerBadgeBg.SetShape(ShapeType.Rectangle);
+                speakerBadgeBg.SetCornerRadius(10 * dp);
+                speakerBadge.Background = speakerBadgeBg;
+            }
+            speakerBadgeBg.SetColor(new Color(fillColor));
+            speakerBadgeBg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(borderColor));
         }
         if (speakerDot != null)
         {
-            var dotBg = new GradientDrawable();
-            dotBg.SetShape(ShapeType.Oval);
-            dotBg.SetColor(new Color(dotColor));
-            speakerDot.Background = dotBg;
+            if (speakerDotBg == null)
+            {
+                speakerDotBg = new GradientDrawable();
+                speakerDotBg.SetShape(ShapeType.Oval);
+                speakerDot.Background = speakerDotBg;
+            }
+            speakerDotBg.SetColor(new Color(dotColor));
         }
         if (speakerText != null)
             speakerText.SetTextColor(new Color(textColor));
@@ -338,12 +354,12 @@ public sealed class FloatingSubtitleOverlay
             {
                 Orientation = Orientation.Horizontal,
             };
-            var bg = new GradientDrawable();
-            bg.SetShape(ShapeType.Rectangle);
-            bg.SetCornerRadius(14 * dp);
-            bg.SetColor(new Color(ColorOverlayBg));
-            bg.SetStroke(Math.Max(1, Dp(1)), new Color(ColorOverlayBorder));
-            shell.Background = bg;
+            overlayBg = new GradientDrawable();
+            overlayBg.SetShape(ShapeType.Rectangle);
+            overlayBg.SetCornerRadius(14 * dp);
+            overlayBg.SetColor(new Color(ColorOverlayBg));
+            overlayBg.SetStroke(Math.Max(1, Dp(1)), new Color(ColorOverlayBorder));
+            shell.Background = overlayBg;
             shell.SetPadding(Dp(6), Dp(8), Dp(10), Dp(10));
 
             accentStrip = new View(appContext)
@@ -353,6 +369,10 @@ public sealed class FloatingSubtitleOverlay
                     RightMargin = Dp(10),
                 },
             };
+            accentStripBg = new GradientDrawable();
+            accentStripBg.SetShape(ShapeType.Rectangle);
+            accentStripBg.SetCornerRadius(2 * dp);
+            accentStrip.Background = accentStripBg;
             shell.AddView(accentStrip);
 
             var card = new LinearLayout(appContext)
@@ -383,6 +403,10 @@ public sealed class FloatingSubtitleOverlay
             };
             speakerBadge.SetGravity(GravityFlags.CenterVertical);
             speakerBadge.SetPadding(Dp(7), Dp(2), Dp(8), Dp(2));
+            speakerBadgeBg = new GradientDrawable();
+            speakerBadgeBg.SetShape(ShapeType.Rectangle);
+            speakerBadgeBg.SetCornerRadius(10 * dp);
+            speakerBadge.Background = speakerBadgeBg;
 
             speakerDot = new View(appContext)
             {
@@ -391,6 +415,9 @@ public sealed class FloatingSubtitleOverlay
                     RightMargin = Dp(5),
                 },
             };
+            speakerDotBg = new GradientDrawable();
+            speakerDotBg.SetShape(ShapeType.Oval);
+            speakerDot.Background = speakerDotBg;
             speakerBadge.AddView(speakerDot);
 
             speakerText = new TextView(appContext)
@@ -504,6 +531,10 @@ public sealed class FloatingSubtitleOverlay
         {
             Log.Debug($"overlay: show failed ({ex.GetType().Name})");
             overlayView = null;
+            overlayBg = null;
+            accentStripBg = null;
+            speakerBadgeBg = null;
+            speakerDotBg = null;
         }
     }
 
@@ -522,6 +553,10 @@ public sealed class FloatingSubtitleOverlay
         accentStrip = null;
         speakerBadge = null;
         speakerDot = null;
+        overlayBg = null;
+        accentStripBg = null;
+        speakerBadgeBg = null;
+        speakerDotBg = null;
         speakerText = null;
         statusText = null;
         micMiniBtn = null;

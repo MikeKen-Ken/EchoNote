@@ -43,6 +43,7 @@ public sealed partial class PocketActivity : AppCompatActivity
     private CancellationToken lifetimeToken;
     private bool destroyed;
     private int recoveryStarted;
+    private int refreshGeneration;
     private bool IsAlive => !destroyed && !lifetimeToken.IsCancellationRequested && !IsDestroyed && !IsFinishing;
 
     protected override void OnCreate(Bundle? state)
@@ -195,8 +196,25 @@ public sealed partial class PocketActivity : AppCompatActivity
         }
     }
 
+    private sealed record PocketClipRow(
+        PocketRecording Clip,
+        PocketStatus? Receipt,
+        bool Received,
+        bool Eligible,
+        bool Interrupted,
+        int MediaCount,
+        string? SessionTitle,
+        bool HasLocalMeeting);
+
+    private sealed record PocketRefreshSnapshot(
+        LanPeer? Computer,
+        bool AutomaticEnabled,
+        List<PocketClipRow> Clips,
+        bool ScanFailed);
+
     private void Refresh()
     {
+        var gen = Interlocked.Increment(ref refreshGeneration);
         revision = Sync.Changes;
         wasRunning = PocketJobs.Running;
         recording = PocketRecorder.Active;
@@ -205,82 +223,210 @@ public sealed partial class PocketActivity : AppCompatActivity
         mode.Text = L.T("正在录音");
         record.Enabled = !sending && !savingMedia;
         UpdateMediaBar();
+        hint.Text = L.T("会议录音仅在点击「发到电脑」时发送。电脑重新转写，不覆盖手机逐字稿。");
+        library.Visibility = recording ? ViewStates.Gone : ViewStates.Visible;
+
+        // Synchronously disable destructive/concurrent controls before async disk scan completes.
+        if (sending || savingMedia || recording)
+        {
+            automatic.Enabled = false;
+            pair.Enabled = false;
+            revoke.Enabled = false;
+            for (var i = 0; i < rows.ChildCount; i++)
+            {
+                var child = rows.GetChildAt(i);
+                if (child == null) continue;
+                if (child.FindViewById<View>(Resource.Id.pocketDelete) is { } delBtn) delBtn.Enabled = false;
+                if (child.FindViewById<View>(Resource.Id.pocketExport) is { } expBtn) expBtn.Enabled = false;
+                if (child.FindViewById<View>(Resource.Id.pocketSend) is { } sendBtn) sendBtn.Enabled = false;
+            }
+        }
+        else if (wasRunning)
+        {
+            for (var i = 0; i < rows.ChildCount; i++)
+            {
+                var child = rows.GetChildAt(i);
+                if (child == null) continue;
+                if (child.FindViewById<View>(Resource.Id.pocketDelete) is { } delBtn) delBtn.Enabled = false;
+                if (child.FindViewById<View>(Resource.Id.pocketSend) is { } sendBtn) sendBtn.Enabled = false;
+            }
+        }
+
+        if (recording)
+        {
+            rows.RemoveAllViews();
+            empty.Visibility = ViewStates.Visible;
+        }
+
+        var store = FloraApplication.CurrentModel.Store;
+        var selected = Intent?.GetStringExtra("meeting");
+        var isRecording = recording;
+        var token = lifetimeToken;
+
+        _ = RefreshAsync(gen, store, selected, isRecording, token);
+    }
+
+    private async Task RefreshAsync(int gen, SessionStore store, string? selected, bool isRecording, CancellationToken token)
+    {
+        PocketRefreshSnapshot? snapshot = null;
+        var faulted = false;
+        try
+        {
+            snapshot = await Task.Run(() => LoadRefreshSnapshot(store, selected, isRecording, token), token);
+        }
+        catch (System.OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"pocket: refresh failed ({ex.GetType().Name})");
+            faulted = true;
+        }
+
+        if (token.IsCancellationRequested) return;
+        RunOnUiThread(() =>
+        {
+            if (!IsAlive || IsFinishing || IsDestroyed || gen != Volatile.Read(ref refreshGeneration))
+                return;
+            ApplyRefreshSnapshot(snapshot, faulted);
+        });
+    }
+
+    private static PocketRefreshSnapshot LoadRefreshSnapshot(SessionStore store, string? selected, bool isRecording, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var pc = PocketJobs.Computer;
-        automatic.Visibility = pc != null && Sync.Enabled(pc) ? ViewStates.Visible : ViewStates.Gone;
+        var automaticEnabled = pc != null && Sync.Enabled(pc);
+        if (isRecording)
+            return new PocketRefreshSnapshot(pc, automaticEnabled, [], false);
+
+        var clips = new List<PocketClipRow>();
+        var scanFailed = false;
+        try
+        {
+            var ordered = PocketRecording.Meetings(store).Concat(Sync.Files())
+                .OrderByDescending(c => selected != null && c.SessionId == selected)
+                .ThenByDescending(c => c.Recorded);
+            foreach (var clip in ordered)
+            {
+                ct.ThrowIfCancellationRequested();
+                var file = clip.Path;
+                var receipt = pc == null ? null : Sync.Status(clip, pc);
+                var received = receipt?.Received == true || (pc != null && File.Exists(file + ".sent") &&
+                    File.ReadAllText(file + ".sent") == pc.Fingerprint);
+                var eligible = !received && pc != null && Sync.Eligible(clip, pc);
+                var interrupted = File.Exists(file + ".interrupted");
+                var mediaCount = PocketMedia.List(PocketMedia.Folder(file)).Length;
+                var sessionTitle = clip.SessionId is { } sid ? store.Get(sid)?.DisplayTitle : null;
+                var hasLocalMeeting = pc != null && receipt?.State == InboxState.Complete
+                    && receipt.Meeting is { } meeting && store.Get(meeting) != null;
+                clips.Add(new PocketClipRow(clip, receipt, received, eligible, interrupted, mediaCount, sessionTitle, hasLocalMeeting));
+            }
+        }
+        catch (System.OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            scanFailed = true;
+        }
+        return new PocketRefreshSnapshot(pc, automaticEnabled, clips, scanFailed);
+    }
+
+    private void ApplyRefreshSnapshot(PocketRefreshSnapshot? snapshot, bool faulted)
+    {
+        if (snapshot == null || faulted)
+        {
+            empty.Visibility = ViewStates.Gone;
+            status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+            return;
+        }
+
+        var pc = snapshot.Computer;
+        var paired = pc != null;
+        automatic.Visibility = paired && snapshot.AutomaticEnabled ? ViewStates.Visible : ViewStates.Gone;
         updatingAutomatic = true;
-        try { automatic.Checked = pc != null && Sync.Enabled(pc); }
+        try { automatic.Checked = paired && snapshot.AutomaticEnabled; }
         finally { updatingAutomatic = false; }
         automatic.Enabled = !sending && !recording;
-        hint.Text = L.T("会议录音仅在点击「发到电脑」时发送。电脑重新转写，不覆盖手机逐字稿。");
         RenderSyncState();
-        var paired = pc != null;
         pair.Visibility = paired ? ViewStates.Gone : ViewStates.Visible;
         target.Text = pc == null ? L.T("在电脑的「录音收件箱」打开「手机直传」，开启接收后扫码配对。")
             : L.F("发到电脑 {0}", pc.Address + " · " + pc.Fingerprint[..8]);
         pair.Enabled = !recording && !sending && !paired;
         revoke.Visibility = paired ? ViewStates.Visible : ViewStates.Gone;
         revoke.Enabled = !sending;
+
         library.Visibility = recording ? ViewStates.Gone : ViewStates.Visible;
-        empty.Visibility = ViewStates.Visible;
         rows.RemoveAllViews();
-        if (recording) return;
-        try
+        if (recording)
         {
-            var store = FloraApplication.CurrentModel.Store;
-            var selected = Intent?.GetStringExtra("meeting");
-            foreach (var clip in PocketRecording.Meetings(store).Concat(Sync.Files())
-                .OrderByDescending(c => selected != null && c.SessionId == selected).ThenByDescending(c => c.Recorded))
-            {
-                var file = clip.Path;
-                var date = clip.Recorded;
-                var receipt = pc == null ? null : Sync.Status(clip, pc);
-                bool received = receipt?.Received == true || (pc != null && File.Exists(file + ".sent") &&
-                    File.ReadAllText(file + ".sent") == pc.Fingerprint);
-                string sent = receipt?.Missing == true ? L.T("电脑上未找到记录，请重新发送") : receipt?.State switch
-                {
-                    InboxState.Complete => L.T("可查看"),
-                    InboxState.Queued => L.T("排队中"),
-                    InboxState.Working => L.T("正在转写"),
-                    InboxState.Waiting => L.T("等待显存，稍后自动重试"),
-                    InboxState.Cancelled => L.T("已取消"),
-                    InboxState.Failed => L.T("转写失败"),
-                    _ => received ? L.T("电脑已收") : pc != null && Sync.Eligible(clip, pc) ? L.T("待发送") : L.T("仅在手机")
-                };
-                if (File.Exists(file + ".interrupted")) sent += " · " + L.T("录音中断");
-                var count = PocketMedia.List(PocketMedia.Folder(file)).Length;
-                if (count > 0) sent += " · " + L.F("附件 {0} · 已传 {1}", count, receipt?.Media?.Length ?? 0);
-                var row = LayoutInflater!.Inflate(Resource.Layout.item_pocket_recording, rows, false)!;
-                var label = clip.SessionId is { } sid ? store.Get(sid)?.DisplayTitle + "\n" : "";
-                row.FindViewById<TextView>(Resource.Id.pocketDate)!.Text = label + date.ToLocalTime().ToString("g");
-                row.FindViewById<TextView>(Resource.Id.pocketReceipt)!.Text = sent;
-                BindAction(row, Resource.Id.pocketPlay, "回听", () => Play(file));
-                BindAction(row, Resource.Id.pocketExport, "导出 WAV", () => ChooseExport(clip)).Enabled = !sending;
-                BindAction(row, Resource.Id.pocketAttachments, "录音附件", count > 0 ? () => ShowMediaList(file) : null);
-                bool send = !received || receipt?.Missing == true;
-                BindAction(row, Resource.Id.pocketSend, send ? "发到电脑" : "刷新结果", () => Send(clip, send))
-                    .Enabled = paired && !sending && !wasRunning;
-                bool complete = pc != null && receipt?.State == InboxState.Complete;
-                BindAction(row, Resource.Id.pocketResult, "查看逐字稿与纪要", complete ? () => ViewResult(clip, pc!) : null);
-                BindAction(row, Resource.Id.pocketMeeting, "打开本机会议",
-                    complete && receipt?.Meeting is { } meeting && FloraApplication.CurrentModel.Store.Get(meeting) != null
-                        ? () => StartActivity(SessionDetailActivity.CreateIntent(this, meeting)) : null);
-                BindAction(row, Resource.Id.pocketDelete, "删除", () => new Android.App.AlertDialog.Builder(this)!.SetMessage(L.T("删除手机上的这段录音？"))!
-                    .SetNegativeButton(L.T("取消"), (_, _) => { })!
-                    .SetPositiveButton(L.T("删除"), async (_, _) =>
-                    {
-                        StopPlaying();
-                        try { await Sync.DeleteAsync(clip); if (IsAlive) Refresh(); }
-                        catch { if (IsAlive) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
-                    })!.Show()).Enabled = !sending && !wasRunning;
-                if (clip.SessionId != null) row.FindViewById<View>(Resource.Id.pocketDelete)!.Visibility = ViewStates.Gone;
-                rows.AddView(row);
-                empty.Visibility = ViewStates.Gone;
-            }
+            empty.Visibility = ViewStates.Visible;
+            return;
         }
-        catch
+
+        if (snapshot.ScanFailed)
         {
             empty.Visibility = ViewStates.Gone;
             status.Text = L.T("请检查录音格式、磁盘空间和权限。");
+            return;
+        }
+
+        if (snapshot.Clips.Count == 0)
+        {
+            empty.Visibility = ViewStates.Visible;
+            return;
+        }
+
+        empty.Visibility = ViewStates.Gone;
+        foreach (var item in snapshot.Clips)
+        {
+            var clip = item.Clip;
+            var file = clip.Path;
+            var date = clip.Recorded;
+            var receipt = item.Receipt;
+            var received = item.Received;
+            string sent = receipt?.Missing == true ? L.T("电脑上未找到记录，请重新发送") : receipt?.State switch
+            {
+                InboxState.Complete => L.T("可查看"),
+                InboxState.Queued => L.T("排队中"),
+                InboxState.Working => L.T("正在转写"),
+                InboxState.Waiting => L.T("等待显存，稍后自动重试"),
+                InboxState.Cancelled => L.T("已取消"),
+                InboxState.Failed => L.T("转写失败"),
+                _ => received ? L.T("电脑已收") : item.Eligible ? L.T("待发送") : L.T("仅在手机")
+            };
+            if (item.Interrupted) sent += " · " + L.T("录音中断");
+            var count = item.MediaCount;
+            if (count > 0) sent += " · " + L.F("附件 {0} · 已传 {1}", count, receipt?.Media?.Length ?? 0);
+
+            var row = LayoutInflater!.Inflate(Resource.Layout.item_pocket_recording, rows, false)!;
+            var label = clip.SessionId != null ? item.SessionTitle + "\n" : "";
+            row.FindViewById<TextView>(Resource.Id.pocketDate)!.Text = label + date.ToLocalTime().ToString("g");
+            row.FindViewById<TextView>(Resource.Id.pocketReceipt)!.Text = sent;
+            BindAction(row, Resource.Id.pocketPlay, "回听", () => Play(file));
+            BindAction(row, Resource.Id.pocketExport, "导出 WAV", () => ChooseExport(clip)).Enabled = !sending;
+            BindAction(row, Resource.Id.pocketAttachments, "录音附件", count > 0 ? () => ShowMediaList(file) : null);
+            bool send = !received || receipt?.Missing == true;
+            BindAction(row, Resource.Id.pocketSend, send ? "发到电脑" : "刷新结果", () => Send(clip, send))
+                .Enabled = paired && !sending && !wasRunning;
+            bool complete = pc != null && receipt?.State == InboxState.Complete;
+            BindAction(row, Resource.Id.pocketResult, "查看逐字稿与纪要", complete ? () => ViewResult(clip, pc!) : null);
+            BindAction(row, Resource.Id.pocketMeeting, "打开本机会议",
+                complete && item.HasLocalMeeting && receipt?.Meeting is { } meeting
+                    ? () => StartActivity(SessionDetailActivity.CreateIntent(this, meeting)) : null);
+            BindAction(row, Resource.Id.pocketDelete, "删除", () => new Android.App.AlertDialog.Builder(this)!.SetMessage(L.T("删除手机上的这段录音？"))!
+                .SetNegativeButton(L.T("取消"), (_, _) => { })!
+                .SetPositiveButton(L.T("删除"), async (_, _) =>
+                {
+                    StopPlaying();
+                    try { await Sync.DeleteAsync(clip); if (IsAlive) Refresh(); }
+                    catch { if (IsAlive) status.Text = L.T("请检查录音格式、磁盘空间和权限。"); }
+                })!.Show()).Enabled = !sending && !wasRunning;
+            if (clip.SessionId != null) row.FindViewById<View>(Resource.Id.pocketDelete)!.Visibility = ViewStates.Gone;
+            rows.AddView(row);
         }
     }
 
@@ -355,11 +501,24 @@ public sealed partial class PocketActivity : AppCompatActivity
         catch
         {
             if (IsAlive)
-                status.Text = PocketJobs.Computer is { } pc && Sync.Status(clip, pc) is { Received: true }
-                    ? Directory.Exists(PocketMedia.Folder(clip.Path))
-                        ? L.T("录音已发送，请检查电脑版本并刷新附件和结果。")
-                        : L.T("暂时无法刷新结果，请检查电脑接收状态。")
-                    : L.T("发送失败，原件已保留。请检查电脑接收窗口并重试。");
+            {
+                var errMsg = await Task.Run(() =>
+                {
+                    try
+                    {
+                        return PocketJobs.Computer is { } pc && Sync.Status(clip, pc) is { Received: true }
+                            ? Directory.Exists(PocketMedia.Folder(clip.Path))
+                                ? L.T("录音已发送，请检查电脑版本并刷新附件和结果。")
+                                : L.T("暂时无法刷新结果，请检查电脑接收状态。")
+                            : L.T("发送失败，原件已保留。请检查电脑接收窗口并重试。");
+                    }
+                    catch
+                    {
+                        return L.T("发送失败，原件已保留。请检查电脑接收窗口并重试。");
+                    }
+                });
+                if (IsAlive) status.Text = errMsg;
+            }
         }
         finally
         {
@@ -457,6 +616,7 @@ public sealed partial class PocketActivity : AppCompatActivity
     protected override void OnDestroy()
     {
         destroyed = true;
+        Interlocked.Increment(ref refreshGeneration);
         try { transfer?.Cancel(); } catch { }
         try { lifetime.Cancel(); } catch { }
         lifetime.Dispose();

@@ -149,6 +149,8 @@ public sealed partial class LiveFragment : Fragment
 
     private enum LiveTab { Lines, Focus, Notes }
     private LiveTab selectedTab;
+    private bool notesDirty = true;
+    private string? lastNotesRenderKey;
     private TextView? liveTabFocus;
     private View? liveFocusPane;
     private bool updatingUi;
@@ -200,6 +202,8 @@ public sealed partial class LiveFragment : Fragment
     {
         base.OnStart();
         isStarted = true;
+        notesDirty = true;
+        lastNotesRenderKey = null;
         // Navigation may have replaced the fragment while the service was loading the recognizer.
         startingMeeting = MeetingForegroundService.IsStartingRecording && !Model.IsListening;
         if (startingMeeting) ScheduleStartWatchdog();
@@ -267,6 +271,8 @@ public sealed partial class LiveFragment : Fragment
         StopTickAndPulse();
         activeDialog?.Dismiss();
         activeDialog = null;
+        notesDirty = true;
+        lastNotesRenderKey = null;
 
         readyView = null;
         readyPostProcessCard = null;
@@ -1307,6 +1313,8 @@ public sealed partial class LiveFragment : Fragment
         SetTab(liveTabFocus, liveFocusPane, LiveTab.Focus);
         SetTab(liveTabNotes, liveNotesPane, LiveTab.Notes);
         RenderFocus();
+        if (tab == LiveTab.Notes && notesDirty)
+            RenderNotes();
     }
 
     private void RenderMicSilenced()
@@ -1618,7 +1626,7 @@ public sealed partial class LiveFragment : Fragment
         var n = Model.Notes;
         if (liveNotesStateText != null)
         {
-            liveNotesStateText.Text = n.Status switch
+            var nextState = n.Status switch
             {
                 NotesEngine.State.Updating => L.T("纪要整理中…"),
                 NotesEngine.State.RateLimited => L.T("请求太多，稍后再试"),
@@ -1626,13 +1634,54 @@ public sealed partial class LiveFragment : Fragment
                 NotesEngine.State.Failed => L.T("纪要这次没刷新"),
                 _ => "",
             };
-            liveNotesStateText.Visibility = string.IsNullOrEmpty(liveNotesStateText.Text) ? ViewStates.Gone : ViewStates.Visible;
+            if (!string.Equals(liveNotesStateText.Text, nextState, StringComparison.Ordinal))
+                liveNotesStateText.Text = nextState;
+            var nextVis = string.IsNullOrEmpty(nextState) ? ViewStates.Gone : ViewStates.Visible;
+            if (liveNotesStateText.Visibility != nextVis)
+                liveNotesStateText.Visibility = nextVis;
         }
 
-        var shownSession = n.ShownId is { } shown ? Model.Store.Snapshot(shown) : null;
+        if (selectedTab != LiveTab.Notes)
+        {
+            notesDirty = true;
+            return;
+        }
+
+        var shownId = n.ShownId;
+        var notesRevision = shownId != null ? Model.Store.GetNotesRevision(shownId) : 0L;
+        var shownSession = shownId != null ? Model.Store.Snapshot(shownId) : null;
         var startedAt = shownSession?.StartedAt ?? DateTime.UtcNow;
         var names = shownSession != null ? SpeakerLabels.Names(shownSession) : new Dictionary<int, string>();
-        var localizeHeadings = Model.TemplateFor(shownSession).BuiltIn;
+        var template = Model.TemplateFor(shownSession);
+        var displayMode = Model.SpeakerDisplayFor(shownSession);
+        var autoDisabled = shownSession?.AutomaticNotesDisabled == true;
+        var namesKey = names.Count > 0
+            ? string.Join(",", names.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}"))
+            : "";
+
+        var renderKey = string.Join("|",
+            shownId ?? "",
+            notesRevision,
+            n.Status,
+            n.Notes.IsEmpty,
+            n.Notes.Covered,
+            n.Notes.UpdatedAt?.Ticks ?? 0L,
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(n.Notes),
+            L.Language,
+            AndroidTheme.IsDark(RequireContext()),
+            template.Id,
+            template.BuiltIn,
+            displayMode,
+            Model.Ai.HasKey,
+            autoDisabled,
+            Model.LiveNotes,
+            Model.NotesInterval,
+            namesKey);
+
+        notesDirty = false;
+        if (string.Equals(renderKey, lastNotesRenderKey, StringComparison.Ordinal))
+            return;
+        lastNotesRenderKey = renderKey;
 
         LiveNotesViewBuilder.Populate(
             RequireContext(),
@@ -1640,12 +1689,12 @@ public sealed partial class LiveFragment : Fragment
             n.Notes,
             startedAt,
             names,
-            localizeHeadings,
+            template.BuiltIn,
             Model.Ai.HasKey,
-            shownSession?.AutomaticNotesDisabled == true,
+            autoDisabled,
             Model.LiveNotes,
             Model.NotesInterval,
-            Model.SpeakerDisplayFor(shownSession));
+            displayMode);
     }
 
     private void OnSpeakerClicked(LiveLineItem item)
@@ -1900,6 +1949,8 @@ public sealed partial class LiveFragment : Fragment
             private readonly TextView starBtn;
             private readonly GlossaryTextView srcText;
             private readonly TextView dstText;
+            private readonly GradientDrawable accentBarBg;
+            private readonly GradientDrawable speakerPillBg;
 
             public LineViewHolder(View itemView, Action<int> onSpeakerPosClick, Action<string> onGlossaryClick, Action<int> onStarPosClick)
                 : base(itemView)
@@ -1912,6 +1963,12 @@ public sealed partial class LiveFragment : Fragment
                 starBtn = itemView.FindViewById<TextView>(Resource.Id.lineStarBtn)!;
                 srcText = itemView.FindViewById<GlossaryTextView>(Resource.Id.lineSrcText)!;
                 dstText = itemView.FindViewById<TextView>(Resource.Id.lineDstText)!;
+
+                var dp = itemView.Resources!.DisplayMetrics!.Density;
+                accentBarBg = MakeRounded(0, 2 * dp);
+                accentBar.Background = accentBarBg;
+                speakerPillBg = MakeRounded(0, 9 * dp);
+                speakerPill.Background = speakerPillBg;
 
                 speakerPill.Click += (_, _) =>
                 {
@@ -1934,14 +1991,12 @@ public sealed partial class LiveFragment : Fragment
 
             public void Bind(LiveLineItem item)
             {
-                var dp = ItemView.Resources!.DisplayMetrics!.Density;
                 var speakerColor = new Color(item.SpeakerColor);
 
-                var barBg = MakeRounded(item.SpeakerColor, 2 * dp);
-                accentBar.Background = barBg;
+                accentBarBg.SetColor(item.SpeakerColor);
 
                 var pillWash = Color.Argb(0x28, speakerColor.R, speakerColor.G, speakerColor.B);
-                speakerPill.Background = MakeRounded(pillWash, 9 * dp);
+                speakerPillBg.SetColor(pillWash);
                 speakerPill.Clickable = item.Renamable;
                 speakerPill.Focusable = item.Renamable;
 

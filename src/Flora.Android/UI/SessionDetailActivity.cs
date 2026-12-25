@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.Media;
 using Android.OS;
 using Android.Runtime;
@@ -129,6 +129,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private DetailLineAdapter? linesAdapter;
     private TextView? linesEmptyText;
 
+    private static readonly SnapshotBitmapLruCache SnapshotBitmapCache = new(maxBytes: 12 * 1024 * 1024, maxEntries: 32);
+    private static readonly object AudioProbeCacheLock = new();
+    private static readonly Dictionary<string, (AudioProbeCacheEntry Entry, LinkedListNode<string> Node)> AudioProbeCache = new(StringComparer.Ordinal);
+    private static readonly LinkedList<string> AudioProbeCacheOrder = new();
+    private const int MaxAudioProbeCacheEntries = 64;
+
     private ActivityResultLauncher? snapshotPickerLauncher;
     private readonly Handler audioHandler = new(Looper.MainLooper!);
     private Java.Lang.Runnable? audioTickRunnable;
@@ -136,6 +142,15 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private string? loadedAudioPath;
     private int probedAudioDurationMs;
     private bool audioSeeking;
+    private int audioProbeGeneration;
+    private string? audioProbeSessionId;
+    private bool lastAudioWasLive;
+    private int audioPlayerGeneration;
+    private volatile bool audioPlayerPrepared;
+    private bool audioPlayerPreparing;
+    private bool pendingPlayAfterPrepare;
+    private int? pendingSeekMsAfterPrepare;
+    private int notesRenderGeneration;
 
     private AndroidX.AppCompat.App.AlertDialog? activeDialog;
     private PopupMenu? activePopup;
@@ -201,6 +216,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         base.OnStart();
         isStarted = true;
         notesRenderKey = null;
+        audioProbeSessionId = null;
         SubscribeEvents(true);
         RefreshAll(allowSearchJump: !searchAutoSwitched && searchQuery.Length > 0);
     }
@@ -233,6 +249,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     protected override void OnDestroy()
     {
         SubscribeEvents(false);
+        audioProbeGeneration++;
         ReleaseAudioPlayer();
         activePopup?.Dismiss();
         activePopup = null;
@@ -362,11 +379,31 @@ public sealed class SessionDetailActivity : AppCompatActivity
             {
                 audioSeeking = false;
                 if (args.SeekBar == null) return;
-                if (audioPlayer == null && !EnsureAudioPlayerReady()) return;
-                if (audioPlayer != null && audioPlayer.Duration > 0)
+                if (audioPlayer != null && audioPlayerPrepared)
                 {
-                    var targetMs = (int)((long)audioPlayer.Duration * args.SeekBar.Progress / 1000L);
-                    try { audioPlayer.SeekTo(targetMs); } catch { }
+                    try
+                    {
+                        var dur = audioPlayer.Duration;
+                        if (dur > 0)
+                        {
+                            var targetMs = (int)((long)dur * args.SeekBar.Progress / 1000L);
+                            audioPlayer.SeekTo(targetMs);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Debug($"audio: seekbar failed ({ex.GetType().Name})");
+                        ReleaseAudioPlayer(clearLoadedPath: false);
+                    }
+                    UpdateAudioBarUi();
+                }
+                else if (!string.IsNullOrEmpty(loadedAudioPath) && probedAudioDurationMs > 0)
+                {
+                    var targetMs = (int)((long)probedAudioDurationMs * args.SeekBar.Progress / 1000L);
+                    if (audioPlayerPreparing)
+                        pendingSeekMsAfterPrepare = targetMs;
+                    else
+                        StartPrepareAudioPlayer(playWhenReady: false, seekMsWhenReady: targetMs);
                     UpdateAudioBarUi();
                 }
             };
@@ -918,30 +955,40 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
         var names = SpeakerLabels.Names(session);
         var displayMode = Model.SpeakerDisplayFor(session);
-        var builtIn = Model.TemplateFor(session).BuiltIn;
+        var tpl = Model.TemplateFor(session);
+        var builtIn = tpl.BuiltIn;
         var isBusy = IsNotesBusyForSession();
-        var serializedNotes = session.Notes is { IsEmpty: false } ? JsonSerializer.Serialize(session.Notes, Json.Options) : "";
+        var notesRevision = Model.Store.GetNotesRevision(session.Id);
         var videos = Model.Store.Videos(session.Id);
-        var snapshotsKey = session.Snapshots is { Count: > 0 }
-            ? string.Join(";", session.Snapshots.Select(s => $"{s.Id}:{s.FileName}:{s.Caption}"))
+        var snapshotCount = session.Snapshots?.Count ?? 0;
+        var snapshotsKey = snapshotCount > 0
+            ? string.Join(";", session.Snapshots!.Select(s => $"{s.Id}:{s.FileName}:{s.Caption}"))
             : "";
         var key = string.Join("|",
             session.Id,
             L.Language,
+            AndroidTheme.IsDark(this),
             Model.Ai.HasKey,
             Model.Ai.Usable,
             isBusy,
             glossaryRevision,
+            tpl.Id,
             builtIn,
             displayMode,
             searchQuery,
             session.UserNotes ?? "",
-            snapshotsKey, string.Join(",", videos.Select(v => v.Name)),
+            snapshotCount,
+            snapshotsKey,
+            videos.Length,
+            string.Join(",", videos.Select(v => v.Name)),
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
-            serializedNotes);
+            notesRevision,
+            session.Notes?.IsEmpty ?? true,
+            session.Notes?.UpdatedAt?.Ticks ?? 0L);
 
         if (key == notesRenderKey) return;
         notesRenderKey = key;
+        notesRenderGeneration++;
 
         var emptyMsg = isBusy
             ? L.T("AI 正在通读整场会议…")
@@ -1177,8 +1224,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 };
                 img.SetScaleType(ImageView.ScaleType.CenterCrop);
                 var filePath = System.IO.Path.Combine(folder, snap.FileName);
-                var bmp = AndroidAppModel.DecodeSampledBitmap(filePath, (int)(240 * dp));
-                if (bmp != null) img.SetImageBitmap(bmp);
+                LoadSnapshotBitmapAsync(img, filePath, (int)(240 * dp), expectedNotesGeneration: notesRenderGeneration);
                 tile.AddView(img);
 
                 var badgeRow = new LinearLayout(this)
@@ -1250,9 +1296,29 @@ public sealed class SessionDetailActivity : AppCompatActivity
         var ctx = ApplicationContext ?? this;
         var snap = Model.Store.Snapshot(sessionId);
         var mark = Model.Meeting?.CapturePosition();
-        var t = mark is { } live && live.Id == sessionId ? live.Seconds :
-            audioPlayer != null ? audioPlayer.CurrentPosition / 1000d + (snap?.AudioStart ?? 0)
-            : snap?.Lines.LastOrDefault()?.T ?? 0;
+        double t;
+        if (mark is { } live && live.Id == sessionId)
+        {
+            t = live.Seconds;
+        }
+        else if (audioPlayer != null && audioPlayerPrepared)
+        {
+            try
+            {
+                t = audioPlayer.CurrentPosition / 1000d + (snap?.AudioStart ?? 0);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: snapshot position failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+                UpdateAudioBarUi();
+                t = snap?.Lines.LastOrDefault()?.T ?? 0;
+            }
+        }
+        else
+        {
+            t = snap?.Lines.LastOrDefault()?.T ?? 0;
+        }
         _ = Task.Run(() =>
         {
             var bytes = AndroidAppModel.CompressUriToJpeg(ctx, uri);
@@ -1288,8 +1354,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         };
         img.SetScaleType(ImageView.ScaleType.FitCenter);
         img.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 10 * dp);
-        var bmp = AndroidAppModel.DecodeSampledBitmap(filePath, (int)(720 * dp));
-        if (bmp != null) img.SetImageBitmap(bmp);
+        LoadSnapshotBitmapAsync(img, filePath, (int)(720 * dp), expectedNotesGeneration: null);
         wrap.AddView(img);
 
         var toolsRow = new LinearLayout(this)
@@ -1373,7 +1438,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         wrap.AddView(captionInput);
 
         activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
+        var previewDialog = new MaterialAlertDialogBuilder(this)
             .SetTitle(L.T("会议截图"))!
             .SetView(scroll)!
             .SetPositiveButton(L.T("保存"), (_, _) =>
@@ -1389,7 +1454,52 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 RefreshAll(allowSearchJump: false);
             })!
             .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Show();
+            .Show()!;
+        previewDialog.DismissEvent += (_, _) => img.Tag = null;
+        activeDialog = previewDialog;
+    }
+
+    private void LoadSnapshotBitmapAsync(ImageView img, string filePath, int maxDim, int? expectedNotesGeneration)
+    {
+        var requestTag = $"{filePath}|{maxDim}|{expectedNotesGeneration ?? -1}";
+        img.Tag = new Java.Lang.String(requestTag);
+        _ = Task.Run<Bitmap?>(() =>
+        {
+            try
+            {
+                var info = new FileInfo(filePath);
+                if (!info.Exists) return null;
+                var cacheKey = $"{filePath}|{maxDim}|{info.LastWriteTimeUtc.Ticks}";
+                if (SnapshotBitmapCache.TryGet(cacheKey, out var cached) && cached != null)
+                    return cached;
+
+                var decoded = AndroidAppModel.DecodeSampledBitmap(filePath, maxDim);
+                if (decoded != null)
+                    SnapshotBitmapCache.Put(cacheKey, decoded);
+                return decoded;
+            }
+            catch
+            {
+                return null;
+            }
+        }).ContinueWith(t =>
+        {
+            if (t.IsFaulted)
+            {
+                _ = t.Exception;
+                return;
+            }
+            var bmp = t.IsCompletedSuccessfully ? t.Result : null;
+            if (bmp == null) return;
+            RunOnUiThread(() =>
+            {
+                if (IsFinishing || IsDestroyed) return;
+                if (expectedNotesGeneration is { } gen && gen != notesRenderGeneration) return;
+                if (!string.Equals(img.Tag?.ToString(), requestTag, StringComparison.Ordinal)) return;
+                if (bmp.IsRecycled) return;
+                img.SetImageBitmap(bmp);
+            });
+        }, TaskScheduler.Default);
     }
 
     private void ShowUserNotesDialog()
@@ -1453,26 +1563,190 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void RefreshAudioBar()
     {
         if (audioBar == null || audioDivider == null) return;
-        var path = Model.Store.LiveId == sessionId ? null : AudioArchive.FindAudioFile(Model.Store.SessionFolder(sessionId));
-        var hasAudio = !string.IsNullOrEmpty(path);
-        audioBar.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
-        audioDivider.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
-        if (!hasAudio)
+        var isLive = Model.Store.LiveId == sessionId;
+        if (isLive)
         {
+            lastAudioWasLive = true;
+            audioProbeSessionId = null;
+            audioProbeGeneration++;
+            audioBar.Visibility = ViewStates.Gone;
+            audioDivider.Visibility = ViewStates.Gone;
             ReleaseAudioPlayer();
             return;
         }
-        if (!string.Equals(loadedAudioPath, path, StringComparison.Ordinal))
+
+        if (lastAudioWasLive)
+        {
+            lastAudioWasLive = false;
+            audioProbeSessionId = null;
+        }
+
+        if (string.Equals(audioProbeSessionId, sessionId, StringComparison.Ordinal))
+        {
+            var hasLoaded = !string.IsNullOrEmpty(loadedAudioPath);
+            audioBar.Visibility = hasLoaded ? ViewStates.Visible : ViewStates.Gone;
+            audioDivider.Visibility = hasLoaded ? ViewStates.Visible : ViewStates.Gone;
+            UpdateAudioBarUi();
+            return;
+        }
+
+        audioProbeSessionId = sessionId;
+        if (TryGetCachedAudioProbe(sessionId, out var cached))
+        {
+            var hasCached = !string.IsNullOrEmpty(cached.Path);
+            audioBar.Visibility = hasCached ? ViewStates.Visible : ViewStates.Gone;
+            audioDivider.Visibility = hasCached ? ViewStates.Visible : ViewStates.Gone;
+            if (!hasCached)
+            {
+                ReleaseAudioPlayer();
+            }
+            else
+            {
+                if (!string.Equals(loadedAudioPath, cached.Path, StringComparison.Ordinal))
+                {
+                    ReleaseAudioPlayer();
+                    loadedAudioPath = cached.Path;
+                }
+                probedAudioDurationMs = cached.DurationMs;
+            }
+            UpdateAudioBarUi();
+        }
+        else
+        {
+            var hasCurrent = !string.IsNullOrEmpty(loadedAudioPath);
+            audioBar.Visibility = hasCurrent ? ViewStates.Visible : ViewStates.Gone;
+            audioDivider.Visibility = hasCurrent ? ViewStates.Visible : ViewStates.Gone;
+        }
+
+        var probeGen = ++audioProbeGeneration;
+        var targetSessionId = sessionId;
+        string folder;
+        try { folder = Model.Store.SessionFolder(targetSessionId); }
+        catch { return; }
+
+        _ = Task.Run(() =>
+        {
+            var path = AudioArchive.FindAudioFile(folder);
+            if (string.IsNullOrEmpty(path))
+                return new AudioProbeCacheEntry(null, 0, 0L, 0L);
+
+            var info = new FileInfo(path);
+            var length = info.Exists ? info.Length : 0L;
+            var mtimeTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : 0L;
+            if (TryGetCachedAudioProbe(targetSessionId, out var existing)
+                && string.Equals(existing.Path, path, StringComparison.Ordinal)
+                && existing.Length == length
+                && existing.MtimeTicks == mtimeTicks
+                && existing.DurationMs > 0)
+            {
+                return existing;
+            }
+
+            var durationMs = ProbeLocalAudioDurationMs(path);
+            return new AudioProbeCacheEntry(path, durationMs, length, mtimeTicks);
+        }).ContinueWith(t =>
+        {
+            if (t.IsFaulted)
+            {
+                _ = t.Exception;
+                return;
+            }
+            if (!t.IsCompletedSuccessfully) return;
+            var entry = t.Result;
+            SetCachedAudioProbe(targetSessionId, entry);
+            RunOnUiThread(() =>
+            {
+                if (IsFinishing || IsDestroyed || probeGen != audioProbeGeneration || !string.Equals(targetSessionId, sessionId, StringComparison.Ordinal))
+                    return;
+                if (Model.Store.LiveId == sessionId)
+                    return;
+                ApplyAudioProbeResult(entry.Path, entry.DurationMs);
+            });
+        }, TaskScheduler.Default);
+    }
+
+    private void ApplyAudioProbeResult(string? path, int durationMs)
+    {
+        if (audioBar == null || audioDivider == null) return;
+        var hadAudio = !string.IsNullOrEmpty(loadedAudioPath);
+        var hasAudio = !string.IsNullOrEmpty(path);
+        audioBar.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
+        audioDivider.Visibility = hasAudio ? ViewStates.Visible : ViewStates.Gone;
+
+        if (!hasAudio)
         {
             ReleaseAudioPlayer();
-            loadedAudioPath = path;
-            probedAudioDurationMs = ProbeLocalAudioDurationMs(path!);
         }
-        else if (probedAudioDurationMs <= 0)
+        else
         {
-            probedAudioDurationMs = ProbeLocalAudioDurationMs(path!);
+            if (!string.Equals(loadedAudioPath, path, StringComparison.Ordinal))
+            {
+                ReleaseAudioPlayer();
+                loadedAudioPath = path;
+            }
+            if (durationMs > 0 || probedAudioDurationMs <= 0)
+                probedAudioDurationMs = durationMs;
         }
+
         UpdateAudioBarUi();
+
+        if (hadAudio != hasAudio && isStarted && Model.Store.Snapshot(sessionId) is { } session)
+        {
+            var items = BuildLineItems(session);
+            currentLineItems = items;
+            linesAdapter?.Submit(items);
+            if (linesEmptyText != null)
+                linesEmptyText.Visibility = items.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+            if (!string.IsNullOrEmpty(searchQuery))
+                RebuildSearchMatches(jumpToActive: false);
+        }
+    }
+
+    private static bool TryGetCachedAudioProbe(string id, out AudioProbeCacheEntry entry)
+    {
+        lock (AudioProbeCacheLock)
+        {
+            if (AudioProbeCache.TryGetValue(id, out var item))
+            {
+                AudioProbeCacheOrder.Remove(item.Node);
+                AudioProbeCacheOrder.AddFirst(item.Node);
+                entry = item.Entry;
+                return true;
+            }
+            entry = null!;
+            return false;
+        }
+    }
+
+    private static void SetCachedAudioProbe(string id, AudioProbeCacheEntry entry)
+    {
+        lock (AudioProbeCacheLock)
+        {
+            if (AudioProbeCache.TryGetValue(id, out var existing))
+            {
+                AudioProbeCacheOrder.Remove(existing.Node);
+                AudioProbeCacheOrder.AddFirst(existing.Node);
+                AudioProbeCache[id] = (entry, existing.Node);
+                return;
+            }
+
+            var node = AudioProbeCacheOrder.AddFirst(id);
+            AudioProbeCache[id] = (entry, node);
+            while (AudioProbeCache.Count > MaxAudioProbeCacheEntries && AudioProbeCacheOrder.Last is { } oldest)
+            {
+                AudioProbeCacheOrder.RemoveLast();
+                AudioProbeCache.Remove(oldest.Value);
+            }
+        }
+    }
+
+    private static void InvalidateCachedAudioProbe(string id)
+    {
+        lock (AudioProbeCacheLock)
+        {
+            if (AudioProbeCache.Remove(id, out var existing))
+                AudioProbeCacheOrder.Remove(existing.Node);
+        }
     }
 
     /// Reads the duration of a local `.wav` (fast header probe) or `.m4a` file without
@@ -1510,95 +1784,218 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
     }
 
-    private bool EnsureAudioPlayerReady()
+    private void StartPrepareAudioPlayer(bool playWhenReady, int? seekMsWhenReady)
     {
-        if (audioPlayer != null) return true;
-        var path = Model.Store.LiveId == sessionId ? null : AudioArchive.FindAudioFile(Model.Store.SessionFolder(sessionId));
-        if (string.IsNullOrEmpty(path)) return false;
+        var path = loadedAudioPath;
+        if (string.IsNullOrEmpty(path) || IsFinishing || IsDestroyed) return;
+
+        ReleaseAudioPlayer(clearLoadedPath: false);
+
+        var gen = ++audioPlayerGeneration;
+        audioPlayerPrepared = false;
+        audioPlayerPreparing = true;
+        pendingPlayAfterPrepare = playWhenReady;
+        pendingSeekMsAfterPrepare = seekMsWhenReady;
+
+        MediaPlayer? mp = null;
         try
         {
-            var mp = new MediaPlayer();
+            mp = new MediaPlayer();
             mp.SetDataSource(path);
-            mp.Prepare();
+            mp.Prepared += (_, _) =>
+            {
+                RunOnUiThread(() =>
+                {
+                    if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                        return;
+
+                    audioPlayerPreparing = false;
+                    audioPlayerPrepared = true;
+                    var wantPlay = pendingPlayAfterPrepare;
+                    var wantSeek = pendingSeekMsAfterPrepare;
+                    pendingPlayAfterPrepare = false;
+                    pendingSeekMsAfterPrepare = null;
+
+                    try
+                    {
+                        if (mp.Duration > 0)
+                            probedAudioDurationMs = mp.Duration;
+                        if (wantSeek is { } ms)
+                        {
+                            var clamped = (int)Math.Clamp(ms, 0, Math.Max(0, mp.Duration - 200));
+                            mp.SeekTo(clamped);
+                        }
+                        if (wantPlay && isStarted)
+                        {
+                            mp.Start();
+                            StartAudioTicker();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Debug($"audio: start after prepare failed ({ex.GetType().Name})");
+                        ReleaseAudioPlayer(clearLoadedPath: false);
+                    }
+                    UpdateAudioBarUi();
+                });
+            };
             mp.Completion += (_, _) =>
             {
-                StopAudioTicker();
-                UpdateAudioBarUi();
+                RunOnUiThread(() =>
+                {
+                    if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                        return;
+                    StopAudioTicker();
+                    UpdateAudioBarUi();
+                });
+            };
+            mp.Error += (_, args) =>
+            {
+                args.Handled = true;
+                if (ReferenceEquals(audioPlayer, mp))
+                    audioPlayerPrepared = false;
+                RunOnUiThread(() =>
+                {
+                    if (gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                        return;
+                    Log.Debug($"audio: playback error ({args.What}/{args.Extra})");
+                    ReleaseAudioPlayer(clearLoadedPath: false);
+                    UpdateAudioBarUi();
+                });
             };
             audioPlayer = mp;
-            loadedAudioPath = path;
-            return true;
+            mp.PrepareAsync();
+            UpdateAudioBarUi();
         }
         catch (Exception ex)
         {
             Log.Debug($"audio: prepare failed ({ex.GetType().Name})");
-            ReleaseAudioPlayer();
-            return false;
+            if (ReferenceEquals(audioPlayer, mp))
+                audioPlayer = null;
+            SafeDisposePlayer(mp);
+            audioPlayerPreparing = false;
+            audioPlayerPrepared = false;
+            pendingPlayAfterPrepare = false;
+            pendingSeekMsAfterPrepare = null;
+            UpdateAudioBarUi();
         }
     }
 
     private void ToggleAudioPlayback()
     {
-        if (!EnsureAudioPlayerReady() || audioPlayer == null) return;
-        try
+        if (audioPlayer != null && audioPlayerPrepared)
         {
-            if (audioPlayer.IsPlaying)
+            try
             {
-                audioPlayer.Pause();
-                StopAudioTicker();
+                if (audioPlayer.IsPlaying)
+                {
+                    audioPlayer.Pause();
+                    StopAudioTicker();
+                }
+                else
+                {
+                    audioPlayer.Start();
+                    StartAudioTicker();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                audioPlayer.Start();
-                StartAudioTicker();
+                Log.Debug($"audio: toggle failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
             }
             UpdateAudioBarUi();
+            return;
         }
-        catch (Exception ex)
+
+        if (audioPlayerPreparing)
         {
-            Log.Debug($"audio: toggle failed ({ex.GetType().Name})");
+            pendingPlayAfterPrepare = !pendingPlayAfterPrepare;
+            UpdateAudioBarUi();
+            return;
         }
+
+        if (!string.IsNullOrEmpty(loadedAudioPath))
+            StartPrepareAudioPlayer(playWhenReady: true, seekMsWhenReady: null);
     }
 
     private void PlayAudioFrom(double seconds)
     {
-        if (!EnsureAudioPlayerReady() || audioPlayer == null) return;
-        try
+        var targetMs = (int)Math.Max(0, seconds * 1000.0);
+        if (audioPlayer != null && audioPlayerPrepared)
         {
-            var targetMs = (int)Math.Clamp(seconds * 1000.0, 0, Math.Max(0, audioPlayer.Duration - 200));
-            audioPlayer.SeekTo(targetMs);
-            if (!audioPlayer.IsPlaying) audioPlayer.Start();
-            StartAudioTicker();
+            try
+            {
+                var clamped = (int)Math.Clamp(targetMs, 0, Math.Max(0, audioPlayer.Duration - 200));
+                audioPlayer.SeekTo(clamped);
+                if (!audioPlayer.IsPlaying) audioPlayer.Start();
+                StartAudioTicker();
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: seek failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+            }
             UpdateAudioBarUi();
+            return;
         }
-        catch (Exception ex)
+
+        if (audioPlayerPreparing)
         {
-            Log.Debug($"audio: seek failed ({ex.GetType().Name})");
+            pendingPlayAfterPrepare = true;
+            pendingSeekMsAfterPrepare = targetMs;
+            UpdateAudioBarUi();
+            return;
         }
+
+        if (!string.IsNullOrEmpty(loadedAudioPath))
+            StartPrepareAudioPlayer(playWhenReady: true, seekMsWhenReady: targetMs);
     }
 
     private void PauseAudioPlayback()
     {
+        pendingPlayAfterPrepare = false;
         StopAudioTicker();
-        if (audioPlayer is { IsPlaying: true })
+        if (audioPlayer != null && audioPlayerPrepared)
         {
-            try { audioPlayer.Pause(); } catch { }
+            try
+            {
+                if (audioPlayer.IsPlaying) audioPlayer.Pause();
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: pause failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+            }
         }
         UpdateAudioBarUi();
     }
 
-    private void ReleaseAudioPlayer()
+    private void ReleaseAudioPlayer() => ReleaseAudioPlayer(clearLoadedPath: true);
+
+    private void ReleaseAudioPlayer(bool clearLoadedPath)
     {
+        audioPlayerGeneration++;
+        audioPlayerPrepared = false;
+        audioPlayerPreparing = false;
+        pendingPlayAfterPrepare = false;
+        pendingSeekMsAfterPrepare = null;
         StopAudioTicker();
-        if (audioPlayer != null)
+        var mp = audioPlayer;
+        audioPlayer = null;
+        SafeDisposePlayer(mp);
+        if (clearLoadedPath)
         {
-            try { if (audioPlayer.IsPlaying) audioPlayer.Stop(); } catch { }
-            try { audioPlayer.Release(); } catch { }
-            try { audioPlayer.Dispose(); } catch { }
-            audioPlayer = null;
+            loadedAudioPath = null;
+            probedAudioDurationMs = 0;
         }
-        loadedAudioPath = null;
-        probedAudioDurationMs = 0;
+    }
+
+    private static void SafeDisposePlayer(MediaPlayer? mp)
+    {
+        if (mp == null) return;
+        try { mp.Reset(); } catch { }
+        try { mp.Release(); } catch { }
+        try { mp.Dispose(); } catch { }
     }
 
     private void StartAudioTicker()
@@ -1606,7 +2003,20 @@ public sealed class SessionDetailActivity : AppCompatActivity
         StopAudioTicker();
         audioTickRunnable = new Java.Lang.Runnable(() =>
         {
-            if (!IsAlive() || audioPlayer is not { IsPlaying: true })
+            var isPlaying = false;
+            if (IsAlive() && audioPlayer != null && audioPlayerPrepared)
+            {
+                try
+                {
+                    isPlaying = audioPlayer.IsPlaying;
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug($"audio: ticker read failed ({ex.GetType().Name})");
+                    ReleaseAudioPlayer(clearLoadedPath: false);
+                }
+            }
+            if (!IsAlive() || !isPlaying)
             {
                 UpdateAudioBarUi();
                 return;
@@ -1629,24 +2039,55 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void UpdateAudioBarUi()
     {
         if (audioPlayBtn == null || audioSeekBar == null || audioTimeText == null) return;
-        var playing = audioPlayer is { IsPlaying: true };
+
+        var playing = audioPlayerPreparing && pendingPlayAfterPrepare;
+        var dur = 0;
+        var pos = 0;
+        var hasPlayerStats = false;
+
+        if (audioPlayer != null && audioPlayerPrepared)
+        {
+            try
+            {
+                playing = audioPlayer.IsPlaying;
+                dur = audioPlayer.Duration;
+                if (dur > 0)
+                {
+                    pos = Math.Max(0, audioPlayer.CurrentPosition);
+                    probedAudioDurationMs = dur;
+                    hasPlayerStats = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: ui read failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+                playing = false;
+                hasPlayerStats = false;
+            }
+        }
+
         audioPlayBtn.Text = playing ? "❚❚" : "▶";
         audioPlayBtn.ContentDescription = L.T("播放 / 暂停本场录音");
         if (audioDeleteBtn != null) audioDeleteBtn.ContentDescription = L.T("删除录音");
 
-        if (audioPlayer != null && audioPlayer.Duration > 0)
+        if (hasPlayerStats)
         {
-            var pos = Math.Max(0, audioPlayer.CurrentPosition);
-            var dur = audioPlayer.Duration;
-            probedAudioDurationMs = dur;
             if (!audioSeeking)
                 audioSeekBar.Progress = (int)Math.Clamp(pos * 1000L / dur, 0, 1000);
             audioTimeText.Text = $"{TranscriptExport.Clock(pos / 1000.0)} / {TranscriptExport.Clock(dur / 1000.0)}";
         }
         else if (probedAudioDurationMs > 0)
         {
-            if (!audioSeeking) audioSeekBar.Progress = 0;
-            audioTimeText.Text = $"00:00 / {TranscriptExport.Clock(probedAudioDurationMs / 1000.0)}";
+            if (!audioSeeking)
+            {
+                var pendingMs = pendingSeekMsAfterPrepare ?? 0;
+                audioSeekBar.Progress = pendingMs > 0
+                    ? (int)Math.Clamp((long)pendingMs * 1000L / probedAudioDurationMs, 0, 1000)
+                    : 0;
+            }
+            var shownPos = pendingSeekMsAfterPrepare is { } ms ? TranscriptExport.Clock(ms / 1000.0) : "00:00";
+            audioTimeText.Text = $"{shownPos} / {TranscriptExport.Clock(probedAudioDurationMs / 1000.0)}";
         }
         else
         {
@@ -1665,6 +2106,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
             .SetPositiveButton(L.T("删除录音"), (_, _) =>
             {
                 ReleaseAudioPlayer();
+                InvalidateCachedAudioProbe(sessionId);
+                audioProbeGeneration++;
+                audioProbeSessionId = sessionId;
                 AudioArchive.DeleteAudioFiles(Model.Store.SessionFolder(sessionId));
                 Model.Store.SetHasAudio(sessionId, false);
                 RefreshAll(allowSearchJump: false);
@@ -3039,6 +3483,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
             private readonly TextView starBtn;
             private readonly GlossaryTextView srcText;
             private readonly TextView dstText;
+            private readonly GradientDrawable accentBarBg;
+            private readonly GradientDrawable speakerPillBg;
 
             public LineViewHolder(
                 View itemView,
@@ -3060,6 +3506,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 starBtn = itemView.FindViewById<TextView>(Resource.Id.detailLineStarBtn)!;
                 srcText = itemView.FindViewById<GlossaryTextView>(Resource.Id.detailLineSrcText)!;
                 dstText = itemView.FindViewById<TextView>(Resource.Id.detailLineDstText)!;
+
+                var dp = itemView.Resources!.DisplayMetrics!.Density;
+                accentBarBg = LiveNotesViewBuilder.MakeRounded(0, 2 * dp);
+                accentBar.Background = accentBarBg;
+                speakerPillBg = LiveNotesViewBuilder.MakeRounded(0, 9 * dp);
+                speakerPill.Background = speakerPillBg;
 
                 speakerPill.Click += (_, _) =>
                 {
@@ -3104,13 +3556,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
             public void Bind(DetailLineItem item, string? query, int activeSrcOrdinal, int activeDstOrdinal)
             {
-                var dp = ItemView.Resources!.DisplayMetrics!.Density;
                 var speakerColor = new Color(item.SpeakerColor);
 
-                accentBar.Background = LiveNotesViewBuilder.MakeRounded(item.SpeakerColor, 2 * dp);
+                accentBarBg.SetColor(item.SpeakerColor);
 
                 var pillWash = Color.Argb(0x1E, speakerColor.R, speakerColor.G, speakerColor.B);
-                speakerPill.Background = LiveNotesViewBuilder.MakeRounded(pillWash, 9 * dp);
+                speakerPillBg.SetColor(pillWash);
                 speakerPill.Clickable = true;
                 speakerPill.Focusable = true;
 
@@ -3213,6 +3664,72 @@ public sealed class SessionDetailActivity : AppCompatActivity
             notesScroll?.SetPadding(notesPadLeft + bars.Left, notesPadTop, notesPadRight + bars.Right, notesPadBottom + bars.Bottom);
             linesRecycler?.SetPadding(linesPadLeft + bars.Left, linesPadTop, linesPadRight + bars.Right, linesPadBottom + bars.Bottom);
             return insets;
+        }
+    }
+
+    private sealed record AudioProbeCacheEntry(string? Path, int DurationMs, long Length, long MtimeTicks);
+
+    /// Thread-safe byte- and count-bounded LRU bitmap cache. Evicted bitmaps are simply unreferenced
+    /// (never recycled directly) so any ImageView still displaying an evicted frame never crashes RenderThread.
+    private sealed class SnapshotBitmapLruCache(long maxBytes, int maxEntries)
+    {
+        private sealed record Entry(string Key, Bitmap Bitmap, long Bytes);
+
+        private readonly object gate = new();
+        private readonly Dictionary<string, LinkedListNode<Entry>> map = new(StringComparer.Ordinal);
+        private readonly LinkedList<Entry> lru = new();
+        private long totalBytes;
+
+        public bool TryGet(string key, out Bitmap? bitmap)
+        {
+            lock (gate)
+            {
+                if (!map.TryGetValue(key, out var node))
+                {
+                    bitmap = null;
+                    return false;
+                }
+                if (node.Value.Bitmap.IsRecycled)
+                {
+                    RemoveNodeLocked(node);
+                    bitmap = null;
+                    return false;
+                }
+                lru.Remove(node);
+                lru.AddFirst(node);
+                bitmap = node.Value.Bitmap;
+                return true;
+            }
+        }
+
+        public void Put(string key, Bitmap bitmap)
+        {
+            if (bitmap.IsRecycled) return;
+            long bytes;
+            try { bytes = Math.Max(1L, bitmap.AllocationByteCount); }
+            catch { bytes = Math.Max(1L, bitmap.ByteCount); }
+            if (bytes > maxBytes) return;
+
+            lock (gate)
+            {
+                if (map.TryGetValue(key, out var existing))
+                    RemoveNodeLocked(existing);
+
+                var node = new LinkedListNode<Entry>(new Entry(key, bitmap, bytes));
+                lru.AddFirst(node);
+                map[key] = node;
+                totalBytes += bytes;
+
+                while ((totalBytes > maxBytes || map.Count > maxEntries) && lru.Last is { } tail)
+                    RemoveNodeLocked(tail);
+            }
+        }
+
+        private void RemoveNodeLocked(LinkedListNode<Entry> node)
+        {
+            lru.Remove(node);
+            map.Remove(node.Value.Key);
+            totalBytes = Math.Max(0, totalBytes - node.Value.Bytes);
         }
     }
 

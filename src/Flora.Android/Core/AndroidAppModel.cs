@@ -67,7 +67,9 @@ public sealed partial class AndroidAppModel
 
     private readonly Handler mainHandler = new(Looper.MainLooper!);
     private readonly object engineGate = new();
+    private readonly object speakerCacheGate = new();
     private readonly SemaphoreSlim listenGate = new(1, 1);
+    private SpeakerLookupCache? speakerCache;
     // Draft survives fragment replacement but never an app restart or a completed start.
     internal MeetingUpdates Preparation { get; set; } = MeetingUpdates.Defaults;
     private volatile MeetingUpdates activeUpdates = MeetingUpdates.Defaults;
@@ -345,6 +347,7 @@ public sealed partial class AndroidAppModel
                 {
                     CurrentSubtitle = null;
                     CurrentEndPending = null;
+                    lock (speakerCacheGate) speakerCache = null;
                 }
                 StateChanged?.Invoke();
             });
@@ -629,6 +632,7 @@ public sealed partial class AndroidAppModel
             meeting = Meeting;
         }
         meeting?.Stop();
+        lock (speakerCacheGate) speakerCache = null;
         IsMicMuted = false;
         ReportMicSilenced(false);
         Ui(() =>
@@ -687,18 +691,108 @@ public sealed partial class AndroidAppModel
     /// Returns the display speaker label and optional speaker number for a live transcript line.
     public (string Who, int? Number) SpeakerOf(string? lineId)
     {
-        if (lineId == null || LiveSessionId is not { } id || Store.Snapshot(id) is not { } s)
+        if (lineId == null || LiveSessionId is not { } id)
             return (L.T("发言人"), null);
-        var line = s.Lines.FirstOrDefault(l => l.Id == lineId);
-        if (line == null) return (L.T("发言人"), null);
-        var numbers = SpeakerLabels.Numbers(s);
-        var names = SpeakerLabels.Names(s);
-        var mode = SpeakerDisplayFor(s);
-        int? number = numbers.TryGetValue(lineId, out var n) ? n : null;
-        var label = line.Speaker == "me" ? L.T("我")
-            : number is { } speaker ? SpeakerLabels.Format(speaker, names.GetValueOrDefault(speaker), mode, num => L.F("发言人 {0}", num))
-            : L.T("发言人");
-        return (label, number);
+
+        var editVersion = Store.GetEditVersion(id);
+        var defaultDisplay = Settings.SpeakerDisplay;
+        var language = L.Language;
+
+        SpeakerLookupCache? cache;
+        lock (speakerCacheGate)
+        {
+            cache = speakerCache;
+            if (cache != null
+                && cache.SessionId == id
+                && cache.EditVersion == editVersion
+                && cache.DefaultDisplay == defaultDisplay
+                && cache.Language == language
+                && cache.Resolved.TryGetValue(lineId, out var hit))
+            {
+                return hit;
+            }
+        }
+
+        if (cache == null || cache.SessionId != id || cache.EditVersion != editVersion)
+        {
+            if (Store.Snapshot(id) is not { } s)
+                return (L.T("发言人"), null);
+
+            var numbers = SpeakerLabels.Numbers(s);
+            var names = SpeakerLabels.Names(s);
+            var lineSpeakers = new Dictionary<string, string>(s.Lines.Count, StringComparer.Ordinal);
+            foreach (var l in s.Lines)
+                lineSpeakers[l.Id] = l.Speaker;
+
+            var rebuilt = new SpeakerLookupCache(id, editVersion, s.SpeakerDisplay, defaultDisplay, language, numbers, names, lineSpeakers);
+            var postVersion = Store.GetEditVersion(id);
+            if (postVersion == editVersion)
+            {
+                lock (speakerCacheGate)
+                    speakerCache = rebuilt;
+            }
+            cache = rebuilt;
+        }
+        else if (cache.DefaultDisplay != defaultDisplay || cache.Language != language)
+        {
+            lock (speakerCacheGate)
+            {
+                if (ReferenceEquals(speakerCache, cache))
+                {
+                    cache.DefaultDisplay = defaultDisplay;
+                    cache.Language = language;
+                    cache.Resolved.Clear();
+                }
+            }
+        }
+
+        (string Who, int? Number) result;
+        if (!cache.LineSpeakers.TryGetValue(lineId, out var speakerKind))
+        {
+            result = (L.T("发言人"), null);
+        }
+        else
+        {
+            var mode = cache.SessionDisplay ?? defaultDisplay;
+            int? number = cache.Numbers.TryGetValue(lineId, out var n) ? n : null;
+            var label = speakerKind == "me" ? L.T("我")
+                : number is { } speaker ? SpeakerLabels.Format(speaker, cache.Names.GetValueOrDefault(speaker), mode, num => L.F("发言人 {0}", num))
+                : L.T("发言人");
+            result = (label, number);
+        }
+
+        lock (speakerCacheGate)
+        {
+            if (ReferenceEquals(speakerCache, cache)
+                && cache.DefaultDisplay == defaultDisplay
+                && cache.Language == language)
+            {
+                cache.Resolved[lineId] = result;
+            }
+        }
+
+        return result;
+    }
+
+    private sealed class SpeakerLookupCache(
+        string sessionId,
+        long editVersion,
+        SpeakerDisplayMode? sessionDisplay,
+        SpeakerDisplayMode defaultDisplay,
+        string language,
+        Dictionary<string, int> numbers,
+        Dictionary<int, string> names,
+        Dictionary<string, string> lineSpeakers)
+    {
+        public string SessionId { get; } = sessionId;
+        public long EditVersion { get; } = editVersion;
+        public SpeakerDisplayMode? SessionDisplay { get; } = sessionDisplay;
+        public SpeakerDisplayMode DefaultDisplay { get; set; } = defaultDisplay;
+        public string Language { get; set; } = language;
+        public Dictionary<string, int> Numbers { get; } = numbers;
+        public Dictionary<int, string> Names { get; } = names;
+        public Dictionary<string, string> LineSpeakers { get; } = lineSpeakers;
+        public Dictionary<string, (string Who, int? Number)> Resolved { get; } = new(StringComparer.Ordinal);
     }
 
     private async Task<List<LineFix>?> CheckLine(string text)
