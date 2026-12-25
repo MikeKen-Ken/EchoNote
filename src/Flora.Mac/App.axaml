@@ -26,6 +26,7 @@
                     <SolidColorBrush x:Key="PrimarySoft" Color="#ECEEFC"/>
                     <SolidColorBrush x:Key="PrimarySoftBorder" Color="#D5DAFA"/>
                     <SolidColorBrush x:Key="OnAir" Color="#22B07D"/>
+                    <SolidColorBrush x:Key="OnAirBtnBg" Color="#16855E"/>
                     <SolidColorBrush x:Key="OnAirHover" Color="#2BC08B"/>
                     <SolidColorBrush x:Key="OnAirSoft" Color="#EDF9F3"/>
                     <SolidColorBrush x:Key="OnAirBorder" Color="#CBEEDD"/>
@@ -64,7 +65,7 @@
                     <SolidColorBrush x:Key="Ink" Color="#E8EAF2"/>
                     <SolidColorBrush x:Key="InkStrong" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="Muted" Color="#9AA0B4"/>
-                    <SolidColorBrush x:Key="Faint" Color="#6E7488"/>
+                    <SolidColorBrush x:Key="Faint" Color="#949BB3"/>
                     <SolidColorBrush x:Key="Line" Color="#2E3346"/>
                     <SolidColorBrush x:Key="LineStrong" Color="#3D445E"/>
                     <SolidColorBrush x:Key="Primary" Color="#6C7BFF"/>
@@ -73,6 +74,7 @@
                     <SolidColorBrush x:Key="PrimarySoft" Color="#252B4A"/>
                     <SolidColorBrush x:Key="PrimarySoftBorder" Color="#3A4370"/>
                     <SolidColorBrush x:Key="OnAir" Color="#25C18A"/>
+                    <SolidColorBrush x:Key="OnAirBtnBg" Color="#16845D"/>
                     <SolidColorBrush x:Key="OnAirHover" Color="#2ED399"/>
                     <SolidColorBrush x:Key="OnAirSoft" Color="#1B332B"/>
                     <SolidColorBrush x:Key="OnAirBorder" Color="#2D5849"/>
@@ -89,7 +91,7 @@
                     <SolidColorBrush x:Key="NightRaised" Color="#252939"/>
                     <SolidColorBrush x:Key="NightText" Color="#E8EAF2"/>
                     <SolidColorBrush x:Key="NightMuted" Color="#8E94A8"/>
-                    <SolidColorBrush x:Key="NightFaint" Color="#6E7488"/>
+                    <SolidColorBrush x:Key="NightFaint" Color="#949BB3"/>
                     <SolidColorBrush x:Key="NightBorder" Color="#2E3346"/>
                     <SolidColorBrush x:Key="NightHover" Color="#2C3148"/>
                     <SolidColorBrush x:Key="NightPressed" Color="#353B55"/>

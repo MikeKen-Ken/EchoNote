@@ -4,8 +4,21 @@ namespace Flora;
 /// Windows' LocalAudioPlayer, so the records window reads the same on both. Use from the UI thread.
 public sealed class MacAudioPlayer : IDisposable
 {
+    public static readonly float[] SupportedSpeeds = [0.75f, 1.0f, 1.25f, 1.5f, 2.0f];
+
     private IntPtr player;
     private string? loadedPath;
+    private float playbackRate = 1.0f;
+
+    public float PlaybackRate
+    {
+        get => playbackRate;
+        set
+        {
+            playbackRate = (float)AppSettings.ClampPlaybackRate(value);
+            if (player != IntPtr.Zero) MacNative.hy_player_set_rate(player, playbackRate);
+        }
+    }
 
     /// Loaded, played, paused or unloaded (not when playback reaches the end: poll IsPlaying).
     public event Action? StateChanged;
@@ -33,6 +46,7 @@ public sealed class MacAudioPlayer : IDisposable
             return false;
         }
         loadedPath = path;
+        if (Math.Abs(playbackRate - 1.0f) > 0.01f) MacNative.hy_player_set_rate(player, playbackRate);
         StateChanged?.Invoke();
         return true;
     }

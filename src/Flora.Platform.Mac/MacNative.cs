@@ -124,6 +124,9 @@ internal static unsafe partial class MacNative
     [LibraryImport(Lib)]
     internal static partial void hy_player_seek(IntPtr player, double seconds);
 
+    [LibraryImport(Lib)]
+    internal static partial void hy_player_set_rate(IntPtr player, float rate);
+
     /// A string the native side allocated, read and freed.
     internal static string? TakeString(IntPtr p)
     {

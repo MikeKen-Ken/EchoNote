@@ -13,6 +13,7 @@ private func player(_ p: UnsafeMutableRawPointer) -> AVAudioPlayer {
 public func hy_player_open(_ path: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
     let url = URL(fileURLWithPath: String(cString: path))
     guard let p = try? AVAudioPlayer(contentsOf: url) else { return nil }
+    p.enableRate = true
     p.prepareToPlay()
     return Unmanaged.passRetained(p).toOpaque()
 }
@@ -41,3 +42,11 @@ public func hy_player_duration(_ p: UnsafeMutableRawPointer) -> Double { player(
 
 @_cdecl("hy_player_seek")
 public func hy_player_seek(_ p: UnsafeMutableRawPointer, _ seconds: Double) { player(p).currentTime = seconds }
+
+@_cdecl("hy_player_set_rate")
+public func hy_player_set_rate(_ p: UnsafeMutableRawPointer, _ rate: Float) {
+    let clamped = max(0.75, min(2.0, rate))
+    let it = player(p)
+    it.enableRate = true
+    it.rate = clamped
+}
