@@ -716,8 +716,8 @@ public partial class SettingsWindow : Window
 
     private void AddProvider_Click(object sender, RoutedEventArgs e)
     {
-        // A new service starts as the aggregator (one key, many models); the platform is one click away.
-        var p = ProviderPreset.Find("ucloud").Create();
+        // A new service starts as the default preset (OpenAI GPT-6.3 Astra); the platform is one click away.
+        var p = ProviderPreset.Find(ProviderPreset.DefaultPresetId).Create();
         if (model.Settings.Providers.Any(x => x.Name == p.Name)) p.Name += $" {model.Settings.Providers.Count + 1}";
         model.Settings.Providers.Add(p);
         model.Settings.ActiveProviderId = p.Id;

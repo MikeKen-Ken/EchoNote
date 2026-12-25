@@ -39,10 +39,13 @@ public sealed record ProviderPreset(
     /// Ming's voices (natural speech for speak-back) come with an Ant Ling key only.
     public bool HasMingVoices => Id == "ling";
 
-    // Suggestions should never silently enable a paid model when a user picks OpenAI.
+    public const string DefaultPresetId = "openai";
+    public const string DefaultOpenAiModel = "gpt-6.3-astra";
+
+    private static readonly string[] MediumReasoning = [DefaultOpenAiModel];
     private static readonly string[] LowOnly = ["gpt-6.2-sol", "gpt-6.2-astra"];
     private static readonly string[] NoReasoning = ["gpt-6.1-terra", "gpt-6-luna"];
-    private static readonly string[] LiveModels = [.. LowOnly, .. NoReasoning];
+    private static readonly string[] LiveModels = [.. MediumReasoning, .. LowOnly, .. NoReasoning];
     public IReadOnlyList<string> SuggestedModels => Id == "openai" ? LiveModels : Models;
 
     internal void ApplyChatOptions(JsonObject body, string model, double temperature)
@@ -53,8 +56,11 @@ public sealed record ProviderPreset(
             (model.StartsWith(id + "-", StringComparison.Ordinal) &&
              DateOnly.TryParseExact(model[(id.Length + 1)..], "yyyy-MM-dd",
                  System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)));
+        // GPT-6.3 Astra uses medium reasoning effort without sampling temperature.
+        if (Id == "openai" && Matches(MediumReasoning))
+            body["reasoning_effort"] = "medium";
         // GPT-6.2 Sol / Astra reject both "none" and temperature.
-        if (Id == "openai" && Matches(LowOnly))
+        else if (Id == "openai" && Matches(LowOnly))
             body["reasoning_effort"] = "low";
         else if (Id == "openai" && Matches(NoReasoning))
             body["reasoning_effort"] = "none";
@@ -114,8 +120,7 @@ public sealed record ProviderPreset(
             "https://console.bce.baidu.com/qianfan/", Hint: "填好 key 后点「获取模型列表」"),
         new("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", [],
             "https://cloud.siliconflow.cn/account/ak", EnableThinkingOff, Hint: "填好 key 后点「获取模型列表」"),
-        new("openai", "OpenAI", "https://api.openai.com/v1", [], "https://platform.openai.com/api-keys",
-            Hint: "填好 key 后点「获取模型列表」"),
+        new("openai", "OpenAI", "https://api.openai.com/v1", LiveModels, "https://platform.openai.com/api-keys"),
         new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", [], "https://openrouter.ai/keys",
             Hint: "填好 key 后点「获取模型列表」"),
         new("ollama", "本地 Ollama", "http://localhost:11434/v1", [], "https://ollama.com/download",

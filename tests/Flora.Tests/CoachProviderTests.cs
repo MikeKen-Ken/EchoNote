@@ -40,13 +40,16 @@ public sealed class CoachProviderTests : IDisposable
     }
 
     [Fact]
-    public void SuggestionsDoNotActivateAnUnselectedModel()
+    public void OpenAiPresetDefaultsToAstra63()
     {
         var preset = ProviderPreset.Find("openai");
+        Assert.Equal("gpt-6.3-astra", preset.Create().Model);
+        Assert.Equal("gpt-6.3-astra", preset.Models[0]);
+        Assert.Equal("gpt-6.3-astra", preset.SuggestedModels[0]);
+        Assert.Contains("gpt-6.2-sol", preset.SuggestedModels);
+        Assert.Contains("gpt-6.2-astra", preset.SuggestedModels);
         Assert.Contains("gpt-6.1-terra", preset.SuggestedModels);
         Assert.Contains("gpt-6-luna", preset.SuggestedModels);
-        Assert.Empty(preset.Create().Model);
-        Assert.Equal("gpt-6.1-terra", service.Model);
     }
 
     [Theory]
@@ -55,8 +58,10 @@ public sealed class CoachProviderTests : IDisposable
     [InlineData("openai", "gpt-6-luna", true)]
     [InlineData("openai", "gpt-6-luna-2026-11-01", true)]
     [InlineData("openai", "gpt-6-luna-2026-13-45", false)]
+    [InlineData("openai", "gpt-6.3-astra-preview", false)]
     [InlineData("openai", "gpt-6.1-terra-preview", false)]
     [InlineData("openai", "gpt-4o", false)]
+    [InlineData("custom", "gpt-6.3-astra", false)]
     [InlineData("custom", "gpt-6.1-terra", false)]
     [InlineData("bailian", "qwen-flash", false)]
     public async Task UsesOnlyPresetCompatibleParameters(string preset, string model, bool disableReasoning)

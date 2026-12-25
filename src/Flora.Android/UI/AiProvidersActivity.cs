@@ -577,7 +577,7 @@ public sealed class AiProvidersActivity : AppCompatActivity
 
         var isNew = existing == null;
         var currentActiveId = Model.Settings.ActiveProvider()?.Id;
-        var draftPresetId = existing?.Preset ?? "ucloud";
+        var draftPresetId = existing?.Preset ?? ProviderPreset.DefaultPresetId;
         var nameManuallyEdited = !isNew;
         var clearSavedKey = false;
         var isBusy = false;

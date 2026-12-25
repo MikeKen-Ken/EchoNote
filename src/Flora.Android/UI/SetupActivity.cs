@@ -89,7 +89,7 @@ public sealed class SetupActivity : AppCompatActivity
     private MaterialButton? primaryBtn;
 
     private int currentStep;
-    private string selectedPresetId = "ucloud";
+    private string selectedPresetId = ProviderPreset.DefaultPresetId;
     private bool isDownloading;
     private bool selectingRemote;
     private bool isRemoteBusy;
@@ -812,7 +812,7 @@ public sealed class SetupActivity : AppCompatActivity
     // MARK: Step 3 - Optional AI Setup
 
     private string ResolveInitialPresetId() =>
-        Model.Settings.ActiveProvider()?.Preset ?? "ucloud";
+        Model.Settings.ActiveProvider()?.Preset ?? ProviderPreset.DefaultPresetId;
 
     private ProviderPreset SelectedPreset => ProviderPreset.Find(selectedPresetId);
 

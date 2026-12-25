@@ -531,7 +531,7 @@ public partial class SetupWindow : Window
             SetupPreset.Items.Add(UiText.Bind(new ComboBoxItem { Tag = p.Id }, (ContentProperty, () => L.T(p.Name))));
         var current = model.Settings.ActiveProvider()?.Preset;
         var items = SetupPreset.Items.Cast<ComboBoxItem>().ToList();
-        SetupPreset.SelectedItem = items.FirstOrDefault(i => (string?)i.Tag == current) ?? items.FirstOrDefault(i => (string?)i.Tag == "ucloud") ?? items[0];
+        SetupPreset.SelectedItem = items.FirstOrDefault(i => (string?)i.Tag == current) ?? items.FirstOrDefault(i => (string?)i.Tag == ProviderPreset.DefaultPresetId) ?? items[0];
     }
 
     private void SetupPreset_Changed(object? sender, SelectionChangedEventArgs e)

@@ -15,7 +15,7 @@
     <ApplicationId>app.echonote.personal.ci</ApplicationId>
     <ApplicationTitle>拾声 · EchoNote</ApplicationTitle>
     <ApplicationVersion>200000</ApplicationVersion>
-    <ApplicationDisplayVersion>3.9.0</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>3.9.1</ApplicationDisplayVersion>
   </PropertyGroup>
 
   <ItemGroup>

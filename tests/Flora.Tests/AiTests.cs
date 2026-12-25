@@ -202,6 +202,26 @@ public sealed class AiTests : IDisposable
     }
 
     [Theory]
+    [InlineData("gpt-6.3-astra")]
+    [InlineData("gpt-6.3-astra-2026-12-25")]
+    public async Task Astra63UsesMediumWithoutSampling(string model)
+    {
+        var c = Client("openai", model);
+        reply = _ => (200, Completion("ok"));
+        await c.Check();
+        await c.Chat("sample", "translation", AiClient.Priority.Translate);
+        await c.Chat("sample", "notes", AiClient.Priority.Notes, json: true);
+        Assert.Equal(3, seen.Count);
+        Assert.All(seen, r =>
+        {
+            Assert.Equal("medium", r.Body!["reasoning_effort"]?.GetValue<string>());
+            Assert.Equal(model, r.Body["model"]!.GetValue<string>());
+            foreach (var field in new[] { "temperature", "top_p", "max_tokens", "max_completion_tokens" })
+                Assert.False(r.Body.ContainsKey(field));
+        });
+    }
+
+    [Theory]
     [InlineData("gpt-6.2-sol")]
     [InlineData("gpt-6.2-astra")]
     [InlineData("gpt-6.2-sol-2026-12-01")]
@@ -321,6 +341,10 @@ public sealed class AiTests : IDisposable
         }
         Assert.Equal("custom", ProviderPreset.Find("nope").Id);
         Assert.Equal("https://api.modelverse.cn/v1", ProviderPreset.Find("ucloud").BaseUrl);
+        Assert.Equal("openai", ProviderPreset.DefaultPresetId);
+        Assert.Equal("gpt-6.3-astra", ProviderPreset.DefaultOpenAiModel);
+        Assert.Equal("gpt-6.3-astra", ProviderPreset.Find(ProviderPreset.DefaultPresetId).Create().Model);
+        Assert.Equal("gpt-6.3-astra", ProviderPreset.Find("openai").SuggestedModels[0]);
     }
 
     [Fact]
