@@ -846,18 +846,27 @@ public sealed class NotesEngine
                 : Enumerable.Range(from, lines.Count - from).ToArray();
             var lang = Language();
             var displayMode = SpeakerDisplay(session);
-            // When a meeting is set to anonymous (NumberOnly), keep speaker names out of the AI notes prompt too.
-            var names = displayMode == SpeakerDisplayMode.NumberOnly
+            // When a meeting is set to anonymous (NumberOnly), project names out of lines, prior notes, and user notes before sending to AI.
+            var anonymous = displayMode == SpeakerDisplayMode.NumberOnly;
+            var allKnownNames = anonymous ? SessionRedactor.AllKnownNames(session) : null;
+            var redactedSession = anonymous ? SessionRedactor.RedactForDisplay(session, SpeakerDisplayMode.NumberOnly) : null;
+            var promptLines = anonymous ? redactedSession!.Lines : lines;
+            var promptBased = anonymous && !based.IsEmpty
+                ? SpeakerLabels.FormatNotes(based, allKnownNames!, SpeakerDisplayMode.NumberOnly)
+                : based;
+            var names = anonymous
                 ? new Dictionary<int, string>()
                 : SpeakerLabels.Names(new Session { Lines = lines, VoiceNames = session.VoiceNames, VoiceGuesses = session.VoiceGuesses });
             var started = DateTime.Now;
             // Avoid constructing an unbounded live prompt from accumulated notes or transcript.
-            var estimate = changed.Sum(i => (long)lines[i].Src.Length + 100)
-                + (from == 0 ? 0 : NotesPrompt.Compact(based, template).Length);
+            var estimate = changed.Sum(i => (long)promptLines[i].Src.Length + 100)
+                + (from == 0 ? 0 : NotesPrompt.Compact(promptBased, template).Length);
             // The user's glossary: the words this meeting mentions, written their way.
-            var mine = Terms?.ForNotes(string.Join("\n", changed.Select(i => lines[i].Src)), template.Id) ?? [];
+            var mine = Terms?.ForNotes(string.Join("\n", changed.Select(i => promptLines[i].Src)), template.Id) ?? [];
             var glossary = mine.Count == 0 ? ""
                 : "\n\nThe user's glossary — always write these exactly so; a word that sounds like one of them is that word: " + string.Join("; ", mine);
+            if (anonymous && glossary.Length > 0)
+                glossary = SessionRedactor.RedactText(glossary, session, SpeakerDisplayMode.NumberOnly);
             var userNotesParts = new List<string>();
             if (!string.IsNullOrWhiteSpace(session.UserNotes))
                 userNotesParts.Add(session.UserNotes.Trim());
@@ -872,6 +881,9 @@ public sealed class NotesEngine
                     userNotesParts.Add("会议截图要点（多模态识图）：\n" + string.Join("\n", described));
             }
             var mergedUserNotes = userNotesParts.Count > 0 ? string.Join("\n\n", userNotesParts) : null;
+            var promptUserNotes = anonymous && mergedUserNotes != null
+                ? SessionRedactor.RedactText(mergedUserNotes, session, SpeakerDisplayMode.NumberOnly)
+                : mergedUserNotes;
             if (changed.Length == 0 && (mergedUserNotes == null ||
                 TryGetIncludedExtras(id, based, out var included) && included == mergedUserNotes))
             {
@@ -895,21 +907,21 @@ public sealed class NotesEngine
                 Status = State.Idle;
                 return;
             }
-            var userNotesExtra = mergedUserNotes == null ? ""
-                : $"\n\nUser's own scratchpad notes (HIGH PRIORITY — preserve and integrate these points, questions, and follow-ups while staying grounded in the transcript):\n{mergedUserNotes}";
+            var userNotesExtra = promptUserNotes == null ? ""
+                : $"\n\nUser's own scratchpad notes (HIGH PRIORITY — preserve and integrate these points, questions, and follow-ups while staying grounded in the transcript):\n{promptUserNotes}";
             var prompt = estimate <= NotesBatch.MaxPromptChars
-                ? NotesPrompt.Build(based, lines, from, lang, final, names, template, session.StartedAt, userNotes: mergedUserNotes, changed: changed) + glossary : null;
+                ? NotesPrompt.Build(promptBased, promptLines, from, lang, final, names, template, session.StartedAt, userNotes: promptUserNotes, changed: changed) + glossary : null;
             MeetingNotes? next = null;
             if (prompt == null || prompt.Length > NotesBatch.MaxPromptChars)
             {
-                next = await NotesBatch.Generate(lines, lang, names, template, session.StartedAt,
+                next = await NotesBatch.Generate(promptLines, lang, names, template, session.StartedAt,
                     // No token limit: notes are used however long they come. A limit cut long replies off
                     // mid-JSON, and a cut-off reply is no notes at all (issue #4).
                     p => ai.Chat(p + glossary + userNotesExtra, $"Update the notes. Write them in {lang}. Preserve all distinct details.",
                         AiClient.Priority.Notes, json: true, maxTokens: null, timeout: NotesTimeout, ct: ct),
                     finalChat: p => ai.Chat(p + glossary + userNotesExtra, $"Update the notes. Write them in {lang}.",
                         AiClient.Priority.Notes, json: true, maxTokens: null, timeout: NotesTimeout, ct: ct),
-                    from: from, previous: from > 0 ? based : null, changed: changed);
+                    from: from, previous: from > 0 ? promptBased : null, changed: changed);
             }
             else
             {
@@ -917,16 +929,16 @@ public sealed class NotesEngine
                 {
                     var raw = await ai.Chat(prompt, $"Update the notes. Write them in {lang}.", AiClient.Priority.Notes,
                         json: true, maxTokens: null, timeout: NotesTimeout, ct: ct);
-                    var parsed = NotesPrompt.Parse(raw, lines.Select(l => l.T).ToList(), lines.FirstOrDefault()?.T ?? 0, template);
+                    var parsed = NotesPrompt.Parse(raw, promptLines.Select(l => l.T).ToList(), promptLines.FirstOrDefault()?.T ?? 0, template);
                     if (parsed == null) break;
                     if (NotesPrompt.Written(parsed, lang)) { next = parsed; break; }
                     Log.Debug($"notes: reply not in {lang} (attempt {attempt}), dropped");
                 }
             }
-            if (next != null && !based.IsEmpty)
+            if (next != null && !promptBased.IsEmpty)
             {
                 var onlyRevisions = next.IsEmpty;
-                var revised = NoteRetention.Apply(based, next, lines, changed);
+                var revised = NoteRetention.Apply(promptBased, next, promptLines, changed);
                 if (onlyRevisions && !revised) next = null;
             }
             if (next == null || next.IsEmpty)

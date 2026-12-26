@@ -774,7 +774,7 @@ public static class SpeakerLabels
 
     public static MeetingNotes FormatNotes(MeetingNotes notes, IReadOnlyDictionary<int, string> names, SpeakerDisplayMode mode, Func<int, string>? numbered = null)
     {
-        if (names.Count == 0 && numbered == null) return notes;
+        if (names.Count == 0 && numbered == null && mode != SpeakerDisplayMode.NumberOnly) return notes;
         var format = BuildTextFormatter(names, mode, numbered);
         string R(string s) => format(s);
         string? Rn(string? s) => s == null ? null : format(s);
@@ -787,7 +787,7 @@ public static class SpeakerLabels
                 {
                     Text = R(i.Text),
                     Owner = Rn(i.Owner),
-                    Due = i.Due,
+                    Due = Rn(i.Due),
                     Support = i.Support,
                     T = i.T,
                     Done = i.Done,
@@ -844,7 +844,7 @@ public static class SpeakerLabels
                 c.Sections.Add(new NoteSection
                 {
                     Key = s.Key,
-                    Title = s.Title,
+                    Title = R(s.Title),
                     Style = s.Style,
                     Items = CloneItems(s.Items),
                 });
@@ -852,11 +852,14 @@ public static class SpeakerLabels
         }
         foreach (var term in notes.Terms)
         {
+            var formattedName = R(term.Name);
+            var redactedSpeakerTerm = mode == SpeakerDisplayMode.NumberOnly
+                && !string.Equals(formattedName, term.Name, StringComparison.Ordinal);
             c.Terms.Add(new NoteTerm
             {
-                Name = term.Name,
+                Name = formattedName,
                 Note = R(term.Note),
-                Heard = new List<string>(term.Heard),
+                Heard = redactedSpeakerTerm ? [] : term.Heard.Select(R).ToList(),
             });
         }
         return c;

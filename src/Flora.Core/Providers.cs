@@ -42,30 +42,63 @@ public sealed record ProviderPreset(
     public const string DefaultPresetId = "openai";
     public const string DefaultOpenAiModel = "gpt-6.3-astra";
 
+    internal enum ReasoningProfile { None, SupportNone, LowOnly, MediumDefault }
+
     private static readonly string[] MediumReasoning = [DefaultOpenAiModel];
     private static readonly string[] LowOnly = ["gpt-6.2-sol", "gpt-6.2-astra"];
     private static readonly string[] NoReasoning = ["gpt-6.1-terra", "gpt-6-luna"];
     private static readonly string[] LiveModels = [.. MediumReasoning, .. LowOnly, .. NoReasoning];
     public IReadOnlyList<string> SuggestedModels => Id == "openai" ? LiveModels : Models;
 
-    internal void ApplyChatOptions(JsonObject body, string model, double temperature)
+    private static bool SupportsOpenAiReasoningProfile(string presetId) =>
+        presetId is "openai" or "custom" or "openrouter" or "ucloud";
+
+    internal static ReasoningProfile ResolveReasoningProfile(string? model)
     {
-        // Keep sampling unset for these models, including their dated snapshots. Older
-        // OpenAI models and compatible gateways may reject the reasoning parameter.
-        bool Matches(string[] ids) => ids.Any(id => model == id ||
-            (model.StartsWith(id + "-", StringComparison.Ordinal) &&
-             DateOnly.TryParseExact(model[(id.Length + 1)..], "yyyy-MM-dd",
+        if (string.IsNullOrWhiteSpace(model)) return ReasoningProfile.None;
+        var normalized = model.Trim();
+        if (normalized.StartsWith("openai/", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized["openai/".Length..];
+
+        bool Matches(string[] ids) => ids.Any(id =>
+            string.Equals(normalized, id, StringComparison.OrdinalIgnoreCase) ||
+            (normalized.StartsWith(id + "-", StringComparison.OrdinalIgnoreCase) &&
+             DateOnly.TryParseExact(normalized[(id.Length + 1)..], "yyyy-MM-dd",
                  System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)));
-        // GPT-6.3 Astra uses medium reasoning effort without sampling temperature.
-        if (Id == "openai" && Matches(MediumReasoning))
-            body["reasoning_effort"] = "medium";
-        // GPT-6.2 Sol / Astra reject both "none" and temperature.
-        else if (Id == "openai" && Matches(LowOnly))
-            body["reasoning_effort"] = "low";
-        else if (Id == "openai" && Matches(NoReasoning))
-            body["reasoning_effort"] = "none";
-        else
-            body["temperature"] = temperature;
+
+        if (Matches(MediumReasoning)) return ReasoningProfile.MediumDefault;
+        if (Matches(LowOnly)) return ReasoningProfile.LowOnly;
+        if (Matches(NoReasoning)) return ReasoningProfile.SupportNone;
+        return ReasoningProfile.None;
+    }
+
+    internal static bool IsMediumReasoningModel(string? model) =>
+        ResolveReasoningProfile(model) == ReasoningProfile.MediumDefault;
+
+    internal void ApplyChatOptions(JsonObject body, string model, double temperature) =>
+        ApplyChatOptions(body, model, temperature, lowLatency: false);
+
+    internal void ApplyChatOptions(JsonObject body, string model, double temperature, bool lowLatency)
+    {
+        // Keep sampling unset for known reasoning-profile models (including dated snapshots and
+        // aggregator/relay presets using "openai/<model>"). Do not merge non-OpenAI Extras onto them.
+        if (SupportsOpenAiReasoningProfile(Id))
+        {
+            var profile = ResolveReasoningProfile(model);
+            switch (profile)
+            {
+                case ReasoningProfile.MediumDefault:
+                    body["reasoning_effort"] = lowLatency ? "low" : "medium";
+                    return;
+                case ReasoningProfile.LowOnly:
+                    body["reasoning_effort"] = "low";
+                    return;
+                case ReasoningProfile.SupportNone:
+                    body["reasoning_effort"] = "none";
+                    return;
+            }
+        }
+        body["temperature"] = temperature;
         if (Extras?.Invoke() is { } extras)
             foreach (var (k, v) in extras) body[k] = v?.DeepClone();
     }

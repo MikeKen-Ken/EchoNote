@@ -19,14 +19,15 @@ public sealed record ConversationLine(Evidence Entry, string Speaker)
     public static IEnumerable<ConversationLine> Meeting(Session session, SpeakerDisplayMode fallback)
     {
         var mode = SpeakerLabels.DisplayModeOf(session, fallback);
-        var names = SpeakerLabels.Names(session);
-        var numbers = SpeakerLabels.Numbers(session);
-        foreach (var entry in Evidence.From(session, includeQuotes: false))
+        var view = SessionRedactor.RedactForDisplay(session, fallback, number => L.F("发言人 {0}", number));
+        var names = SpeakerLabels.Names(view);
+        var numbers = SpeakerLabels.Numbers(view);
+        foreach (var entry in Evidence.From(view, includeQuotes: false))
         {
             if (entry.Kind == EvidenceKind.Quote) continue;
             yield return new(entry, "");
         }
-        foreach (var line in session.Lines)
+        foreach (var line in view.Lines)
         {
             if (string.IsNullOrWhiteSpace(line.Src)) continue;
             // Voice IDs are raw cluster numbers. Display numbers are assigned separately.
@@ -40,7 +41,7 @@ public sealed record ConversationLine(Evidence Entry, string Speaker)
                 if (!named && names.ContainsKey(n) && mode != SpeakerDisplayMode.NumberOnly)
                     label = L.F("{0}（待确认）", label);
             }
-            yield return new ConversationLine(Evidence.Quote(session, line), label) { LineId = line.Id, Named = named };
+            yield return new ConversationLine(Evidence.Quote(view, line), label) { LineId = line.Id, Named = named };
         }
     }
 }

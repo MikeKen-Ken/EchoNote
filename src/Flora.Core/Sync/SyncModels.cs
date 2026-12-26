@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Flora.Sync;
 
 public sealed class SyncE2eeHeader
@@ -59,6 +61,25 @@ public sealed class SyncOrganizationPayload
     public List<SessionGroup> Groups { get; set; } = [];
     public Dictionary<string, SyncOrganizationEntry> Sessions { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, DateTime> DeletedGroupIds { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed class SyncLineMeta
+{
+    public bool ManualText { get; set; }
+    public bool ManualSpeaker { get; set; }
+    [JsonConverter(typeof(PreciseNullableIso8601Converter))]
+    public DateTime? ManualTextAt { get; set; }
+    [JsonConverter(typeof(PreciseNullableIso8601Converter))]
+    public DateTime? ManualSpeakerAt { get; set; }
+}
+
+public sealed class SyncSessionPayload
+{
+    public int SyncVersion { get; set; } = 2;
+    public Session Session { get; set; } = new();
+    public Dictionary<string, SyncLineMeta>? LineMeta { get; set; }
+    [JsonConverter(typeof(PreciseDateTimeDictionaryConverter))]
+    public Dictionary<string, DateTime>? DeletedLines { get; set; }
 }
 
 public sealed class SyncVoicesPayload

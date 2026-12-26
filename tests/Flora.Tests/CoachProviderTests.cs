@@ -53,18 +53,19 @@ public sealed class CoachProviderTests : IDisposable
     }
 
     [Theory]
-    [InlineData("openai", "gpt-6.1-terra", true)]
-    [InlineData("openai", "gpt-6.1-terra-2026-10-30", true)]
-    [InlineData("openai", "gpt-6-luna", true)]
-    [InlineData("openai", "gpt-6-luna-2026-11-01", true)]
-    [InlineData("openai", "gpt-6-luna-2026-13-45", false)]
-    [InlineData("openai", "gpt-6.3-astra-preview", false)]
-    [InlineData("openai", "gpt-6.1-terra-preview", false)]
-    [InlineData("openai", "gpt-4o", false)]
-    [InlineData("custom", "gpt-6.3-astra", false)]
-    [InlineData("custom", "gpt-6.1-terra", false)]
-    [InlineData("bailian", "qwen-flash", false)]
-    public async Task UsesOnlyPresetCompatibleParameters(string preset, string model, bool disableReasoning)
+    [InlineData("openai", "gpt-6.1-terra", "none")]
+    [InlineData("openai", "gpt-6.1-terra-2026-10-30", "none")]
+    [InlineData("openai", "gpt-6-luna", "none")]
+    [InlineData("openai", "gpt-6-luna-2026-11-01", "none")]
+    [InlineData("openai", "gpt-6-luna-2026-13-45", null)]
+    [InlineData("openai", "gpt-6.3-astra-preview", null)]
+    [InlineData("openai", "gpt-6.1-terra-preview", null)]
+    [InlineData("openai", "gpt-4o", null)]
+    [InlineData("custom", "gpt-6.3-astra", "medium")]
+    [InlineData("custom", "gpt-6.1-terra", "none")]
+    [InlineData("custom", "my-custom-model", null)]
+    [InlineData("bailian", "qwen-flash", null)]
+    public async Task UsesOnlyPresetCompatibleParameters(string preset, string model, string? expectedReasoning)
     {
         service.Preset = preset;
         service.Model = model;
@@ -81,8 +82,8 @@ public sealed class CoachProviderTests : IDisposable
         Assert.Equal(model, body!["model"]!.GetValue<string>());
         Assert.Equal("json_object", body["response_format"]!["type"]!.GetValue<string>());
         Assert.Equal("system", body["messages"]![0]!["role"]!.GetValue<string>());
-        Assert.Equal(disableReasoning ? "none" : null, body["reasoning_effort"]?.GetValue<string>());
-        Assert.Equal(disableReasoning, body["temperature"] == null);
+        Assert.Equal(expectedReasoning, body["reasoning_effort"]?.GetValue<string>());
+        Assert.Equal(expectedReasoning != null, body["temperature"] == null);
         Assert.False(body.AsObject().ContainsKey("max_tokens"));
         Assert.False(body.AsObject().ContainsKey("max_completion_tokens"));
         if (preset == "bailian") Assert.False(body["enable_thinking"]!.GetValue<bool>());

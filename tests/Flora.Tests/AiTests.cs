@@ -11,6 +11,7 @@ namespace Flora.Tests;
 [Collection("AI key store")]
 public sealed class AiTests : IDisposable
 {
+    private readonly string originalRoaming = Paths.Roaming;
     private readonly HttpListener listener;
     private readonly string baseUrl;
     private readonly List<(string Path, string? Auth, JsonObject? Body)> seen = [];
@@ -20,6 +21,7 @@ public sealed class AiTests : IDisposable
     {
         // Keys go to a temporary folder, never the user's.
         Paths.Roaming = Path.Combine(Path.GetTempPath(), "flora-ai-test-" + Guid.NewGuid().ToString("N"));
+        AiClient.ClearParamFallbacksForTest();
         listener = TestHttpListener.Start(out var prefix, host: "localhost");
         baseUrl = prefix + "v1";
         _ = Task.Run(Serve);
@@ -111,7 +113,10 @@ public sealed class AiTests : IDisposable
     public void Dispose()
     {
         listener.Stop();
-        try { Directory.Delete(Paths.Roaming, true); } catch { }
+        var tempRoaming = Paths.Roaming;
+        Paths.Roaming = originalRoaming;
+        AiClient.ClearParamFallbacksForTest();
+        try { Directory.Delete(tempRoaming, true); } catch { }
     }
 
     private AiClient Client(string preset, string model = "m-1")
@@ -204,7 +209,7 @@ public sealed class AiTests : IDisposable
     [Theory]
     [InlineData("gpt-6.3-astra")]
     [InlineData("gpt-6.3-astra-2026-12-25")]
-    public async Task Astra63UsesMediumWithoutSampling(string model)
+    public async Task Astra63UsesTieredReasoningWithoutSampling(string model)
     {
         var c = Client("openai", model);
         reply = _ => (200, Completion("ok"));
@@ -212,10 +217,12 @@ public sealed class AiTests : IDisposable
         await c.Chat("sample", "translation", AiClient.Priority.Translate);
         await c.Chat("sample", "notes", AiClient.Priority.Notes, json: true);
         Assert.Equal(3, seen.Count);
+        Assert.Equal("low", seen[0].Body!["reasoning_effort"]?.GetValue<string>());
+        Assert.Equal("low", seen[1].Body!["reasoning_effort"]?.GetValue<string>());
+        Assert.Equal("medium", seen[2].Body!["reasoning_effort"]?.GetValue<string>());
         Assert.All(seen, r =>
         {
-            Assert.Equal("medium", r.Body!["reasoning_effort"]?.GetValue<string>());
-            Assert.Equal(model, r.Body["model"]!.GetValue<string>());
+            Assert.Equal(model, r.Body!["model"]!.GetValue<string>());
             foreach (var field in new[] { "temperature", "top_p", "max_tokens", "max_completion_tokens" })
                 Assert.False(r.Body.ContainsKey(field));
         });

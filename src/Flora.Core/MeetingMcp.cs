@@ -241,6 +241,7 @@ public sealed class MeetingAccess(string profile)
     {
         if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
         var grants = Allowed();
+        var defaultDisplay = ReadDefaultSpeakerDisplay();
         var (groupNames, sessionGroups) = ReadOrganization();
         var tokens = SplitKeywords(query);
         var groupFilter = string.IsNullOrWhiteSpace(group) ? null : group.Trim();
@@ -251,8 +252,9 @@ public sealed class MeetingAccess(string profile)
         {
             try
             {
-                var session = Load(id);
-                if (session == null) { unavailable++; continue; }
+                var raw = Load(id);
+                if (raw == null) { unavailable++; continue; }
+                var session = SessionRedactor.RedactForDisplay(raw, defaultDisplay);
                 var title = session.DisplayTitle;
                 var gid = sessionGroups.GetValueOrDefault(id);
                 var gName = gid != null ? groupNames.GetValueOrDefault(gid) : null;
@@ -314,6 +316,7 @@ public sealed class MeetingAccess(string profile)
 
         var tokens = SplitKeywords(term);
         var grants = Allowed();
+        var defaultDisplay = ReadDefaultSpeakerDisplay();
         var matches = new List<(DateTime Started, List<object> Entries)>();
         int unavailable = 0;
         foreach (var id in grants)
@@ -321,8 +324,9 @@ public sealed class MeetingAccess(string profile)
             if (only != null && only != id) continue;
             try
             {
-                var session = Load(id);
-                if (session == null) { unavailable++; continue; }
+                var raw = Load(id);
+                if (raw == null) { unavailable++; continue; }
+                var session = SessionRedactor.RedactForDisplay(raw, defaultDisplay);
                 var startedUtc = session.StartedAt.ToUniversalTime();
                 if (from.HasValue && startedUtc < from.Value) continue;
                 if (to.HasValue && startedUtc > to.Value) continue;
@@ -375,7 +379,8 @@ public sealed class MeetingAccess(string profile)
         var grants = Allowed();
         if (!grants.Contains(meetingId, StringComparer.Ordinal))
             throw new UnauthorizedAccessException("Meeting is not approved.");
-        var session = Load(meetingId) ?? throw new FileNotFoundException("Approved meeting is unavailable.");
+        var rawSession = Load(meetingId) ?? throw new FileNotFoundException("Approved meeting is unavailable.");
+        var session = SessionRedactor.RedactForDisplay(rawSession, ReadDefaultSpeakerDisplay());
 
         static object ProjectItem(NoteItem i) => new
         {
@@ -386,10 +391,7 @@ public sealed class MeetingAccess(string profile)
             seconds = i.T
         };
 
-        var displayMode = SpeakerLabels.DisplayModeOf(session, ReadDefaultSpeakerDisplay());
-        var formatted = session.Notes is { } rawNotes
-            ? SpeakerLabels.FormatNotes(rawNotes, SpeakerLabels.Names(session), displayMode)
-            : null;
+        var formatted = session.Notes;
         List<NoteSection> allParts = formatted?.Parts() ?? new List<NoteSection>();
 
         var sections = allParts
@@ -483,7 +485,9 @@ public sealed class MeetingAccess(string profile)
         var grants = Allowed();
         if (!grants.Contains(meetingId, StringComparer.Ordinal))
             throw new UnauthorizedAccessException("Meeting is not approved.");
-        var session = Load(meetingId) ?? throw new FileNotFoundException("Approved meeting is unavailable.");
+        var rawSession = Load(meetingId) ?? throw new FileNotFoundException("Approved meeting is unavailable.");
+        var defaultDisplay = ReadDefaultSpeakerDisplay();
+        var session = SessionRedactor.RedactForDisplay(rawSession, defaultDisplay);
 
         var allLines = session.Lines;
         int totalLines = allLines.Count;
@@ -520,7 +524,7 @@ public sealed class MeetingAccess(string profile)
             {
                 var voiceNumbers = SpeakerLabels.VoiceNumbers(session);
                 var names = SpeakerLabels.Names(session);
-                var displayMode = SpeakerLabels.DisplayModeOf(session, ReadDefaultSpeakerDisplay());
+                var displayMode = SpeakerLabels.DisplayModeOf(session, defaultDisplay);
 
                 string FormatSpeaker(TranscriptLine line)
                 {

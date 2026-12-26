@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -107,6 +109,8 @@ public sealed class AiException(AiFailure failure, int code = 0, string? detail 
     public string? Detail { get; } = detail;
     /// Optional server-requested retry delay parsed from Retry-After and clamped to [0.5s, 15s].
     internal TimeSpan? RetryAfter { get; init; }
+    /// Internal-only error text used to decide parameter fallback retries; never surfaced to UI or logs.
+    internal string? RawErrorMessage { get; init; }
 }
 
 /// The AI service in use (see `AiProvider`): any OpenAI-compatible chat completions API. One shared
@@ -118,6 +122,39 @@ public sealed class AiClient
 {
     public enum Priority { Speak = 0, Translate = 1, Interactive = 2, Notes = 3 }
     public enum KeyState { None, Unchecked, Checking, Ok, Invalid, Unreachable }
+
+    private enum ParamFallback { None, StripTemperature, StripReasoningEffort, ForceMediumReasoning }
+
+    private const int MaxJsonResponseBytes = 16 * 1024 * 1024;
+    private const int MaxParamFallbackEntries = 256;
+    private static readonly ConcurrentDictionary<string, ParamFallback> ParamFallbacks = new(StringComparer.Ordinal);
+
+    internal static void ClearParamFallbacksForTest() => ParamFallbacks.Clear();
+
+    private static void CacheParamFallback(string targetKey, ParamFallback fallback)
+    {
+        if (ParamFallbacks.Count >= MaxParamFallbackEntries && !ParamFallbacks.ContainsKey(targetKey))
+            ParamFallbacks.Clear();
+        ParamFallbacks[targetKey] = fallback;
+    }
+
+    private static void ApplyCachedParamFallback(JsonObject body, string targetKey)
+    {
+        if (!ParamFallbacks.TryGetValue(targetKey, out var fallback)) return;
+        switch (fallback)
+        {
+            case ParamFallback.StripTemperature:
+                body.Remove("temperature");
+                break;
+            case ParamFallback.StripReasoningEffort:
+                body.Remove("reasoning_effort");
+                break;
+            case ParamFallback.ForceMediumReasoning:
+                if (body.ContainsKey("reasoning_effort"))
+                    body["reasoning_effort"] = "medium";
+                break;
+        }
+    }
 
     private static readonly string[] HijackPrefixes = ["根据现有检索证据", "暂未找到足够可靠的信息", "根据检索"];
     /// Default User-Agent sent on every AI HTTP request so gateways/WAFs that block empty UA accept Flora.
@@ -226,7 +263,7 @@ public sealed class AiClient
         var key = AIKey.Read(p.Id);
         SetState(KeyState.Checking);
         var started = DateTime.Now;
-        var body = Body(p, new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }));
+        var body = Body(p, new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }), lowLatency: true);
         var state = KeyState.Unreachable;
         string? error = null;
         try
@@ -324,15 +361,41 @@ public sealed class AiClient
         return TimeSpan.FromSeconds(Math.Clamp(span.TotalSeconds, 0.5, 15.0));
     }
 
-    private static async Task<string?> TryReadErrorDetailAsync(HttpResponseMessage resp, CancellationToken ct)
+    private static async Task<string?> TryReadErrorDetailAsync(HttpResponseMessage resp, CancellationToken ct) =>
+        (await TryReadErrorInfoAsync(resp, ct)).Detail;
+
+    private static async Task<(string? Detail, string? RawMessage, string? ExplicitParam)> TryReadErrorInfoAsync(HttpResponseMessage resp, CancellationToken ct)
     {
         try
         {
-            return ExtractErrorMessage(await resp.Content.ReadAsStringAsync(ct));
+            var body = await ReadBoundedStringAsync(resp.Content, 64 * 1024, ct);
+            if (string.IsNullOrWhiteSpace(body)) return (null, null, null);
+            var root = JsonNode.Parse(body);
+            string? raw = null;
+            string? explicitParam = null;
+            if (root is JsonObject obj)
+            {
+                if (obj["error"] is JsonObject errObj)
+                {
+                    raw = TryReadString(errObj["message"]) ?? TryReadString(errObj["msg"]);
+                    explicitParam = TryReadString(errObj["param"]);
+                }
+                raw ??= TryReadString(obj["error"])
+                    ?? TryReadString(obj["message"])
+                    ?? TryReadString(obj["msg"])
+                    ?? TryReadString(obj["detail"]);
+                explicitParam ??= TryReadString(obj["param"]);
+            }
+            if (string.IsNullOrWhiteSpace(raw)) return (null, null, explicitParam);
+            var compact = string.Join(" ", raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (compact.Length == 0) return (null, null, explicitParam);
+            var detail = compact.Length > 140 ? compact[..140] + "…" : compact;
+            var rawBounded = compact.Length > 2048 ? compact[..2048] : compact;
+            return (detail, rawBounded, explicitParam);
         }
         catch
         {
-            return null;
+            return (null, null, null);
         }
     }
 
@@ -372,7 +435,7 @@ public sealed class AiClient
 
     private static Uri BaseOf(AiProvider p) => new(p.Info.NormalizeBaseUrl(p.BaseUrl) + "/");
 
-    private static JsonObject Body(AiProvider p, JsonArray messages, bool json = false, double temperature = 0.2)
+    private static JsonObject Body(AiProvider p, JsonArray messages, bool json = false, double temperature = 0.2, bool lowLatency = false)
     {
         // Never send max_tokens globally: reasoning/thinking models consume tokens before content and
         // any cap silently truncates JSON or translation replies. Always apply the platform's thinking-off switch.
@@ -382,8 +445,10 @@ public sealed class AiClient
             ["messages"] = messages,
             ["stream"] = false,
         };
-        // Only the parameters this platform knows: others reject what they don't.
-        p.Info.ApplyChatOptions(body, p.Model, temperature);
+        // Only the parameters this platform/model knows: others reject what they don't.
+        p.Info.ApplyChatOptions(body, p.Model, temperature, lowLatency);
+        if (TargetId(p) is { } targetKey)
+            ApplyCachedParamFallback(body, targetKey);
         if (json) body["response_format"] = new JsonObject { ["type"] = "json_object" };
         return body;
     }
@@ -407,9 +472,11 @@ public sealed class AiClient
         var approvedKey = AIKey.Read(p.Id);
         if (approvedKey == null && !p.Info.KeyOptional) throw new AiException(AiFailure.NoKey);
         if (State == KeyState.Invalid) throw new AiException(AiFailure.InvalidKey);
+        var lowLatency = priority is Priority.Speak or Priority.Translate
+            || (priority == Priority.Interactive && timeout is { } t && t <= TimeSpan.FromSeconds(15));
         var body = Body(p, new JsonArray(
             new JsonObject { ["role"] = "system", ["content"] = content },
-            new JsonObject { ["role"] = "user", ["content"] = instruction }), json, temperature);
+            new JsonObject { ["role"] = "user", ["content"] = instruction }), json, temperature, lowLatency);
         var canRetry = priority is Priority.Notes or Priority.Interactive;
         var maxRateLimitRetries = priority == Priority.Notes ? 3 : priority == Priority.Interactive ? 2 : 0;
         var maxTransientRetries = canRetry ? 2 : 0;
@@ -497,9 +564,11 @@ public sealed class AiClient
         var approvedKey = AIKey.Read(p.Id);
         if (approvedKey == null && !p.Info.KeyOptional) throw new AiException(AiFailure.NoKey);
         if (State == KeyState.Invalid) throw new AiException(AiFailure.InvalidKey);
+        var lowLatency = priority is Priority.Speak or Priority.Translate
+            || (priority == Priority.Interactive && timeout is { } t && t <= TimeSpan.FromSeconds(15));
         var body = Body(p, new JsonArray(
             new JsonObject { ["role"] = "system", ["content"] = content },
-            new JsonObject { ["role"] = "user", ["content"] = instruction }), json: false, temperature);
+            new JsonObject { ["role"] = "user", ["content"] = instruction }), json: false, temperature, lowLatency);
         body["stream"] = true;
 
         var canRetry = priority is Priority.Notes or Priority.Interactive;
@@ -520,12 +589,12 @@ public sealed class AiClient
                 Log.Debug($"ai: {priority} stream waited {(started - queued) / 1000.0:F0} s for a free slot ({Queued} still queued)");
             TimeSpan? retryWait = null;
             string? retryReason = null;
-            var emittedAny = false;
+            var consumedAny = false;
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(effectiveTimeout);
-                using var resp = await SendPostAsync(p, "chat/completions", body, ct, cts.Token,
+                using var resp = await SendPostWithFallbackAsync(p, "chat/completions", body, ct, cts.Token,
                     approvedTarget, approvedKey, checking: false, requireCurrentReply: explicitlyApproved);
 
                 void ValidateApprovedTarget()
@@ -535,15 +604,13 @@ public sealed class AiClient
                         throw new AiException(AiFailure.NoKey);
                 }
 
+                void MarkConsumed() => consumedAny = true;
+
                 Action<string>? emitDelta = (onDelta != null || explicitlyApproved)
                     ? delta =>
                     {
                         ValidateApprovedTarget();
-                        if (onDelta != null)
-                        {
-                            emittedAny = true;
-                            onDelta(delta);
-                        }
+                        onDelta?.Invoke(delta);
                     }
                     : null;
 
@@ -565,9 +632,9 @@ public sealed class AiClient
                 string? finish;
                 var mediaType = resp.Content.Headers.ContentType?.MediaType;
                 if (mediaType != null && mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
-                    (trimmed, finish) = await ReadJsonCompletionFallbackAsync(resp, cts, ct, emitDelta, p.Info.ChecksHijack, onFrame);
+                    (trimmed, finish) = await ReadJsonCompletionFallbackAsync(resp, cts, ct, emitDelta, p.Info.ChecksHijack, onFrame, MarkConsumed);
                 else
-                    (trimmed, finish) = await ReadSseOrJsonFallbackAsync(resp, cts, ct, streamDelta, emitDelta, p.Info.ChecksHijack, onFrame);
+                    (trimmed, finish) = await ReadSseOrJsonFallbackAsync(resp, cts, ct, streamDelta, emitDelta, p.Info.ChecksHijack, onFrame, MarkConsumed);
 
                 ValidateApprovedTarget();
 
@@ -597,7 +664,7 @@ public sealed class AiClient
                     SetState(KeyState.Invalid);
                 throw;
             }
-            catch (AiException e) when (!emittedAny && e.Failure == AiFailure.RateLimited && rateLimitRetries < maxRateLimitRetries)
+            catch (AiException e) when (!consumedAny && e.Failure == AiFailure.RateLimited && rateLimitRetries < maxRateLimitRetries)
             {
                 rateLimitRetries++;
                 retryWait = e.RetryAfter ?? TimeSpan.FromSeconds(rateLimitDelay + Random.Shared.NextDouble() * 0.5);
@@ -609,7 +676,7 @@ public sealed class AiClient
                 RateLimitedAt = DateTime.Now;
                 throw;
             }
-            catch (AiException e) when (!emittedAny && e.Failure == AiFailure.Http && e.StatusCode is 502 or 503 or 504 && transientRetries < maxTransientRetries)
+            catch (AiException e) when (!consumedAny && e.Failure == AiFailure.Http && e.StatusCode is 502 or 503 or 504 && transientRetries < maxTransientRetries)
             {
                 transientRetries++;
                 retryWait = e.RetryAfter ?? TimeSpan.FromSeconds(transientDelay + Random.Shared.NextDouble() * 0.25);
@@ -626,14 +693,41 @@ public sealed class AiClient
         }
     }
 
+    private static async Task<string> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } len && len > maxBytes)
+            throw new AiException(AiFailure.Parse);
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var ms = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
+        {
+            long total = 0;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes)
+                    throw new AiException(AiFailure.Parse);
+                ms.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
     private static async Task<(string Text, string? Finish)> ReadJsonCompletionFallbackAsync(
         HttpResponseMessage resp, CancellationTokenSource cts, CancellationToken ct,
-        Action<string>? onDelta, bool checksHijack, Action? onFrame)
+        Action<string>? onDelta, bool checksHijack, Action? onFrame, Action? onConsumed)
     {
         string raw;
         try
         {
-            raw = await resp.Content.ReadAsStringAsync(cts.Token);
+            raw = await ReadBoundedStringAsync(resp.Content, MaxJsonResponseBytes, cts.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -648,11 +742,11 @@ public sealed class AiClient
         {
             throw cts.IsCancellationRequested ? new AiException(AiFailure.Timeout) : new AiException(AiFailure.Network);
         }
-        return ParseJsonCompletionFallback(raw, onDelta, checksHijack, onFrame);
+        return ParseJsonCompletionFallback(raw, onDelta, checksHijack, onFrame, onConsumed);
     }
 
     private static (string Text, string? Finish) ParseJsonCompletionFallback(
-        string raw, Action<string>? onDelta, bool checksHijack, Action? onFrame)
+        string raw, Action<string>? onDelta, bool checksHijack, Action? onFrame, Action? onConsumed)
     {
         onFrame?.Invoke();
         JsonNode root;
@@ -664,6 +758,7 @@ public sealed class AiClient
 
         var choice = root["choices"]?[0];
         var text = choice?["message"]?["content"]?.GetValue<string>() ?? throw new AiException(AiFailure.Parse);
+        onConsumed?.Invoke();
         var finish = choice?["finish_reason"]?.GetValue<string>();
         var trimmed = StripThinking(text).Trim();
         if (checksHijack && (finish == null || HijackPrefixes.Any(trimmed.StartsWith)))
@@ -722,20 +817,228 @@ public sealed class AiClient
         return new AiException(AiFailure.Http, 500, detail);
     }
 
+    private readonly record struct SseFrameResult(
+        bool ValidJson,
+        bool HasError,
+        bool HasChoice,
+        string? FinishReason,
+        string? Content,
+        bool HasReasoning);
+
+    private static SseFrameResult TryParseSseFrame(string payload)
+    {
+        var maxBytes = Encoding.UTF8.GetMaxByteCount(payload.Length);
+        var rented = ArrayPool<byte>.Shared.Rent(maxBytes);
+        try
+        {
+            var len = Encoding.UTF8.GetBytes(payload, rented);
+            var reader = new Utf8JsonReader(rented.AsSpan(0, len));
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+                return default;
+
+            var hasError = false;
+            var hasChoice = false;
+            string? finishReason = null;
+            string? deltaContent = null;
+            string? msgContent = null;
+            var hasReasoning = false;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    var trailing = rented.AsSpan((int)reader.BytesConsumed, len - (int)reader.BytesConsumed);
+                    foreach (var b in trailing)
+                        if (b is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n'))
+                            return default;
+                    break;
+                }
+                if (reader.TokenType != JsonTokenType.PropertyName) continue;
+
+                if (reader.ValueTextEquals("error"u8))
+                {
+                    if (!reader.Read()) return default;
+                    if (reader.TokenType != JsonTokenType.Null)
+                        hasError = true;
+                    reader.TrySkip();
+                }
+                else if (reader.ValueTextEquals("choices"u8))
+                {
+                    if (!reader.Read()) return default;
+                    if (reader.TokenType == JsonTokenType.StartArray)
+                    {
+                        var idx = 0;
+                        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                        {
+                            if (idx == 0 && reader.TokenType == JsonTokenType.StartObject)
+                            {
+                                hasChoice = true;
+                                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                                {
+                                    if (reader.TokenType != JsonTokenType.PropertyName) continue;
+                                    if (reader.ValueTextEquals("finish_reason"u8))
+                                    {
+                                        if (!reader.Read()) return default;
+                                        if (reader.TokenType == JsonTokenType.String)
+                                        {
+                                            var fr = reader.GetString();
+                                            if (!string.IsNullOrEmpty(fr)) finishReason = fr;
+                                        }
+                                        else reader.TrySkip();
+                                    }
+                                    else if (reader.ValueTextEquals("delta"u8))
+                                    {
+                                        if (!reader.Read()) return default;
+                                        if (reader.TokenType == JsonTokenType.StartObject)
+                                            ReadChoiceMessageFields(ref reader, ref deltaContent, ref hasReasoning);
+                                        else reader.TrySkip();
+                                    }
+                                    else if (reader.ValueTextEquals("message"u8))
+                                    {
+                                        if (!reader.Read()) return default;
+                                        if (reader.TokenType == JsonTokenType.StartObject)
+                                            ReadChoiceMessageFields(ref reader, ref msgContent, ref hasReasoning);
+                                        else reader.TrySkip();
+                                    }
+                                    else
+                                    {
+                                        if (!reader.Read()) return default;
+                                        reader.TrySkip();
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                reader.TrySkip();
+                            }
+                            idx++;
+                        }
+                    }
+                    else
+                    {
+                        reader.TrySkip();
+                    }
+                }
+                else
+                {
+                    if (!reader.Read()) return default;
+                    reader.TrySkip();
+                }
+            }
+
+            return new SseFrameResult(
+                ValidJson: true,
+                HasError: hasError,
+                HasChoice: hasChoice,
+                FinishReason: finishReason,
+                Content: deltaContent ?? msgContent,
+                HasReasoning: hasReasoning);
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static void ReadChoiceMessageFields(ref Utf8JsonReader reader, ref string? content, ref bool hasReasoning)
+    {
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName) continue;
+            if (reader.ValueTextEquals("content"u8))
+            {
+                if (!reader.Read()) return;
+                if (reader.TokenType == JsonTokenType.String)
+                {
+                    var s = reader.GetString();
+                    if (!string.IsNullOrEmpty(s)) content = s;
+                }
+                else reader.TrySkip();
+            }
+            else if (reader.ValueTextEquals("reasoning_content"u8) || reader.ValueTextEquals("reasoning"u8))
+            {
+                if (!reader.Read()) return;
+                if (reader.TokenType == JsonTokenType.String)
+                {
+                    var s = reader.GetString();
+                    if (!string.IsNullOrEmpty(s)) hasReasoning = true;
+                }
+                else reader.TrySkip();
+            }
+            else
+            {
+                if (!reader.Read()) return;
+                reader.TrySkip();
+            }
+        }
+    }
+
     private static async Task<(string Text, string? Finish)> ReadSseOrJsonFallbackAsync(
         HttpResponseMessage resp, CancellationTokenSource cts, CancellationToken ct,
-        Action<string>? streamDelta, Action<string>? jsonFallbackDelta, bool checksHijack, Action? onFrame)
+        Action<string>? streamDelta, Action<string>? jsonFallbackDelta, bool checksHijack, Action? onFrame, Action? onConsumed)
     {
         var filter = new StreamingThinkFilter(streamDelta);
         string? finish = null;
         var sawEvent = false;
         var sawContent = false;
+        var sawReasoning = false;
+        var eventData = new StringBuilder();
+        var stop = false;
+
+        void ProcessPayload(string payload)
+        {
+            if (payload.Length == 0) return;
+            if (payload == "[DONE]") { stop = true; return; }
+            var frame = TryParseSseFrame(payload);
+            if (!frame.ValidJson) return;
+
+            if (frame.HasError)
+            {
+                JsonNode? errObj;
+                try { errObj = JsonNode.Parse(payload); }
+                catch (JsonException) { errObj = null; }
+                if (errObj is JsonObject jsonObj && TryParseStreamError(jsonObj) is { } streamErr)
+                    throw streamErr;
+            }
+
+            if (!frame.HasChoice) return;
+            sawEvent = true;
+
+            if (frame.FinishReason != null)
+                finish = frame.FinishReason;
+
+            if (frame.HasReasoning)
+            {
+                sawReasoning = true;
+                onConsumed?.Invoke();
+            }
+
+            if (frame.Content is { Length: > 0 } piece)
+            {
+                sawContent = true;
+                onConsumed?.Invoke();
+                filter.Push(piece);
+            }
+        }
+
+        void FlushEventBuffer()
+        {
+            if (eventData.Length == 0) return;
+            var payload = eventData.ToString().Trim();
+            eventData.Clear();
+            ProcessPayload(payload);
+        }
+
         try
         {
             await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var checkedFirstContent = false;
-            while (await reader.ReadLineAsync(cts.Token) is { } line)
+            while (!stop && await reader.ReadLineAsync(cts.Token) is { } line)
             {
                 if (!checkedFirstContent)
                 {
@@ -744,41 +1047,73 @@ public sealed class AiClient
                     checkedFirstContent = true;
                     if (probe.StartsWith('{'))
                     {
-                        var rest = await reader.ReadToEndAsync(cts.Token);
+                        var rest = await ReadBoundedStringRemainderAsync(reader, MaxJsonResponseBytes - Encoding.UTF8.GetByteCount(line), cts.Token);
                         var full = rest.Length == 0 ? line : line + "\n" + rest;
-                        return ParseJsonCompletionFallback(full, jsonFallbackDelta, checksHijack, onFrame);
+                        return ParseJsonCompletionFallback(full, jsonFallbackDelta, checksHijack, onFrame, onConsumed);
                     }
                 }
 
-                if (line.Length == 0 || line[0] == ':') continue;
+                if (line.Length == 0)
+                {
+                    FlushEventBuffer();
+                    continue;
+                }
+                if (line[0] == ':') continue;
+                if (line.StartsWith("event:", StringComparison.Ordinal))
+                {
+                    FlushEventBuffer();
+                    continue;
+                }
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                 onFrame?.Invoke();
-                var payload = line[5..].Trim();
-                if (payload.Length == 0) continue;
-                if (payload == "[DONE]") break;
-
-                JsonNode? obj;
-                try { obj = JsonNode.Parse(payload); }
-                catch (JsonException) { continue; }
-
-                if (obj is JsonObject jsonObj && TryParseStreamError(jsonObj) is { } streamErr)
-                    throw streamErr;
-
-                if (obj?["choices"] is not JsonArray { Count: > 0 } choices || choices[0] is not JsonObject choice)
-                    continue;
-                sawEvent = true;
-
-                if (choice["finish_reason"] is JsonValue fv && fv.TryGetValue<string>(out var fr) && !string.IsNullOrEmpty(fr))
-                    finish = fr;
-
-                var piece = TryReadRawString(choice["delta"]?["content"])
-                    ?? TryReadRawString(choice["message"]?["content"]);
-                if (piece != null)
+                var dataLine = line[5..];
+                if (dataLine.Length > 0 && dataLine[0] == ' ') dataLine = dataLine[1..];
+                var trimmedLine = dataLine.Trim();
+                if (eventData.Length == 0)
                 {
-                    sawContent = true;
-                    filter.Push(piece);
+                    if (trimmedLine.Length == 0) continue;
+                    if (trimmedLine == "[DONE]") { stop = true; break; }
+                    if (TryParseSseFrame(trimmedLine).ValidJson)
+                    {
+                        ProcessPayload(trimmedLine);
+                        continue;
+                    }
+                    if (dataLine.Length > MaxJsonResponseBytes)
+                        throw new AiException(AiFailure.Parse);
+                    eventData.Append(dataLine);
+                }
+                else
+                {
+                    if (trimmedLine == "[DONE]")
+                    {
+                        FlushEventBuffer();
+                        stop = true;
+                        break;
+                    }
+                    if (eventData.Length + 1 + dataLine.Length > MaxJsonResponseBytes)
+                        throw new AiException(AiFailure.Parse);
+                    var candidate = eventData.ToString() + '\n' + dataLine;
+                    var candidateTrimmed = candidate.Trim();
+                    if (TryParseSseFrame(candidateTrimmed).ValidJson)
+                    {
+                        eventData.Clear();
+                        ProcessPayload(candidateTrimmed);
+                        continue;
+                    }
+                    // Recover only when a standalone line is a complete top-level SSE frame (has choices/error),
+                    // so nested JSON object lines inside valid multiline payloads are never discarded.
+                    var standaloneFrame = TryParseSseFrame(trimmedLine);
+                    if (standaloneFrame.ValidJson && (standaloneFrame.HasChoice || standaloneFrame.HasError))
+                    {
+                        eventData.Clear();
+                        ProcessPayload(trimmedLine);
+                        continue;
+                    }
+                    eventData.Append('\n').Append(dataLine);
                 }
             }
+
+            if (!stop) FlushEventBuffer();
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -795,7 +1130,10 @@ public sealed class AiClient
         }
 
         if (!sawEvent || !sawContent)
+        {
+            if (sawReasoning) Log.Debug("ai: stream returned reasoning content without final answer text");
             throw new AiException(AiFailure.Parse);
+        }
 
         filter.Complete();
         var result = filter.Result;
@@ -803,6 +1141,31 @@ public sealed class AiClient
             throw new AiException(AiFailure.Parse);
 
         return (result, finish);
+    }
+
+    private static async Task<string> ReadBoundedStringRemainderAsync(StreamReader reader, int maxRemainingBytes, CancellationToken ct)
+    {
+        if (maxRemainingBytes <= 0) throw new AiException(AiFailure.Parse);
+        var sb = new StringBuilder();
+        var buffer = ArrayPool<char>.Shared.Rent(4096);
+        try
+        {
+            long byteCount = 0;
+            while (true)
+            {
+                var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+                if (read <= 0) break;
+                byteCount += Encoding.UTF8.GetByteCount(buffer, 0, read);
+                if (byteCount > maxRemainingBytes)
+                    throw new AiException(AiFailure.Parse);
+                sb.Append(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
+        }
+        return sb.ToString();
     }
 
     internal sealed class HijackPrefixGuard(Action<string>? downstream)
@@ -1177,11 +1540,14 @@ public sealed class AiClient
                     throw new AiException(AiFailure.Forbidden, 403, await TryReadErrorDetailAsync(resp, timeoutToken));
                 case HttpStatusCode.BadRequest:
                     // Only surface known parameter names, never echo a payload or authorization value.
-                    var rejected = await TryReadErrorDetailAsync(resp, timeoutToken);
-                    string[] fields = ["temperature", "reasoning_effort", "response_format", "top_p"];
-                    var field = fields.FirstOrDefault(f => rejected?.Contains(f, StringComparison.OrdinalIgnoreCase) == true);
+                    var (_, rawMessage, explicitParam) = await TryReadErrorInfoAsync(resp, timeoutToken);
+                    string[] fields = ["reasoning_effort", "response_format", "temperature", "top_p"];
+                    var field = (!string.IsNullOrWhiteSpace(explicitParam)
+                            ? fields.FirstOrDefault(f => string.Equals(f, explicitParam.Trim(), StringComparison.OrdinalIgnoreCase))
+                            : null)
+                        ?? fields.FirstOrDefault(f => rawMessage?.Contains(f, StringComparison.OrdinalIgnoreCase) == true);
                     Log.Debug("ai: HTTP 400");
-                    throw new AiException(AiFailure.Http, 400, field);
+                    throw new AiException(AiFailure.Http, 400, field) { RawErrorMessage = rawMessage };
                 case HttpStatusCode.TooManyRequests:
                     throw new AiException(AiFailure.RateLimited, 429) { RetryAfter = ParseRetryAfter(resp) };
                 default:
@@ -1198,16 +1564,118 @@ public sealed class AiClient
         }
     }
 
+    private static bool ShouldPromoteLowToMedium(AiProvider p, JsonObject body, AiException ex)
+    {
+        if (!ProviderPreset.IsMediumReasoningModel(p.Model)) return false;
+        if (!string.Equals(body["reasoning_effort"]?.GetValue<string>(), "low", StringComparison.Ordinal)) return false;
+        var raw = ex.RawErrorMessage;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (raw.Contains("unknown", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("unrecognized", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("extra", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return raw.Contains("medium", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("supported values", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("invalid value", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("must be", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<HttpResponseMessage> SendPostWithFallbackAsync(
+        AiProvider p, string path, JsonObject body, CancellationToken ct, CancellationToken timeoutToken,
+        string? approvedTarget, string? approvedKey, bool checking, bool requireCurrentReply)
+    {
+        try
+        {
+            return await SendPostAsync(p, path, body, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
+        }
+        catch (AiException ex) when (ex.Failure == AiFailure.Http && ex.StatusCode == 400 && ex.Detail is "reasoning_effort" or "temperature")
+        {
+            var retryBody = (JsonObject)body.DeepClone();
+            ParamFallback candidate;
+            var triedPromoteMedium = false;
+            if (ex.Detail == "reasoning_effort" && retryBody.ContainsKey("reasoning_effort"))
+            {
+                if (ShouldPromoteLowToMedium(p, retryBody, ex))
+                {
+                    retryBody["reasoning_effort"] = "medium";
+                    candidate = ParamFallback.ForceMediumReasoning;
+                    triedPromoteMedium = true;
+                }
+                else
+                {
+                    retryBody.Remove("reasoning_effort");
+                    candidate = ParamFallback.StripReasoningEffort;
+                }
+            }
+            else if (ex.Detail == "temperature" && retryBody.ContainsKey("temperature"))
+            {
+                retryBody.Remove("temperature");
+                candidate = ParamFallback.StripTemperature;
+            }
+            else
+            {
+                throw;
+            }
+
+            try
+            {
+                var retried = await SendPostAsync(p, path, retryBody, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
+                if (TargetId(p) is { } targetKey)
+                    CacheParamFallback(targetKey, candidate);
+                Log.Debug($"ai: HTTP 400 param fallback succeeded ({candidate})");
+                return retried;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (AiException retryEx) when (retryEx.Failure is AiFailure.InvalidKey or AiFailure.NoKey or AiFailure.RateLimited or AiFailure.Forbidden or AiFailure.Timeout)
+            {
+                throw;
+            }
+            catch (AiException retryEx) when (triedPromoteMedium && retryEx.Failure == AiFailure.Http && retryEx.StatusCode == 400 && retryEx.Detail == "reasoning_effort")
+            {
+                // Gateway rejected both "low" and "medium" for reasoning_effort; strip the field once as a final fallback.
+                var stripBody = (JsonObject)retryBody.DeepClone();
+                stripBody.Remove("reasoning_effort");
+                try
+                {
+                    var stripped = await SendPostAsync(p, path, stripBody, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
+                    if (TargetId(p) is { } targetKey)
+                        CacheParamFallback(targetKey, ParamFallback.StripReasoningEffort);
+                    Log.Debug("ai: HTTP 400 param fallback succeeded (StripReasoningEffort)");
+                    return stripped;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (AiException stripEx) when (stripEx.Failure is AiFailure.InvalidKey or AiFailure.NoKey or AiFailure.RateLimited or AiFailure.Forbidden or AiFailure.Timeout)
+                {
+                    throw;
+                }
+                catch
+                {
+                    throw ex;
+                }
+            }
+            catch
+            {
+                throw ex;
+            }
+        }
+    }
+
     private async Task<JsonNode> Post(AiProvider p, string path, JsonObject body, TimeSpan timeout,
         CancellationToken ct = default, string? approvedTarget = null, string? approvedKey = null, bool checking = false, bool requireCurrentReply = true)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
-        using var resp = await SendPostAsync(p, path, body, ct, cts.Token, approvedTarget, approvedKey, checking, requireCurrentReply);
+        using var resp = await SendPostWithFallbackAsync(p, path, body, ct, cts.Token, approvedTarget, approvedKey, checking, requireCurrentReply);
         string text;
         try
         {
-            text = await resp.Content.ReadAsStringAsync(cts.Token);
+            text = await ReadBoundedStringAsync(resp.Content, MaxJsonResponseBytes, cts.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -1222,8 +1690,21 @@ public sealed class AiClient
         {
             throw cts.IsCancellationRequested ? new AiException(AiFailure.Timeout) : new AiException(AiFailure.Network);
         }
-        try { return JsonNode.Parse(text) ?? throw new AiException(AiFailure.Parse); }
+        JsonNode root;
+        try { root = JsonNode.Parse(text) ?? throw new AiException(AiFailure.Parse); }
         catch (JsonException) { throw new AiException(AiFailure.Parse); }
+
+        if (root is JsonObject rootObj && TryParseStreamError(rootObj) is { } inlineErr)
+        {
+            if (inlineErr.Failure == AiFailure.InvalidKey && !checking
+                && (approvedTarget == null || (approvedTarget == TargetId(Current) && AIKey.Read(p.Id) == approvedKey))
+                && State != KeyState.Invalid)
+            {
+                SetState(KeyState.Invalid);
+            }
+            throw inlineErr;
+        }
+        return root;
     }
 
     // Start gate: request starts spaced as the platform allows, at most MaxInFlight out at once, the

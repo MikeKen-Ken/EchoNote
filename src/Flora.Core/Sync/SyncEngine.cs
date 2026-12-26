@@ -12,13 +12,14 @@ public sealed class SyncEngine : IDisposable
 {
     private const string ManifestPath = "manifest.dat";
     private const string E2eeHeaderPath = "meta/e2ee.json";
-    private const string GlossaryPath = "meta/glossary.dat";
-    private const string TemplatesPath = "meta/templates.dat";
-    private const string OrgPath = "meta/organization.dat";
-    private const string VoicesPath = "meta/voices.dat";
     private const int MaxConflictRetries = 3;
     private const int MaxSessionConcurrency = 4;
     private static readonly TimeSpan TombstoneRetention = TimeSpan.FromDays(90);
+
+    private sealed class StaleRemoteBlobException(bool isHashMismatch, string message) : Exception(message)
+    {
+        public bool IsHashMismatch { get; } = isHashMismatch;
+    }
 
     private readonly Func<SyncSettings> getSettings;
     private readonly SessionStore store;
@@ -404,7 +405,7 @@ public sealed class SyncEngine : IDisposable
         }
         if (manifestBlob.Status == SyncBlobStatus.Ok && manifestBlob.Data is { Length: > 0 })
         {
-            var plainManifest = SyncCodec.Decode(manifestBlob.Data, key);
+            var plainManifest = SyncCodec.DecodeWithAad(manifestBlob.Data, key, ManifestPath);
             var parsed = Deserialize<SyncManifest>(plainManifest);
             remoteManifestETag = manifestBlob.ETag;
             if (!string.IsNullOrEmpty(remoteManifestETag))
@@ -457,137 +458,264 @@ public sealed class SyncEngine : IDisposable
 
         // 1. Resolve optional E2EE key and check remote encryption header.
         var key = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, transport, ct).ConfigureAwait(false);
+        var tentativeUploads = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             for (var attempt = 0; attempt < MaxConflictRetries; attempt++)
             {
-                var local = CaptureLocalSnapshot(state, now);
-                var hasLocalDiff = HasLocalChanges(local, state);
-
-                // 2. Fetch remote manifest with conditional If-None-Match on first attempt.
-                var etagToCheck = attempt == 0 ? state.LastManifestETag : null;
-                var manifestBlob = await transport.GetAsync(ManifestPath, etagToCheck, ct).ConfigureAwait(false);
-
-                if (manifestBlob.Status == SyncBlobStatus.NotModified && !hasLocalDiff)
+                try
                 {
-                    state.LastSyncAt = now;
-                    SaveState(state);
-                    return new(true, Summary: new(0, 0, 0, false, true));
-                }
+                    var local = CaptureLocalSnapshot(state, now);
+                    var hasLocalDiff = HasLocalChanges(local, state);
 
-                SyncManifest remoteManifest;
-                string? remoteManifestETag = null;
-                bool forceReencrypt = false;
-                bool manifestMissing = false;
+                    // 2. Fetch remote manifest with conditional If-None-Match on first attempt.
+                    var etagToCheck = attempt == 0 ? state.LastManifestETag : null;
+                    var manifestBlob = await transport.GetAsync(ManifestPath, etagToCheck, ct).ConfigureAwait(false);
 
-                if (manifestBlob.Status == SyncBlobStatus.NotModified)
-                {
-                    var effectiveEtag = manifestBlob.ETag ?? etagToCheck;
-                    if (cachedManifest != null
-                        && string.Equals(cachedManifestFingerprint, fingerprint, StringComparison.Ordinal)
-                        && !string.IsNullOrEmpty(effectiveEtag)
-                        && string.Equals(cachedManifestETag, effectiveEtag, StringComparison.Ordinal))
+                    if (manifestBlob.Status == SyncBlobStatus.NotModified && !hasLocalDiff)
                     {
-                        // Local has edits while remote is unchanged; reuse decoded manifest without a second GET.
-                        remoteManifest = cachedManifest;
-                        remoteManifestETag = effectiveEtag;
-                        if (key != null && !remoteManifest.Encrypted)
-                            forceReencrypt = true;
+                        state.LastSyncAt = now;
+                        SaveState(state);
+                        return new(true, Summary: new(0, 0, 0, false, true));
+                    }
+
+                    SyncManifest remoteManifest;
+                    string? remoteManifestETag = null;
+                    bool forceReencrypt = false;
+                    bool manifestMissing = false;
+
+                    if (manifestBlob.Status == SyncBlobStatus.NotModified)
+                    {
+                        var effectiveEtag = manifestBlob.ETag ?? etagToCheck;
+                        if (cachedManifest != null
+                            && string.Equals(cachedManifestFingerprint, fingerprint, StringComparison.Ordinal)
+                            && !string.IsNullOrEmpty(effectiveEtag)
+                            && string.Equals(cachedManifestETag, effectiveEtag, StringComparison.Ordinal))
+                        {
+                            // Local has edits while remote is unchanged; reuse decoded manifest without a second GET.
+                            remoteManifest = cachedManifest;
+                            remoteManifestETag = effectiveEtag;
+                            if (key != null && !remoteManifest.Encrypted)
+                                forceReencrypt = true;
+                        }
+                        else
+                        {
+                            // Cold cache (e.g. after app restart): pull full manifest once so we can merge cleanly.
+                            manifestBlob = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
+                            remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, out remoteManifestETag, out forceReencrypt, out manifestMissing);
+                        }
                     }
                     else
                     {
-                        // Cold cache (e.g. after app restart): pull full manifest once so we can merge cleanly.
-                        manifestBlob = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
                         remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, out remoteManifestETag, out forceReencrypt, out manifestMissing);
                     }
-                }
-                else
-                {
-                    remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, out remoteManifestETag, out forceReencrypt, out manifestMissing);
-                }
 
-                var nextManifest = new SyncManifest
-                {
-                    Version = 1,
-                    UpdatedAt = now,
-                    Encrypted = key != null,
-                    Sessions = new(remoteManifest.Sessions, StringComparer.Ordinal),
-                    Glossary = remoteManifest.Glossary,
-                    Templates = remoteManifest.Templates,
-                    Organization = remoteManifest.Organization,
-                    Voices = remoteManifest.Voices,
-                };
-
-                var uploadedSessions = 0;
-                var downloadedSessions = 0;
-                var deletedSessions = 0;
-                var manifestChanged = forceReencrypt || manifestMissing;
-                var pendingRemoteDeletes = new List<string>();
-                var pendingLocalCommits = new List<Action>();
-
-                // 3. Reconcile completed sessions (validate all remote paths up front, handle in-memory branches synchronously,
-                // and run independent session uploads/downloads with bounded concurrency).
-                var allSessionIds = local.Sessions.Keys
-                    .Concat(local.DeletedSessions.Keys)
-                    .Concat(remoteManifest.Sessions.Keys)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
-
-                foreach (var id in allSessionIds)
-                {
-                    if (id == store.LiveId) continue;
-                    if (remoteManifest.Sessions.TryGetValue(id, out var rem) && !rem.Deleted && !string.IsNullOrEmpty(rem.Path))
-                        SyncPathValidator.ValidateRelativePath(rem.Path);
-                }
-
-                var ioWork = new List<Func<CancellationToken, Task<SessionReconcileOutcome?>>>();
-
-                foreach (var id in allSessionIds)
-                {
-                    if (id == store.LiveId) continue;
-
-                    local.Sessions.TryGetValue(id, out var locItem);
-                    local.DeletedSessions.TryGetValue(id, out var locDeletedAt);
-                    var isLocallyDeleted = local.DeletedSessions.ContainsKey(id) && locItem == null;
-                    remoteManifest.Sessions.TryGetValue(id, out var remEntry);
-                    state.KnownSessions.TryGetValue(id, out var known);
-
-                    var localModified = locItem != null && (known == null || !string.Equals(locItem.Sha256, known.Sha256, StringComparison.Ordinal));
-                    var remoteExists = remEntry != null && !remEntry.Deleted;
-                    var remoteDeleted = remEntry != null && remEntry.Deleted;
-                    var remoteModified = remoteExists && (known == null || !string.Equals(remEntry!.Sha256, known.Sha256, StringComparison.Ordinal));
-
-                    if (isLocallyDeleted)
+                    var nextManifest = new SyncManifest
                     {
-                        if (remoteExists && remEntry!.UpdatedAt <= locDeletedAt.AddSeconds(2))
+                        Version = 1,
+                        UpdatedAt = now,
+                        Encrypted = key != null,
+                        Sessions = new(remoteManifest.Sessions, StringComparer.Ordinal),
+                        Glossary = remoteManifest.Glossary,
+                        Templates = remoteManifest.Templates,
+                        Organization = remoteManifest.Organization,
+                        Voices = remoteManifest.Voices,
+                    };
+
+                    var uploadedSessions = 0;
+                    var downloadedSessions = 0;
+                    var deletedSessions = 0;
+                    var manifestChanged = forceReencrypt || manifestMissing;
+                    var pendingRemoteDeletes = new List<string>();
+                    var pendingLocalCommits = new List<Action>();
+                    var roundUploads = new List<string>();
+                    var roundUploadsGate = new object();
+                    void RecordUpload(string uploadedPath)
+                    {
+                        lock (roundUploadsGate)
                         {
-                            if (!string.IsNullOrEmpty(remEntry.Path))
-                                pendingRemoteDeletes.Add(remEntry.Path);
-                            nextManifest.Sessions[id] = new SyncSessionEntry
-                            {
-                                Id = id,
-                                Path = remEntry.Path,
-                                UpdatedAt = locDeletedAt,
-                                Sha256 = "",
-                                Deleted = true,
-                            };
-                            manifestChanged = true;
-                            deletedSessions++;
+                            roundUploads.Add(uploadedPath);
+                            tentativeUploads.Add(uploadedPath);
                         }
-                        else if (remoteExists && remEntry!.UpdatedAt > locDeletedAt.AddSeconds(2))
+                    }
+
+                    // 3. Reconcile completed sessions (validate all remote paths up front, handle in-memory branches synchronously,
+                    // and run independent session uploads/downloads with bounded concurrency).
+                    var allSessionIds = local.Sessions.Keys
+                        .Concat(local.DeletedSessions.Keys)
+                        .Concat(remoteManifest.Sessions.Keys)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
+
+                    foreach (var id in allSessionIds)
+                    {
+                        if (id == store.LiveId) continue;
+                        if (remoteManifest.Sessions.TryGetValue(id, out var rem) && !rem.Deleted && !string.IsNullOrEmpty(rem.Path))
+                            SyncPathValidator.ValidateRelativePath(rem.Path);
+                    }
+
+                    var ioWork = new List<Func<CancellationToken, Task<SessionReconcileOutcome?>>>();
+
+                    foreach (var id in allSessionIds)
+                    {
+                        if (id == store.LiveId) continue;
+
+                        local.Sessions.TryGetValue(id, out var locItem);
+                        local.DeletedSessions.TryGetValue(id, out var locDeletedAt);
+                        var isLocallyDeleted = local.DeletedSessions.ContainsKey(id) && locItem == null;
+                        remoteManifest.Sessions.TryGetValue(id, out var remEntry);
+                        state.KnownSessions.TryGetValue(id, out var known);
+
+                        var localModified = locItem != null && (known == null || !string.Equals(locItem.Sha256, known.Sha256, StringComparison.Ordinal));
+                        var remoteExists = remEntry != null && !remEntry.Deleted;
+                        var remoteDeleted = remEntry != null && remEntry.Deleted;
+                        var remoteModified = remoteExists && (known == null || !string.Equals(remEntry!.Sha256, known.Sha256, StringComparison.Ordinal));
+
+                        if (isLocallyDeleted)
                         {
-                            // Remote was modified more recently than local delete: restore remote version.
+                            if (remoteExists && remEntry!.UpdatedAt <= locDeletedAt.AddSeconds(2))
+                            {
+                                if (!string.IsNullOrEmpty(remEntry.Path))
+                                    pendingRemoteDeletes.Add(remEntry.Path);
+                                nextManifest.Sessions[id] = new SyncSessionEntry
+                                {
+                                    Id = id,
+                                    Path = remEntry.Path,
+                                    UpdatedAt = locDeletedAt,
+                                    Sha256 = "",
+                                    Deleted = true,
+                                };
+                                manifestChanged = true;
+                                deletedSessions++;
+                            }
+                            else if (remoteExists && remEntry!.UpdatedAt > locDeletedAt.AddSeconds(2))
+                            {
+                                // Remote was modified more recently than local delete: restore remote version.
+                                var sessionId = id;
+                                var remoteEntry = remEntry;
+                                ioWork.Add(async batchToken =>
+                                {
+                                    var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, batchToken).ConfigureAwait(false);
+                                    if (pulled == null || !CanUpsertSynced(pulled)) return null;
+                                    var pulledMeta = ComputeSessionMeta(pulled, remoteEntry.UpdatedAt);
+                                    return new SessionReconcileOutcome(
+                                        sessionId,
+                                        SetLocalSession: pulledMeta,
+                                        RemoveLocalDeleted: true,
+                                        PendingLocalCommit: () =>
+                                        {
+                                            store.UpsertSynced(pulled);
+                                            sessionHashCache.Remove(sessionId);
+                                        },
+                                        Downloaded: true);
+                                });
+                            }
+                            else if (remEntry == null)
+                            {
+                                nextManifest.Sessions[id] = new SyncSessionEntry
+                                {
+                                    Id = id,
+                                    Path = "",
+                                    UpdatedAt = locDeletedAt,
+                                    Sha256 = "",
+                                    Deleted = true,
+                                };
+                                manifestChanged = true;
+                            }
+                            continue;
+                        }
+
+                        if (remoteDeleted)
+                        {
+                            if (locItem != null)
+                            {
+                                if (localModified && locItem.UpdatedAt > remEntry!.UpdatedAt.AddSeconds(2))
+                                {
+                                    // Local was edited after remote delete: re-upload lazily to an immutable content-addressed path.
+                                    var sessionId = id;
+                                    var localUpdatedAt = locItem.UpdatedAt;
+                                    local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
+                                    ioWork.Add(async batchToken =>
+                                    {
+                                        var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
+                                        if (loaded == null) return null;
+                                        var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc, loaded.Sha256, key != null);
+                                        await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
+                                        RecordUpload(path);
+                                        return new SessionReconcileOutcome(
+                                            sessionId,
+                                            SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, loaded.UpdatedAt),
+                                            NextManifestEntry: new SyncSessionEntry
+                                            {
+                                                Id = sessionId,
+                                                Path = path,
+                                                UpdatedAt = loaded.UpdatedAt,
+                                                Sha256 = loaded.Sha256,
+                                                Deleted = false,
+                                            },
+                                            Uploaded: true,
+                                            ManifestChanged: true,
+                                            UpdatedHashCache: loaded.NewHashCache);
+                                    });
+                                }
+                                else if (store.LiveId != id && store.HasSession(id))
+                                {
+                                    var deleteId = id;
+                                    pendingLocalCommits.Add(() =>
+                                    {
+                                        store.DeleteSynced(deleteId);
+                                        sessionHashCache.Remove(deleteId);
+                                    });
+                                    local.Sessions.Remove(id);
+                                    local.DeletedSessions[id] = remEntry!.UpdatedAt;
+                                    deletedSessions++;
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (locItem != null && !remoteExists)
+                        {
+                            // New local session -> upload lazily to an immutable content-addressed path.
                             var sessionId = id;
-                            var remoteEntry = remEntry;
+                            var localUpdatedAt = locItem.UpdatedAt;
+                            local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
                             ioWork.Add(async batchToken =>
                             {
-                                var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, key, batchToken).ConfigureAwait(false);
+                                var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
+                                if (loaded == null) return null;
+                                var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc, loaded.Sha256, key != null);
+                                await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
+                                RecordUpload(path);
+                                return new SessionReconcileOutcome(
+                                    sessionId,
+                                    SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, loaded.UpdatedAt),
+                                    NextManifestEntry: new SyncSessionEntry
+                                    {
+                                        Id = sessionId,
+                                        Path = path,
+                                        UpdatedAt = loaded.UpdatedAt,
+                                        Sha256 = loaded.Sha256,
+                                        Deleted = false,
+                                    },
+                                    Uploaded: true,
+                                    ManifestChanged: true,
+                                    UpdatedHashCache: loaded.NewHashCache);
+                            });
+                        }
+                        else if (locItem == null && remoteExists)
+                        {
+                            // New remote session -> download with SHA-256 verification.
+                            var sessionId = id;
+                            var remoteEntry = remEntry!;
+                            ioWork.Add(async batchToken =>
+                            {
+                                var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, batchToken).ConfigureAwait(false);
                                 if (pulled == null || !CanUpsertSynced(pulled)) return null;
                                 var pulledMeta = ComputeSessionMeta(pulled, remoteEntry.UpdatedAt);
                                 return new SessionReconcileOutcome(
                                     sessionId,
                                     SetLocalSession: pulledMeta,
-                                    RemoveLocalDeleted: true,
                                     PendingLocalCommit: () =>
                                     {
                                         store.UpsertSynced(pulled);
@@ -596,134 +724,61 @@ public sealed class SyncEngine : IDisposable
                                     Downloaded: true);
                             });
                         }
-                        else if (remEntry == null)
+                        else if (locItem != null && remoteExists)
                         {
-                            nextManifest.Sessions[id] = new SyncSessionEntry
+                            if (string.Equals(locItem.Sha256, remEntry!.Sha256, StringComparison.Ordinal))
                             {
-                                Id = id,
-                                Path = "",
-                                UpdatedAt = locDeletedAt,
-                                Sha256 = "",
-                                Deleted = true,
-                            };
-                            manifestChanged = true;
-                        }
-                        continue;
-                    }
+                                if (forceReencrypt)
+                                {
+                                    var sessionId = id;
+                                    var localUpdatedAt = locItem.UpdatedAt;
+                                    var oldRemotePath = remEntry.Path;
+                                    local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
+                                    ioWork.Add(async batchToken =>
+                                    {
+                                        var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
+                                        if (loaded == null) return null;
+                                        var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc, loaded.Sha256, key != null);
+                                        await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
+                                        RecordUpload(path);
+                                        var stalePath = !string.IsNullOrEmpty(oldRemotePath) && !string.Equals(oldRemotePath, path, StringComparison.Ordinal)
+                                            ? oldRemotePath
+                                            : null;
+                                        return new SessionReconcileOutcome(
+                                            sessionId,
+                                            SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, now),
+                                            NextManifestEntry: new SyncSessionEntry
+                                            {
+                                                Id = sessionId,
+                                                Path = path,
+                                                UpdatedAt = now,
+                                                Sha256 = loaded.Sha256,
+                                                Deleted = false,
+                                            },
+                                            PendingRemoteDelete: stalePath,
+                                            ManifestChanged: true,
+                                            UpdatedHashCache: loaded.NewHashCache);
+                                    });
+                                }
+                                continue;
+                            }
 
-                    if (remoteDeleted)
-                    {
-                        if (locItem != null)
-                        {
-                            if (localModified && locItem.UpdatedAt > remEntry!.UpdatedAt.AddSeconds(2))
+                            if (localModified && !remoteModified)
                             {
-                                // Local was edited after remote delete: re-upload lazily.
                                 var sessionId = id;
                                 var localUpdatedAt = locItem.UpdatedAt;
+                                var oldRemotePath = remEntry.Path;
                                 local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
                                 ioWork.Add(async batchToken =>
                                 {
                                     var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
                                     if (loaded == null) return null;
-                                    var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc);
+                                    var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc, loaded.Sha256, key != null);
                                     await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
-                                    return new SessionReconcileOutcome(
-                                        sessionId,
-                                        SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, loaded.UpdatedAt),
-                                        NextManifestEntry: new SyncSessionEntry
-                                        {
-                                            Id = sessionId,
-                                            Path = path,
-                                            UpdatedAt = loaded.UpdatedAt,
-                                            Sha256 = loaded.Sha256,
-                                            Deleted = false,
-                                        },
-                                        Uploaded: true,
-                                        ManifestChanged: true,
-                                        UpdatedHashCache: loaded.NewHashCache);
-                                });
-                            }
-                            else if (store.LiveId != id && store.HasSession(id))
-                            {
-                                var deleteId = id;
-                                pendingLocalCommits.Add(() =>
-                                {
-                                    store.DeleteSynced(deleteId);
-                                    sessionHashCache.Remove(deleteId);
-                                });
-                                local.Sessions.Remove(id);
-                                local.DeletedSessions[id] = remEntry!.UpdatedAt;
-                                deletedSessions++;
-                            }
-                        }
-                        continue;
-                    }
-
-                    if (locItem != null && !remoteExists)
-                    {
-                        // New local session -> upload lazily.
-                        var sessionId = id;
-                        var localUpdatedAt = locItem.UpdatedAt;
-                        local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
-                        ioWork.Add(async batchToken =>
-                        {
-                            var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
-                            if (loaded == null) return null;
-                            var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc);
-                            await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
-                            return new SessionReconcileOutcome(
-                                sessionId,
-                                SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, loaded.UpdatedAt),
-                                NextManifestEntry: new SyncSessionEntry
-                                {
-                                    Id = sessionId,
-                                    Path = path,
-                                    UpdatedAt = loaded.UpdatedAt,
-                                    Sha256 = loaded.Sha256,
-                                    Deleted = false,
-                                },
-                                Uploaded: true,
-                                ManifestChanged: true,
-                                UpdatedHashCache: loaded.NewHashCache);
-                        });
-                    }
-                    else if (locItem == null && remoteExists)
-                    {
-                        // New remote session -> download.
-                        var sessionId = id;
-                        var remoteEntry = remEntry!;
-                        ioWork.Add(async batchToken =>
-                        {
-                            var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, key, batchToken).ConfigureAwait(false);
-                            if (pulled == null || !CanUpsertSynced(pulled)) return null;
-                            var pulledMeta = ComputeSessionMeta(pulled, remoteEntry.UpdatedAt);
-                            return new SessionReconcileOutcome(
-                                sessionId,
-                                SetLocalSession: pulledMeta,
-                                PendingLocalCommit: () =>
-                                {
-                                    store.UpsertSynced(pulled);
-                                    sessionHashCache.Remove(sessionId);
-                                },
-                                Downloaded: true);
-                        });
-                    }
-                    else if (locItem != null && remoteExists)
-                    {
-                        if (string.Equals(locItem.Sha256, remEntry!.Sha256, StringComparison.Ordinal))
-                        {
-                            if (forceReencrypt)
-                            {
-                                var sessionId = id;
-                                var localUpdatedAt = locItem.UpdatedAt;
-                                var remotePath = remEntry.Path;
-                                local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
-                                ioWork.Add(async batchToken =>
-                                {
-                                    var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
-                                    if (loaded == null) return null;
-                                    var path = string.IsNullOrEmpty(remotePath) ? SessionRemotePath(loaded.Id, loaded.StartedAtUtc) : remotePath;
-                                    await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
+                                    RecordUpload(path);
+                                    var stalePath = !string.IsNullOrEmpty(oldRemotePath) && !string.Equals(oldRemotePath, path, StringComparison.Ordinal)
+                                        ? oldRemotePath
+                                        : null;
                                     return new SessionReconcileOutcome(
                                         sessionId,
                                         SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, now),
@@ -735,283 +790,288 @@ public sealed class SyncEngine : IDisposable
                                             Sha256 = loaded.Sha256,
                                             Deleted = false,
                                         },
+                                        PendingRemoteDelete: stalePath,
+                                        Uploaded: true,
                                         ManifestChanged: true,
                                         UpdatedHashCache: loaded.NewHashCache);
                                 });
                             }
-                            continue;
-                        }
-
-                        if (localModified && !remoteModified)
-                        {
-                            var sessionId = id;
-                            var localUpdatedAt = locItem.UpdatedAt;
-                            var remotePath = remEntry.Path;
-                            local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
-                            ioWork.Add(async batchToken =>
+                            else
                             {
-                                var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
-                                if (loaded == null) return null;
-                                var path = string.IsNullOrEmpty(remotePath) ? SessionRemotePath(loaded.Id, loaded.StartedAtUtc) : remotePath;
-                                await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
-                                return new SessionReconcileOutcome(
-                                    sessionId,
-                                    SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, now),
-                                    NextManifestEntry: new SyncSessionEntry
+                                // Merge conflicts, or propagate an explicit local voiceprint deletion even
+                                // when a legacy device changed only the remote session.
+                                var sessionId = id;
+                                var localUpdatedAt = locItem.UpdatedAt;
+                                var wasLocalModified = localModified;
+                                var remoteEntry = remEntry;
+                                ioWork.Add(async batchToken =>
+                                {
+                                    var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, batchToken).ConfigureAwait(false);
+                                    if (pulled == null) return null;
+
+                                    Session merged;
+                                    if (wasLocalModified)
                                     {
-                                        Id = sessionId,
-                                        Path = path,
-                                        UpdatedAt = now,
-                                        Sha256 = loaded.Sha256,
-                                        Deleted = false,
-                                    },
-                                    Uploaded: true,
-                                    ManifestChanged: true,
-                                    UpdatedHashCache: loaded.NewHashCache);
-                            });
-                        }
-                        else
-                        {
-                            // Merge conflicts, or propagate an explicit local voiceprint deletion even
-                            // when a legacy device changed only the remote session.
-                            var sessionId = id;
-                            var localUpdatedAt = locItem.UpdatedAt;
-                            var wasLocalModified = localModified;
-                            var remoteEntry = remEntry;
-                            ioWork.Add(async batchToken =>
-                            {
-                                var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, key, batchToken).ConfigureAwait(false);
-                                if (pulled == null) return null;
-
-                                Session merged;
-                                if (wasLocalModified)
-                                {
-                                    var localSnap = store.Snapshot(sessionId, freezeLines: true);
-                                    merged = localSnap != null
-                                        ? MergeSessions(localSnap, pulled, localUpdatedAt >= remoteEntry.UpdatedAt)
-                                        : pulled;
-                                }
-                                else
-                                {
-                                    merged = pulled;
-                                }
-                                if (!CanUpsertSynced(merged)) return null;
-                                var restoreDeletion = store.Get(sessionId)?.VoiceVectors is { Count: 0 } &&
-                                    merged.VoiceVectors is not { Count: 0 };
-                                if (restoreDeletion) merged.VoiceVectors = new();
-                                if (!wasLocalModified && !restoreDeletion)
-                                {
-                                    var pulledMeta = ComputeSessionMeta(merged, remoteEntry.UpdatedAt);
+                                        var localSnap = store.Snapshot(sessionId, freezeLines: true);
+                                        merged = localSnap != null
+                                            ? MergeSessions(localSnap, pulled, localUpdatedAt >= remoteEntry.UpdatedAt)
+                                            : pulled;
+                                    }
+                                    else
+                                    {
+                                        merged = pulled;
+                                    }
+                                    if (!CanUpsertSynced(merged)) return null;
+                                    var restoreDeletion = store.Get(sessionId)?.VoiceVectors is { Count: 0 } &&
+                                        merged.VoiceVectors is not { Count: 0 };
+                                    if (restoreDeletion) merged.VoiceVectors = new();
+                                    if (!wasLocalModified && !restoreDeletion)
+                                    {
+                                        var pulledMeta = ComputeSessionMeta(merged, remoteEntry.UpdatedAt);
+                                        return new SessionReconcileOutcome(
+                                            sessionId,
+                                            SetLocalSession: pulledMeta,
+                                            PendingLocalCommit: () =>
+                                            {
+                                                store.UpsertSynced(merged);
+                                                sessionHashCache.Remove(sessionId);
+                                            },
+                                            Downloaded: true);
+                                    }
+                                    var mergedItem = SerializeSession(merged, now);
+                                    var path = SessionRemotePath(merged.Id, merged.StartedAt, mergedItem.Sha256, key != null);
+                                    await UploadBytesAsync(transport, path, mergedItem.Bytes, key, batchToken).ConfigureAwait(false);
+                                    RecordUpload(path);
+                                    var stalePath = !string.IsNullOrEmpty(remoteEntry.Path) && !string.Equals(remoteEntry.Path, path, StringComparison.Ordinal)
+                                        ? remoteEntry.Path
+                                        : null;
                                     return new SessionReconcileOutcome(
                                         sessionId,
-                                        SetLocalSession: pulledMeta,
+                                        SetLocalSession: new LocalSessionMeta(sessionId, mergedItem.Sha256, now),
+                                        NextManifestEntry: new SyncSessionEntry
+                                        {
+                                            Id = sessionId,
+                                            Path = path,
+                                            UpdatedAt = now,
+                                            Sha256 = mergedItem.Sha256,
+                                            Deleted = false,
+                                        },
+                                        PendingRemoteDelete: stalePath,
                                         PendingLocalCommit: () =>
                                         {
                                             store.UpsertSynced(merged);
                                             sessionHashCache.Remove(sessionId);
                                         },
-                                        Downloaded: true);
-                                }
-                                var mergedItem = SerializeSession(merged, now);
-                                var path = string.IsNullOrEmpty(remoteEntry.Path) ? SessionRemotePath(merged) : remoteEntry.Path;
-                                await UploadBytesAsync(transport, path, mergedItem.Bytes, key, batchToken).ConfigureAwait(false);
-                                return new SessionReconcileOutcome(
-                                    sessionId,
-                                    SetLocalSession: new LocalSessionMeta(sessionId, mergedItem.Sha256, now),
-                                    NextManifestEntry: new SyncSessionEntry
-                                    {
-                                        Id = sessionId,
-                                        Path = path,
-                                        UpdatedAt = now,
-                                        Sha256 = mergedItem.Sha256,
-                                        Deleted = false,
-                                    },
-                                    PendingLocalCommit: () =>
-                                    {
-                                        store.UpsertSynced(merged);
-                                        sessionHashCache.Remove(sessionId);
-                                    },
-                                    Uploaded: true,
-                                    ManifestChanged: true);
-                            });
+                                        Uploaded: true,
+                                        ManifestChanged: true);
+                                });
+                            }
                         }
                     }
-                }
 
-                // Release per-sync staged payloads after capturing any needed references for this batch.
-                local.PendingUploadPayloads.Clear();
+                    // Release per-sync staged payloads after capturing any needed references for this batch.
+                    local.PendingUploadPayloads.Clear();
 
-                if (ioWork.Count > 0)
-                {
-                    using var ioLimiter = new SemaphoreSlim(MaxSessionConcurrency, MaxSessionConcurrency);
-                    using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    Exception? firstFailure = null;
-                    var ioTasks = ioWork.Select(work => RunBoundedSessionIoAsync(
-                        ioLimiter,
-                        work,
-                        batchCts,
-                        ct,
-                        ex => Interlocked.CompareExchange(ref firstFailure, ex, null))).ToArray();
-                    SessionReconcileOutcome?[] outcomes;
-                    try
+                    if (ioWork.Count > 0)
                     {
-                        outcomes = await Task.WhenAll(ioTasks).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        if (Volatile.Read(ref firstFailure) is { } rootCause)
-                            ExceptionDispatchInfo.Capture(rootCause).Throw();
-                        throw;
-                    }
-                    foreach (var outcome in outcomes)
-                    {
-                        if (outcome == null) continue;
-                        if (outcome.UpdatedHashCache != null)
-                            sessionHashCache[outcome.Id] = outcome.UpdatedHashCache;
-                        if (outcome.RemoveLocalSession)
-                            local.Sessions.Remove(outcome.Id);
-                        if (outcome.SetLocalSession != null)
-                            local.Sessions[outcome.Id] = outcome.SetLocalSession;
-                        if (outcome.RemoveLocalDeleted)
-                            local.DeletedSessions.Remove(outcome.Id);
-                        if (outcome.SetLocalDeletedAt is { } deletedAt)
-                            local.DeletedSessions[outcome.Id] = deletedAt;
-                        if (outcome.NextManifestEntry != null)
-                            nextManifest.Sessions[outcome.Id] = outcome.NextManifestEntry;
-                        if (outcome.PendingRemoteDelete != null)
-                            pendingRemoteDeletes.Add(outcome.PendingRemoteDelete);
-                        if (outcome.PendingLocalCommit != null)
-                            pendingLocalCommits.Add(outcome.PendingLocalCommit);
-                        if (outcome.Uploaded) uploadedSessions++;
-                        if (outcome.Downloaded) downloadedSessions++;
-                        if (outcome.Deleted) deletedSessions++;
-                        if (outcome.ManifestChanged) manifestChanged = true;
-                    }
-                }
-
-                // Prune expired tombstones (>90 days).
-                foreach (var stale in nextManifest.Sessions.Values.Where(v => v.Deleted && now - v.UpdatedAt > TombstoneRetention).Select(v => v.Id).ToList())
-                {
-                    nextManifest.Sessions.Remove(stale);
-                    manifestChanged = true;
-                }
-
-                // 4. Reconcile glossary, custom templates, and session organization (stage local writes until manifest commit).
-                var metaUpdated = false;
-                var (glChanged, glRef, glHash, glIds, glDeleted, glApply) = await SyncGlossaryAsync(transport, key, local, remoteManifest.Glossary, state, now, forceReencrypt, ct).ConfigureAwait(false);
-                if (glApply != null) pendingLocalCommits.Add(glApply);
-                if (glChanged) { nextManifest.Glossary = glRef; manifestChanged = true; metaUpdated = true; }
-                else if (glRef != null) nextManifest.Glossary = glRef;
-
-                var (tplChanged, tplRef, tplHash, tplIds, tplDeleted, tplApply) = await SyncTemplatesAsync(transport, key, local, remoteManifest.Templates, state, now, forceReencrypt, ct).ConfigureAwait(false);
-                if (tplApply != null) pendingLocalCommits.Add(tplApply);
-                if (tplChanged) { nextManifest.Templates = tplRef; manifestChanged = true; metaUpdated = true; }
-                else if (tplRef != null) nextManifest.Templates = tplRef;
-
-                var (orgChanged, orgRef, orgHash, orgGroupIds, orgDeletedGroups, orgApply) = await SyncOrganizationAsync(transport, key, local, remoteManifest.Organization, state, now, forceReencrypt, ct).ConfigureAwait(false);
-                if (orgApply != null) pendingLocalCommits.Add(orgApply);
-                if (orgChanged) { nextManifest.Organization = orgRef; manifestChanged = true; metaUpdated = true; }
-                else if (orgRef != null) nextManifest.Organization = orgRef;
-
-                var (voicesChanged, voicesRef, voicesHash, voiceIds, deletedVoiceIds, voicesApply) = voices != null
-                    ? await SyncVoicesAsync(transport, key, local, remoteManifest.Voices, state, now, forceReencrypt, ct).ConfigureAwait(false)
-                    : (false, remoteManifest.Voices, state.KnownVoicesHash ?? "", state.KnownVoiceIds, state.DeletedVoiceIds, (Action?)null);
-                if (voicesApply != null) pendingLocalCommits.Add(voicesApply);
-                if (voicesChanged) { nextManifest.Voices = voicesRef; manifestChanged = true; metaUpdated = true; }
-                else if (voicesRef != null) nextManifest.Voices = voicesRef;
-
-                // 5. Commit updated manifest with optimistic lock (If-Match).
-                string? finalETag = remoteManifestETag;
-                if (manifestChanged)
-                {
-                    var encodedManifest = SyncCodec.Encode(JsonSerializer.SerializeToUtf8Bytes(nextManifest, Json.Options), key);
-                    var put = await transport.PutAsync(ManifestPath, encodedManifest, "application/octet-stream", remoteManifestETag, ct).ConfigureAwait(false);
-                    if (put.Status == SyncPutStatus.PreconditionFailed)
-                    {
-                        ClearManifestCache();
-                        Log.Debug($"sync: manifest 412 conflict, retrying ({attempt + 1}/{MaxConflictRetries})");
-                        continue;
-                    }
-                    finalETag = put.ETag;
-                    if (!string.IsNullOrEmpty(finalETag))
-                    {
-                        SetManifestCache(fingerprint, finalETag, nextManifest);
-                    }
-                    else
-                    {
-                        // Nutstore PUT does not return ETag header; read fresh ETag on next sync or cache fresh copy.
-                        var check = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
-                        finalETag = check.ETag;
-                        if (!string.IsNullOrEmpty(finalETag) && check.Status == SyncBlobStatus.Ok && check.Data is { Length: > 0 })
+                        using var ioLimiter = new SemaphoreSlim(MaxSessionConcurrency, MaxSessionConcurrency);
+                        using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        Exception? firstFailure = null;
+                        var ioTasks = ioWork.Select(work => RunBoundedSessionIoAsync(
+                            ioLimiter,
+                            work,
+                            batchCts,
+                            ct,
+                            ex => Interlocked.CompareExchange(ref firstFailure, ex, null))).ToArray();
+                        SessionReconcileOutcome?[] outcomes;
+                        try
                         {
-                            try
+                            outcomes = await Task.WhenAll(ioTasks).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            if (Volatile.Read(ref firstFailure) is { } rootCause)
+                                ExceptionDispatchInfo.Capture(rootCause).Throw();
+                            throw;
+                        }
+                        foreach (var outcome in outcomes)
+                        {
+                            if (outcome == null) continue;
+                            if (outcome.UpdatedHashCache != null)
+                                sessionHashCache[outcome.Id] = outcome.UpdatedHashCache;
+                            if (outcome.RemoveLocalSession)
+                                local.Sessions.Remove(outcome.Id);
+                            if (outcome.SetLocalSession != null)
+                                local.Sessions[outcome.Id] = outcome.SetLocalSession;
+                            if (outcome.RemoveLocalDeleted)
+                                local.DeletedSessions.Remove(outcome.Id);
+                            if (outcome.SetLocalDeletedAt is { } deletedAt)
+                                local.DeletedSessions[outcome.Id] = deletedAt;
+                            if (outcome.NextManifestEntry != null)
+                                nextManifest.Sessions[outcome.Id] = outcome.NextManifestEntry;
+                            if (outcome.PendingRemoteDelete != null)
+                                pendingRemoteDeletes.Add(outcome.PendingRemoteDelete);
+                            if (outcome.PendingLocalCommit != null)
+                                pendingLocalCommits.Add(outcome.PendingLocalCommit);
+                            if (outcome.Uploaded) uploadedSessions++;
+                            if (outcome.Downloaded) downloadedSessions++;
+                            if (outcome.Deleted) deletedSessions++;
+                            if (outcome.ManifestChanged) manifestChanged = true;
+                        }
+                    }
+
+                    // Prune expired tombstones (>90 days).
+                    foreach (var stale in nextManifest.Sessions.Values.Where(v => v.Deleted && now - v.UpdatedAt > TombstoneRetention).Select(v => v.Id).ToList())
+                    {
+                        nextManifest.Sessions.Remove(stale);
+                        manifestChanged = true;
+                    }
+
+                    // 4. Reconcile glossary, custom templates, and session organization (stage local writes until manifest commit).
+                    var metaUpdated = false;
+                    var (glChanged, glRef, glHash, glIds, glDeleted, glApply, glOldPath) = await SyncGlossaryAsync(transport, key, local, remoteManifest.Glossary, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
+                    if (glApply != null) pendingLocalCommits.Add(glApply);
+                    if (glOldPath != null) pendingRemoteDeletes.Add(glOldPath);
+                    if (glChanged) { nextManifest.Glossary = glRef; manifestChanged = true; metaUpdated = true; }
+                    else if (glRef != null) nextManifest.Glossary = glRef;
+
+                    var (tplChanged, tplRef, tplHash, tplIds, tplDeleted, tplApply, tplOldPath) = await SyncTemplatesAsync(transport, key, local, remoteManifest.Templates, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
+                    if (tplApply != null) pendingLocalCommits.Add(tplApply);
+                    if (tplOldPath != null) pendingRemoteDeletes.Add(tplOldPath);
+                    if (tplChanged) { nextManifest.Templates = tplRef; manifestChanged = true; metaUpdated = true; }
+                    else if (tplRef != null) nextManifest.Templates = tplRef;
+
+                    var (orgChanged, orgRef, orgHash, orgGroupIds, orgDeletedGroups, orgApply, orgOldPath) = await SyncOrganizationAsync(transport, key, local, remoteManifest.Organization, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
+                    if (orgApply != null) pendingLocalCommits.Add(orgApply);
+                    if (orgOldPath != null) pendingRemoteDeletes.Add(orgOldPath);
+                    if (orgChanged) { nextManifest.Organization = orgRef; manifestChanged = true; metaUpdated = true; }
+                    else if (orgRef != null) nextManifest.Organization = orgRef;
+
+                    var (voicesChanged, voicesRef, voicesHash, voiceIds, deletedVoiceIds, voicesApply, voicesOldPath) = voices != null
+                        ? await SyncVoicesAsync(transport, key, local, remoteManifest.Voices, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false)
+                        : (false, remoteManifest.Voices, state.KnownVoicesHash ?? "", state.KnownVoiceIds, state.DeletedVoiceIds, (Action?)null, (string?)null);
+                    if (voicesApply != null) pendingLocalCommits.Add(voicesApply);
+                    if (voicesOldPath != null) pendingRemoteDeletes.Add(voicesOldPath);
+                    if (voicesChanged) { nextManifest.Voices = voicesRef; manifestChanged = true; metaUpdated = true; }
+                    else if (voicesRef != null) nextManifest.Voices = voicesRef;
+
+                    // 5. Commit updated manifest with optimistic lock (If-Match).
+                    string? finalETag = remoteManifestETag;
+                    if (manifestChanged)
+                    {
+                        var encodedManifest = SyncCodec.EncodeWithAad(JsonSerializer.SerializeToUtf8Bytes(nextManifest, Json.Options), key, ManifestPath);
+                        var put = await transport.PutAsync(ManifestPath, encodedManifest, "application/octet-stream", remoteManifestETag, ct).ConfigureAwait(false);
+                        if (put.Status == SyncPutStatus.PreconditionFailed)
+                        {
+                            ClearManifestCache();
+                            Log.Debug($"sync: manifest 412 conflict, retrying ({attempt + 1}/{MaxConflictRetries})");
+                            continue;
+                        }
+                        finalETag = put.ETag;
+                        if (!string.IsNullOrEmpty(finalETag))
+                        {
+                            SetManifestCache(fingerprint, finalETag, nextManifest);
+                        }
+                        else
+                        {
+                            // Nutstore PUT does not return ETag header; read fresh ETag on next sync or cache fresh copy.
+                            var check = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
+                            finalETag = check.ETag;
+                            if (!string.IsNullOrEmpty(finalETag) && check.Status == SyncBlobStatus.Ok && check.Data is { Length: > 0 })
                             {
-                                var fresh = Deserialize<SyncManifest>(SyncCodec.Decode(check.Data, key));
-                                SetManifestCache(fingerprint, finalETag, fresh);
+                                try
+                                {
+                                    var fresh = Deserialize<SyncManifest>(SyncCodec.DecodeWithAad(check.Data, key, ManifestPath));
+                                    SetManifestCache(fingerprint, finalETag, fresh);
+                                }
+                                catch
+                                {
+                                    ClearManifestCache();
+                                }
                             }
-                            catch
+                            else
                             {
                                 ClearManifestCache();
                             }
                         }
-                        else
+                    }
+
+                    // 6. Manifest commit succeeded: apply staged local mutations and clean up obsolete/superseded blobs.
+                    foreach (var commit in pendingLocalCommits)
+                        commit();
+
+                    var referencedPaths = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var entry in nextManifest.Sessions.Values)
+                        if (!entry.Deleted && !string.IsNullOrEmpty(entry.Path)) referencedPaths.Add(entry.Path);
+                    if (!string.IsNullOrEmpty(nextManifest.Glossary?.Path)) referencedPaths.Add(nextManifest.Glossary.Path);
+                    if (!string.IsNullOrEmpty(nextManifest.Templates?.Path)) referencedPaths.Add(nextManifest.Templates.Path);
+                    if (!string.IsNullOrEmpty(nextManifest.Organization?.Path)) referencedPaths.Add(nextManifest.Organization.Path);
+                    if (!string.IsNullOrEmpty(nextManifest.Voices?.Path)) referencedPaths.Add(nextManifest.Voices.Path);
+
+                    var toDelete = new HashSet<string>(pendingRemoteDeletes, StringComparer.Ordinal);
+                    toDelete.UnionWith(tentativeUploads);
+                    toDelete.ExceptWith(referencedPaths);
+
+                    foreach (var remoteDeletePath in toDelete)
+                    {
+                        try
                         {
-                            ClearManifestCache();
+                            await transport.DeleteAsync(remoteDeletePath, ct).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Debug($"sync: deferred delete failed ({ex.GetType().Name})");
                         }
                     }
+
+                    // 7. Persist updated local sync state.
+                    state.RemoteFingerprint = fingerprint;
+                    state.LastManifestETag = finalETag;
+                    state.LastSyncAt = now;
+                    state.KnownSessions = local.Sessions.ToDictionary(
+                        kv => kv.Key,
+                        kv => new LocalSyncItem { Sha256 = kv.Value.Sha256, UpdatedAt = kv.Value.UpdatedAt },
+                        StringComparer.Ordinal);
+                    state.DeletedSessions = PruneTombstones(local.DeletedSessions, now);
+
+                    state.KnownGlossaryHash = glHash;
+                    state.KnownGlossaryIds = glIds;
+                    state.DeletedGlossaryIds = PruneTombstones(glDeleted, now);
+
+                    state.KnownTemplatesHash = tplHash;
+                    state.KnownTemplateIds = tplIds;
+                    state.DeletedTemplateIds = PruneTombstones(tplDeleted, now);
+
+                    state.KnownOrgHash = orgHash;
+                    state.KnownGroupIds = orgGroupIds;
+                    state.DeletedGroupIds = PruneTombstones(orgDeletedGroups, now);
+
+                    if (voices != null)
+                    {
+                        state.KnownVoicesHash = voicesHash;
+                        state.KnownVoiceIds = voiceIds;
+                        state.DeletedVoiceIds = PruneTombstones(deletedVoiceIds, now);
+                    }
+
+                    SaveState(state);
+                    return new(true, Summary: new(uploadedSessions, downloadedSessions, deletedSessions, metaUpdated, false));
                 }
-
-                // 6. Manifest commit succeeded: apply staged local mutations and execute deferred remote deletes.
-                foreach (var commit in pendingLocalCommits)
-                    commit();
-
-                foreach (var remoteDeletePath in pendingRemoteDeletes)
+                catch (StaleRemoteBlobException staleEx)
                 {
-                    try
+                    ClearManifestCache();
+                    if (attempt < MaxConflictRetries - 1)
                     {
-                        await transport.DeleteAsync(remoteDeletePath, ct).ConfigureAwait(false);
+                        Log.Debug($"sync: stale remote blob, refreshing manifest ({attempt + 1}/{MaxConflictRetries})");
+                        continue;
                     }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Debug($"sync: deferred delete failed ({ex.GetType().Name})");
-                    }
+                    if (staleEx.IsHashMismatch)
+                        throw new SyncTransportException(SyncFailure.CorruptData, staleEx.Message, inner: staleEx);
+                    return new(false, SyncFailure.ConflictRetryExhausted, staleEx.Message);
                 }
-
-                // 7. Persist updated local sync state.
-                state.RemoteFingerprint = fingerprint;
-                state.LastManifestETag = finalETag;
-                state.LastSyncAt = now;
-                state.KnownSessions = local.Sessions.ToDictionary(
-                    kv => kv.Key,
-                    kv => new LocalSyncItem { Sha256 = kv.Value.Sha256, UpdatedAt = kv.Value.UpdatedAt },
-                    StringComparer.Ordinal);
-                state.DeletedSessions = PruneTombstones(local.DeletedSessions, now);
-
-                state.KnownGlossaryHash = glHash;
-                state.KnownGlossaryIds = glIds;
-                state.DeletedGlossaryIds = PruneTombstones(glDeleted, now);
-
-                state.KnownTemplatesHash = tplHash;
-                state.KnownTemplateIds = tplIds;
-                state.DeletedTemplateIds = PruneTombstones(tplDeleted, now);
-
-                state.KnownOrgHash = orgHash;
-                state.KnownGroupIds = orgGroupIds;
-                state.DeletedGroupIds = PruneTombstones(orgDeletedGroups, now);
-
-                if (voices != null)
-                {
-                    state.KnownVoicesHash = voicesHash;
-                    state.KnownVoiceIds = voiceIds;
-                    state.DeletedVoiceIds = PruneTombstones(deletedVoiceIds, now);
-                }
-
-                SaveState(state);
-                return new(true, Summary: new(uploadedSessions, downloadedSessions, deletedSessions, metaUpdated, false));
             }
 
             return new(false, SyncFailure.ConflictRetryExhausted, "Manifest conflict persisted after retries.");
@@ -1138,7 +1198,7 @@ public sealed class SyncEngine : IDisposable
         return newKey;
     }
 
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal)> SyncGlossaryAsync(
+    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncGlossaryAsync(
         ISyncTransport transport,
         byte[]? key,
         LocalSnapshot local,
@@ -1146,6 +1206,7 @@ public sealed class SyncEngine : IDisposable
         LocalSyncState state,
         DateTime now,
         bool forceReencrypt,
+        Action<string> recordUpload,
         CancellationToken ct)
     {
         var localModified = !string.Equals(local.GlossaryHash, state.KnownGlossaryHash, StringComparison.Ordinal);
@@ -1153,15 +1214,14 @@ public sealed class SyncEngine : IDisposable
         var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownGlossaryHash, StringComparison.Ordinal);
 
         if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.GlossaryHash, local.GlossaryIds, local.DeletedGlossaryIds, null);
+            return (false, remoteRef, local.GlossaryHash, local.GlossaryIds, local.DeletedGlossaryIds, null, null);
 
         SyncGlossaryPayload? remotePayload = null;
         if (remoteExists)
         {
-            SyncPathValidator.ValidateRelativePath(remoteRef!.Path);
-            var blob = await transport.GetAsync(remoteRef.Path, null, ct).ConfigureAwait(false);
-            if (blob.Status == SyncBlobStatus.Ok && blob.Data is { Length: > 0 })
-                remotePayload = Deserialize<SyncGlossaryPayload>(SyncCodec.Decode(blob.Data, key));
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            if (plain is { Length: > 0 })
+                remotePayload = Deserialize<SyncGlossaryPayload>(plain);
         }
 
         var merged = MergeGlossary(local.Glossary, remotePayload, localModified, remoteModified);
@@ -1174,14 +1234,19 @@ public sealed class SyncEngine : IDisposable
 
         var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
         SyncBlobRef? finalRef = remoteRef;
+        string? oldPath = null;
         if (needsUpload)
         {
-            await UploadBytesAsync(transport, GlossaryPath, mergedBytes, key, ct).ConfigureAwait(false);
-            finalRef = new SyncBlobRef { Path = GlossaryPath, UpdatedAt = now, Sha256 = mergedHash };
+            var path = MetaRemotePath("glossary", mergedHash, key != null);
+            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
+            recordUpload(path);
+            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
+                oldPath = remoteRef.Path;
+            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
         }
 
         var finalIds = merged.Terms.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal);
+        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal, oldPath);
     }
 
     private static SyncGlossaryPayload MergeGlossary(
@@ -1253,7 +1318,7 @@ public sealed class SyncEngine : IDisposable
         return new SyncGlossaryPayload { Terms = deduped, Scopes = mergedScopes, DeletedIds = deleted };
     }
 
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal)> SyncTemplatesAsync(
+    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncTemplatesAsync(
         ISyncTransport transport,
         byte[]? key,
         LocalSnapshot local,
@@ -1261,6 +1326,7 @@ public sealed class SyncEngine : IDisposable
         LocalSyncState state,
         DateTime now,
         bool forceReencrypt,
+        Action<string> recordUpload,
         CancellationToken ct)
     {
         var localModified = !string.Equals(local.TemplatesHash, state.KnownTemplatesHash, StringComparison.Ordinal);
@@ -1268,15 +1334,14 @@ public sealed class SyncEngine : IDisposable
         var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownTemplatesHash, StringComparison.Ordinal);
 
         if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.TemplatesHash, local.TemplateIds, local.DeletedTemplateIds, null);
+            return (false, remoteRef, local.TemplatesHash, local.TemplateIds, local.DeletedTemplateIds, null, null);
 
         SyncTemplatesPayload? remotePayload = null;
         if (remoteExists)
         {
-            SyncPathValidator.ValidateRelativePath(remoteRef!.Path);
-            var blob = await transport.GetAsync(remoteRef.Path, null, ct).ConfigureAwait(false);
-            if (blob.Status == SyncBlobStatus.Ok && blob.Data is { Length: > 0 })
-                remotePayload = Deserialize<SyncTemplatesPayload>(SyncCodec.Decode(blob.Data, key));
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            if (plain is { Length: > 0 })
+                remotePayload = Deserialize<SyncTemplatesPayload>(plain);
         }
 
         var merged = MergeTemplates(local.Templates, remotePayload, localModified, remoteModified);
@@ -1289,14 +1354,19 @@ public sealed class SyncEngine : IDisposable
 
         var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
         SyncBlobRef? finalRef = remoteRef;
+        string? oldPath = null;
         if (needsUpload)
         {
-            await UploadBytesAsync(transport, TemplatesPath, mergedBytes, key, ct).ConfigureAwait(false);
-            finalRef = new SyncBlobRef { Path = TemplatesPath, UpdatedAt = now, Sha256 = mergedHash };
+            var path = MetaRemotePath("templates", mergedHash, key != null);
+            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
+            recordUpload(path);
+            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
+                oldPath = remoteRef.Path;
+            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
         }
 
         var finalIds = merged.Templates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal);
+        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal, oldPath);
     }
 
     private static SyncTemplatesPayload MergeTemplates(
@@ -1328,7 +1398,7 @@ public sealed class SyncEngine : IDisposable
         return new SyncTemplatesPayload { Templates = merged, DeletedIds = deleted };
     }
 
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> GroupIds, Dictionary<string, DateTime> DeletedGroups, Action? ApplyLocal)> SyncOrganizationAsync(
+    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> GroupIds, Dictionary<string, DateTime> DeletedGroups, Action? ApplyLocal, string? OldPath)> SyncOrganizationAsync(
         ISyncTransport transport,
         byte[]? key,
         LocalSnapshot local,
@@ -1336,6 +1406,7 @@ public sealed class SyncEngine : IDisposable
         LocalSyncState state,
         DateTime now,
         bool forceReencrypt,
+        Action<string> recordUpload,
         CancellationToken ct)
     {
         var localModified = !string.Equals(local.OrgHash, state.KnownOrgHash, StringComparison.Ordinal);
@@ -1343,15 +1414,14 @@ public sealed class SyncEngine : IDisposable
         var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownOrgHash, StringComparison.Ordinal);
 
         if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.OrgHash, local.GroupIds, local.DeletedGroupIds, null);
+            return (false, remoteRef, local.OrgHash, local.GroupIds, local.DeletedGroupIds, null, null);
 
         SyncOrganizationPayload? remotePayload = null;
         if (remoteExists)
         {
-            SyncPathValidator.ValidateRelativePath(remoteRef!.Path);
-            var blob = await transport.GetAsync(remoteRef.Path, null, ct).ConfigureAwait(false);
-            if (blob.Status == SyncBlobStatus.Ok && blob.Data is { Length: > 0 })
-                remotePayload = Deserialize<SyncOrganizationPayload>(SyncCodec.Decode(blob.Data, key));
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            if (plain is { Length: > 0 })
+                remotePayload = Deserialize<SyncOrganizationPayload>(plain);
         }
 
         var merged = MergeOrganization(local.Organization, remotePayload, localModified, remoteModified);
@@ -1370,14 +1440,19 @@ public sealed class SyncEngine : IDisposable
 
         var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
         SyncBlobRef? finalRef = remoteRef;
+        string? oldPath = null;
         if (needsUpload)
         {
-            await UploadBytesAsync(transport, OrgPath, mergedBytes, key, ct).ConfigureAwait(false);
-            finalRef = new SyncBlobRef { Path = OrgPath, UpdatedAt = now, Sha256 = mergedHash };
+            var path = MetaRemotePath("organization", mergedHash, key != null);
+            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
+            recordUpload(path);
+            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
+                oldPath = remoteRef.Path;
+            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
         }
 
         var finalGroupIds = merged.Groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalGroupIds, merged.DeletedGroupIds, applyLocal);
+        return (needsUpload || remoteModified, finalRef, mergedHash, finalGroupIds, merged.DeletedGroupIds, applyLocal, oldPath);
     }
 
     private static SyncOrganizationPayload MergeOrganization(
@@ -1443,7 +1518,7 @@ public sealed class SyncEngine : IDisposable
         };
     }
 
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal)> SyncVoicesAsync(
+    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncVoicesAsync(
         ISyncTransport transport,
         byte[]? key,
         LocalSnapshot local,
@@ -1451,6 +1526,7 @@ public sealed class SyncEngine : IDisposable
         LocalSyncState state,
         DateTime now,
         bool forceReencrypt,
+        Action<string> recordUpload,
         CancellationToken ct)
     {
         var localModified = !string.Equals(local.VoicesHash, state.KnownVoicesHash, StringComparison.Ordinal);
@@ -1458,15 +1534,14 @@ public sealed class SyncEngine : IDisposable
         var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownVoicesHash, StringComparison.Ordinal);
 
         if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.VoicesHash, local.VoiceIds, local.DeletedVoiceIds, null);
+            return (false, remoteRef, local.VoicesHash, local.VoiceIds, local.DeletedVoiceIds, null, null);
 
         SyncVoicesPayload? remotePayload = null;
         if (remoteExists)
         {
-            SyncPathValidator.ValidateRelativePath(remoteRef!.Path);
-            var blob = await transport.GetAsync(remoteRef.Path, null, ct).ConfigureAwait(false);
-            if (blob.Status == SyncBlobStatus.Ok && blob.Data is { Length: > 0 })
-                remotePayload = Deserialize<SyncVoicesPayload>(SyncCodec.Decode(blob.Data, key));
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            if (plain is { Length: > 0 })
+                remotePayload = Deserialize<SyncVoicesPayload>(plain);
         }
 
         var merged = MergeVoices(local.Voices, remotePayload, localModified, remoteModified);
@@ -1479,14 +1554,19 @@ public sealed class SyncEngine : IDisposable
 
         var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
         SyncBlobRef? finalRef = remoteRef;
+        string? oldPath = null;
         if (needsUpload)
         {
-            await UploadBytesAsync(transport, VoicesPath, mergedBytes, key, ct).ConfigureAwait(false);
-            finalRef = new SyncBlobRef { Path = VoicesPath, UpdatedAt = now, Sha256 = mergedHash };
+            var path = MetaRemotePath("voices", mergedHash, key != null);
+            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
+            recordUpload(path);
+            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
+                oldPath = remoteRef.Path;
+            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
         }
 
         var finalIds = merged.Profiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal);
+        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal, oldPath);
     }
 
     internal static SyncVoicesPayload MergeVoices(
@@ -1546,10 +1626,17 @@ public sealed class SyncEngine : IDisposable
         var secondary = preferLocal ? remote : local;
         var copy = JsonSerializer.Deserialize<Session>(JsonSerializer.Serialize(primary, Json.Options), Json.Options)!;
 
-        // Keep the fuller transcript if one side has more lines.
-        var tookSecondaryLines = secondary.Lines.Count > copy.Lines.Count;
-        if (tookSecondaryLines)
-            copy.Lines = JsonSerializer.Deserialize<List<TranscriptLine>>(JsonSerializer.Serialize(secondary.Lines, Json.Options), Json.Options)!;
+        // Union per-line deletion tombstones from both sides (keep latest timestamp per line id, prune expired).
+        var cutoff = DateTime.UtcNow - TombstoneRetention;
+        var deletedLines = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        if (primary.DeletedLines != null)
+            foreach (var (id, at) in primary.DeletedLines)
+                if (!string.IsNullOrEmpty(id) && at >= cutoff) deletedLines[id] = at;
+        if (secondary.DeletedLines != null)
+            foreach (var (id, at) in secondary.DeletedLines)
+                if (!string.IsNullOrEmpty(id) && at >= cutoff && (!deletedLines.TryGetValue(id, out var existing) || at > existing))
+                    deletedLines[id] = at;
+        copy.DeletedLines = deletedLines.Count > 0 ? deletedLines : null;
 
         if (copy.Notes is null or { IsEmpty: true } && secondary.Notes is { IsEmpty: false })
             copy.Notes = secondary.Notes;
@@ -1565,43 +1652,90 @@ public sealed class SyncEngine : IDisposable
         copy.AutomaticNotesDisabled |= secondary.AutomaticNotesDisabled;
         if (string.IsNullOrWhiteSpace(copy.UserNotes) && !string.IsNullOrWhiteSpace(secondary.UserNotes))
             copy.UserNotes = secondary.UserNotes;
-        // Restore [JsonIgnore] flags from the chosen base side, then merge manual edits and stars from the other side.
-        var baseSource = tookSecondaryLines ? secondary : primary;
-        var otherSource = tookSecondaryLines ? primary : secondary;
-        var baseById = baseSource.Lines
+
+        // Merge transcript lines by ID with tombstone filtering instead of replacing the whole list by Count.
+        static TranscriptLine CloneLine(TranscriptLine src) =>
+            JsonSerializer.Deserialize<TranscriptLine>(JsonSerializer.Serialize(src, Json.Options), Json.Options)!;
+
+        var primaryById = primary.Lines
             .Where(l => !string.IsNullOrEmpty(l.Id))
             .GroupBy(l => l.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var otherById = otherSource.Lines
+        var secondaryById = secondary.Lines
             .Where(l => !string.IsNullOrEmpty(l.Id))
             .GroupBy(l => l.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        static bool ShouldTakeManual(bool currentManual, DateTime? currentAt, bool otherManual, DateTime? otherAt)
+        {
+            if (!otherManual) return false;
+            if (!currentManual) return true;
+            return otherAt is { } oa && (currentAt is not { } ca || oa > ca);
+        }
+
+        var mergedLines = new List<TranscriptLine>(copy.Lines.Count);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var l in copy.Lines)
         {
-            if (baseById.TryGetValue(l.Id, out var orig))
+            if (!string.IsNullOrEmpty(l.Id) && deletedLines.ContainsKey(l.Id))
+                continue;
+            if (!string.IsNullOrEmpty(l.Id))
+                seenIds.Add(l.Id);
+            if (!string.IsNullOrEmpty(l.Id) && primaryById.TryGetValue(l.Id, out var orig))
             {
                 l.ManualText = orig.ManualText;
                 l.ManualSpeaker = orig.ManualSpeaker;
+                l.ManualTextAt = orig.ManualTextAt;
+                l.ManualSpeakerAt = orig.ManualSpeakerAt;
                 l.ViaMicrophone = orig.ViaMicrophone;
             }
-            if (!otherById.TryGetValue(l.Id, out var other)) continue;
-            if (other.Starred == true) l.Starred = true;
-            if (!l.ManualText && other.ManualText)
+            if (!string.IsNullOrEmpty(l.Id) && secondaryById.TryGetValue(l.Id, out var other))
             {
-                l.Src = other.Src;
-                l.Dst = other.Dst;
-                l.SrcLang = other.SrcLang;
-                l.DstLang = other.DstLang;
-                l.Fixes = other.Fixes?.ToList();
-                l.ManualText = true;
+                if (other.Starred == true) l.Starred = true;
+                if (ShouldTakeManual(l.ManualText, l.ManualTextAt, other.ManualText, other.ManualTextAt))
+                {
+                    l.Src = other.Src;
+                    l.Dst = other.Dst;
+                    l.SrcLang = other.SrcLang;
+                    l.DstLang = other.DstLang;
+                    l.Fixes = other.Fixes?.Select(f => new LineFix { From = f.From, To = f.To }).ToList();
+                    l.ManualText = true;
+                    l.ManualTextAt = other.ManualTextAt;
+                }
+                if (ShouldTakeManual(l.ManualSpeaker, l.ManualSpeakerAt, other.ManualSpeaker, other.ManualSpeakerAt))
+                {
+                    l.Speaker = other.Speaker;
+                    l.Voice = other.Voice;
+                    l.ManualSpeaker = true;
+                    l.ManualSpeakerAt = other.ManualSpeakerAt;
+                }
             }
-            if (!l.ManualSpeaker && other.ManualSpeaker)
-            {
-                l.Speaker = other.Speaker;
-                l.Voice = other.Voice;
-                l.ManualSpeaker = true;
-            }
+            mergedLines.Add(l);
         }
+
+        // Insert non-deleted lines present only on the secondary side in timestamp order while preserving primary relative order.
+        foreach (var secLine in secondary.Lines)
+        {
+            if (string.IsNullOrEmpty(secLine.Id) || deletedLines.ContainsKey(secLine.Id) || !seenIds.Add(secLine.Id))
+                continue;
+            var added = CloneLine(secLine);
+            added.ManualText = secLine.ManualText;
+            added.ManualSpeaker = secLine.ManualSpeaker;
+            added.ManualTextAt = secLine.ManualTextAt;
+            added.ManualSpeakerAt = secLine.ManualSpeakerAt;
+            added.ViaMicrophone = secLine.ViaMicrophone;
+            var insertAt = mergedLines.Count;
+            for (var i = 0; i < mergedLines.Count; i++)
+            {
+                if (mergedLines[i].T > added.T)
+                {
+                    insertAt = i;
+                    break;
+                }
+            }
+            mergedLines.Insert(insertAt, added);
+        }
+        copy.Lines = mergedLines;
         // Preserve completed todo checkmarks from either side.
         if (copy.Notes != null && secondary.Notes != null)
         {
@@ -1849,10 +1983,92 @@ public sealed class SyncEngine : IDisposable
         && session.EndedAt != null
         && session.Lines.Count > 0;
 
+    private static byte[] SerializeSessionPayloadBytes(Session s)
+    {
+        Dictionary<string, SyncLineMeta>? lineMeta = null;
+        foreach (var l in s.Lines)
+        {
+            if ((!l.ManualText && !l.ManualSpeaker) || string.IsNullOrEmpty(l.Id)) continue;
+            lineMeta ??= new(StringComparer.Ordinal);
+            lineMeta[l.Id] = new SyncLineMeta
+            {
+                ManualText = l.ManualText,
+                ManualSpeaker = l.ManualSpeaker,
+                ManualTextAt = l.ManualTextAt,
+                ManualSpeakerAt = l.ManualSpeakerAt,
+            };
+        }
+        if (lineMeta != null)
+            lineMeta = lineMeta.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+
+        Dictionary<string, DateTime>? deletedLines = null;
+        if (s.DeletedLines is { Count: > 0 })
+        {
+            var cutoff = DateTime.UtcNow - TombstoneRetention;
+            var active = s.DeletedLines
+                .Where(kv => !string.IsNullOrEmpty(kv.Key) && kv.Value >= cutoff)
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+            if (active.Count > 0) deletedLines = active;
+        }
+
+        // Preserve bare Session JSON (and identical SHA-256) when there is no manual edit or deletion metadata.
+        if (lineMeta == null && deletedLines == null)
+            return JsonSerializer.SerializeToUtf8Bytes(s, Json.Options);
+
+        var payload = new SyncSessionPayload
+        {
+            SyncVersion = 2,
+            Session = s,
+            LineMeta = lineMeta,
+            DeletedLines = deletedLines,
+        };
+        return JsonSerializer.SerializeToUtf8Bytes(payload, Json.Options);
+    }
+
     private byte[] SerializeSessionBytes(Session s)
     {
         Interlocked.Increment(ref sessionSerializeCount);
-        return JsonSerializer.SerializeToUtf8Bytes(s, Json.Options);
+        return SerializeSessionPayloadBytes(s);
+    }
+
+    private static Session DeserializeSyncedSession(byte[] utf8Json)
+    {
+        bool isEnvelope;
+        try
+        {
+            using var doc = JsonDocument.Parse(utf8Json);
+            isEnvelope = doc.RootElement.ValueKind == JsonValueKind.Object
+                && (doc.RootElement.TryGetProperty("syncVersion", out _) || doc.RootElement.TryGetProperty("SyncVersion", out _))
+                && (doc.RootElement.TryGetProperty("session", out _) || doc.RootElement.TryGetProperty("Session", out _));
+        }
+        catch (JsonException ex)
+        {
+            throw new SyncTransportException(SyncFailure.CorruptData, "Invalid JSON for SyncSessionPayload", inner: ex);
+        }
+
+        if (!isEnvelope)
+            return Deserialize<Session>(utf8Json);
+
+        var payload = Deserialize<SyncSessionPayload>(utf8Json);
+        var session = payload.Session ?? throw new SyncTransportException(SyncFailure.CorruptData, "Missing session in SyncSessionPayload");
+        if (payload.LineMeta is { Count: > 0 })
+        {
+            foreach (var l in session.Lines)
+            {
+                if (!string.IsNullOrEmpty(l.Id) && payload.LineMeta.TryGetValue(l.Id, out var meta) && meta != null)
+                {
+                    l.ManualText = meta.ManualText;
+                    l.ManualSpeaker = meta.ManualSpeaker;
+                    l.ManualTextAt = meta.ManualTextAt;
+                    l.ManualSpeakerAt = meta.ManualSpeakerAt;
+                }
+            }
+        }
+        if (payload.DeletedLines is { Count: > 0 })
+            session.DeletedLines = new Dictionary<string, DateTime>(payload.DeletedLines, StringComparer.Ordinal);
+        return session;
     }
 
     private SerializedUpload? LoadSerializedUpload(string id, DateTime updatedAt, StagedSessionPayload? staged)
@@ -1889,7 +2105,7 @@ public sealed class SyncEngine : IDisposable
 
     private static LocalSessionMeta ComputeSessionMeta(Session s, DateTime updatedAt)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(s, Json.Options);
+        var bytes = SerializeSessionPayloadBytes(s);
         return new(s.Id, SyncCodec.Sha256Hex(bytes), updatedAt);
     }
 
@@ -1899,30 +2115,54 @@ public sealed class SyncEngine : IDisposable
         return new(s, bytes, SyncCodec.Sha256Hex(bytes), updatedAt);
     }
 
-    private static string SessionRemotePath(Session s) =>
-        SessionRemotePath(s.Id, s.StartedAt);
-
-    private static string SessionRemotePath(string id, DateTime startedAt)
+    private static string SessionRemotePath(string id, DateTime startedAt, string sha256, bool encrypted)
     {
         var bucket = startedAt.ToUniversalTime().ToString("yyyy-MM", CultureInfo.InvariantCulture);
-        return SyncPathValidator.ValidateRelativePath($"sessions/{bucket}/{id}.dat");
+        var tag = sha256.Length >= 16 ? sha256[..16] : sha256;
+        var suffix = encrypted ? ".e2" : "";
+        return SyncPathValidator.ValidateRelativePath($"sessions/{bucket}/{id}.{tag}{suffix}.dat");
+    }
+
+    private static string MetaRemotePath(string baseName, string sha256, bool encrypted)
+    {
+        var tag = sha256.Length >= 16 ? sha256[..16] : sha256;
+        var suffix = encrypted ? ".e2" : "";
+        return SyncPathValidator.ValidateRelativePath($"meta/{baseName}.{tag}{suffix}.dat");
     }
 
     private static async Task UploadBytesAsync(ISyncTransport transport, string path, byte[] plainBytes, byte[]? key, CancellationToken ct)
     {
         SyncPathValidator.ValidateRelativePath(path);
-        var encoded = SyncCodec.Encode(plainBytes, key);
+        var encoded = SyncCodec.EncodeWithAad(plainBytes, key, path);
         await transport.PutAsync(path, encoded, "application/octet-stream", null, ct).ConfigureAwait(false);
     }
 
-    private static async Task<Session?> DownloadSessionAsync(ISyncTransport transport, string path, byte[]? key, CancellationToken ct)
+    private static async Task<byte[]?> DownloadBlobPlainAsync(ISyncTransport transport, string path, string? expectedSha256, byte[]? key, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         SyncPathValidator.ValidateRelativePath(path);
         var blob = await transport.GetAsync(path, null, ct).ConfigureAwait(false);
+        if (blob.Status == SyncBlobStatus.NotFound)
+        {
+            if (!string.IsNullOrEmpty(expectedSha256))
+                throw new StaleRemoteBlobException(isHashMismatch: false, $"Remote blob missing: {path}");
+            return null;
+        }
         if (blob.Status != SyncBlobStatus.Ok || blob.Data is not { Length: > 0 }) return null;
-        var plain = SyncCodec.Decode(blob.Data, key);
-        var session = Deserialize<Session>(plain);
+        var plain = SyncCodec.DecodeWithAad(blob.Data, key, path);
+        if (!string.IsNullOrEmpty(expectedSha256)
+            && !string.Equals(SyncCodec.Sha256Hex(plain), expectedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new StaleRemoteBlobException(isHashMismatch: true, $"Remote blob SHA-256 mismatch: {path}");
+        }
+        return plain;
+    }
+
+    private static async Task<Session?> DownloadSessionAsync(ISyncTransport transport, string path, string? expectedSha256, byte[]? key, CancellationToken ct)
+    {
+        var plain = await DownloadBlobPlainAsync(transport, path, expectedSha256, key, ct).ConfigureAwait(false);
+        if (plain is not { Length: > 0 }) return null;
+        var session = DeserializeSyncedSession(plain);
         return session.EndedAt == null || session.Lines.Count == 0 ? null : session;
     }
 

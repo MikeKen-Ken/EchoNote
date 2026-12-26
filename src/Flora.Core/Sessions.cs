@@ -24,6 +24,8 @@ public sealed class TranscriptLine
     // A late whole-meeting diarization pass cannot undo a correction made while listening.
     [JsonIgnore] internal bool ManualSpeaker { get; set; }
     [JsonIgnore] internal bool ManualText { get; set; }
+    [JsonIgnore] internal DateTime? ManualSpeakerAt { get; set; }
+    [JsonIgnore] internal DateTime? ManualTextAt { get; set; }
     [JsonIgnore] public bool ViaMicrophone { get; internal set; }
     public string Src { get; set; } = "";
     public string? Dst { get; set; }
@@ -147,6 +149,7 @@ public sealed class Session
 
     [JsonIgnore] internal int NextLiveVoice { get; set; }
     [JsonIgnore] internal bool TagsUnreadable { get; set; }
+    [JsonIgnore] internal Dictionary<string, DateTime>? DeletedLines { get; set; }
     [JsonIgnore] internal long EditVersion { get; set; }
     [JsonIgnore] internal long NotesVersion { get; set; } = 1;
     [JsonIgnore] internal SessionTombstone Tombstone { get; set; } = new();
@@ -564,6 +567,7 @@ public sealed partial class SessionStore
                 if (s == null || !MeetingAccess.Valid(s.Id)) continue;
                 s.EndedAt ??= s.Lines.Count > 0 ? s.StartedAt.AddSeconds(s.Lines[^1].T + 5) : s.StartedAt;
                 LoadTags(dir, s);
+                LoadDeletedLines(dir, s);
                 sessions.Add(s);
             }
             catch (Exception e)
@@ -884,6 +888,7 @@ public sealed partial class SessionStore
             }
             if (line.Speaker == targetSpeaker && line.Voice == targetVoice) return;
             line.ManualSpeaker = true;
+            line.ManualSpeakerAt = DateTime.UtcNow;
             line.Speaker = targetSpeaker;
             line.Voice = targetVoice;
             s.NotesVersion++;
@@ -926,6 +931,7 @@ public sealed partial class SessionStore
             if (changed)
             {
                 line.ManualText = true;
+                line.ManualTextAt = DateTime.UtcNow;
                 s!.EditVersion++;
                 dirty.Add(id);
             }
@@ -947,6 +953,7 @@ public sealed partial class SessionStore
             removed = s.Lines.RemoveAll(l => l.Id == lineId) > 0;
             if (removed)
             {
+                (s.DeletedLines ??= new(StringComparer.Ordinal))[lineId] = DateTime.UtcNow;
                 s.EditVersion++;
                 dirty.Add(id);
             }
@@ -1090,6 +1097,7 @@ public sealed partial class SessionStore
         {
             Id = x.Id, T = x.T, FileName = x.FileName, Caption = x.Caption, CreatedAt = x.CreatedAt,
         }).ToList(),
+        DeletedLines = s.DeletedLines == null ? null : new Dictionary<string, DateTime>(s.DeletedLines, StringComparer.Ordinal),
     };
 
     /// Lightweight thread-safe snapshot for search and todo scanning without O(S^2) lookup or voiceprint/snapshot clones.
@@ -1162,6 +1170,24 @@ public sealed partial class SessionStore
 
         var json = JsonSerializer.Serialize(session, Json.Options);
         var copy = JsonSerializer.Deserialize<Session>(json, Json.Options)!;
+        var incomingById = session.Lines
+            .Where(l => !string.IsNullOrEmpty(l.Id))
+            .GroupBy(l => l.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var l in copy.Lines)
+        {
+            if (incomingById.TryGetValue(l.Id, out var srcLine))
+            {
+                l.ManualText = srcLine.ManualText;
+                l.ManualSpeaker = srcLine.ManualSpeaker;
+                l.ManualTextAt = srcLine.ManualTextAt;
+                l.ManualSpeakerAt = srcLine.ManualSpeakerAt;
+                l.ViaMicrophone = srcLine.ViaMicrophone;
+            }
+        }
+        copy.DeletedLines = session.DeletedLines == null || session.DeletedLines.Count == 0
+            ? null
+            : new Dictionary<string, DateTime>(session.DeletedLines, StringComparer.Ordinal);
         var beforeSnaps = copy.Snapshots;
         var beforeSnapCount = beforeSnaps?.Count ?? 0;
         MeetingSnapshot.Sanitize(copy);
@@ -1191,8 +1217,19 @@ public sealed partial class SessionStore
                 // Share the tombstone token so a subsequent Delete invalidates any pre-upsert Coach write too.
                 copy.Tombstone = prior.Tombstone;
             }
+            // Preserve local ViaMicrophone hint when the incoming synced copy does not set it explicitly.
+            if (TryReadLineTagsOffLock(folder, out var existingTags) && existingTags != null)
+            {
+                foreach (var l in copy.Lines)
+                {
+                    if (!l.ViaMicrophone && existingTags.TryGetValue((l.Id, l.T), out var tag) && tag.Mic)
+                        l.ViaMicrophone = true;
+                }
+            }
+            SaveTags(folder, LineTags(copy));
+            SaveDeletedLines(folder, copy.DeletedLines);
+            copy.TagsUnreadable = false;
             lastSavedVersions[copy.Id] = copy.EditVersion;
-            LoadTags(folder, copy);
             sessions.RemoveAll(s => s.Id == copy.Id);
             sessions.Add(copy);
             sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
@@ -1289,8 +1326,16 @@ public sealed partial class SessionStore
             if (index.TryGetValue((l.Id, l.T), out var tag))
             {
                 l.ViaMicrophone = tag.Mic;
-                l.ManualText |= tag.Edited;
-                l.ManualSpeaker = tag.Manual && l.Speaker == tag.Speaker && l.Voice == tag.Voice;
+                if (tag.Edited)
+                {
+                    l.ManualText = true;
+                    l.ManualTextAt ??= tag.EditedAt;
+                }
+                if (tag.Manual && l.Speaker == tag.Speaker && l.Voice == tag.Voice)
+                {
+                    l.ManualSpeaker = true;
+                    l.ManualSpeakerAt ??= tag.ManualAt;
+                }
             }
         }
     }
@@ -1348,6 +1393,7 @@ public sealed partial class SessionStore
             }
             File.Move(tmp, file, true);
             if (tags != null) SaveTags(folder, tags);
+            SaveDeletedLines(folder, snapshot.DeletedLines);
             lock (gate) lastSavedVersions[id] = version;
         }
         catch (Exception e)

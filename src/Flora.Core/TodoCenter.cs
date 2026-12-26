@@ -309,6 +309,7 @@ public static partial class TodoCenter
         var activeNoteEvByKey = new Dictionary<string, List<(Session Session, Evidence Evidence)>>(StringComparer.Ordinal);
         var archivedNoteEvByKey = new Dictionary<string, List<(Session Session, Evidence Evidence)>>(StringComparer.Ordinal);
         var archivedMetas = new List<Session>();
+        var activeSessionIds = new List<string>();
 
         foreach (var live in store.All)
         {
@@ -316,6 +317,7 @@ public static partial class TodoCenter
             if (meta == null) continue;
             var isArchived = store.IsArchived(live.Id);
             if (isArchived) archivedMetas.Add(meta);
+            else activeSessionIds.Add(live.Id);
             var keyIndex = isArchived ? archivedNoteEvByKey : activeNoteEvByKey;
 
             foreach (var ev in Evidence.From(meta, includeQuotes: false))
@@ -327,6 +329,31 @@ public static partial class TodoCenter
                     keyIndex[ev.Key] = bucket;
                 }
                 bucket.Add((meta, ev));
+            }
+        }
+
+        // Lazily index transcript Quote keys only if a legacy commitment lacks QuoteLineId
+        // and cannot be classified from notes metadata alone (keeps normal badge counts zero-copy).
+        HashSet<string>? activeQuoteKeys = null;
+        HashSet<string>? archivedQuoteKeys = null;
+        void EnsureQuoteKeys()
+        {
+            if (activeQuoteKeys != null) return;
+            activeQuoteKeys = new HashSet<string>(StringComparer.Ordinal);
+            archivedQuoteKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var sid in activeSessionIds)
+            {
+                var meta = store.SnapshotNotesMetadata(sid);
+                if (meta == null) continue;
+                foreach (var line in store.LinesOf(sid))
+                    if (!string.IsNullOrWhiteSpace(line.Src))
+                        activeQuoteKeys.Add(Evidence.Quote(meta, line).Key);
+            }
+            foreach (var archMeta in archivedMetas)
+            {
+                foreach (var line in store.LinesOf(archMeta.Id))
+                    if (!string.IsNullOrWhiteSpace(line.Src))
+                        archivedQuoteKeys.Add(Evidence.Quote(archMeta, line).Key);
             }
         }
 
@@ -353,7 +380,7 @@ public static partial class TodoCenter
             var cleanText = (action.Title ?? "").Trim();
             if (cleanText.Length == 0) continue;
 
-            if (!includeArchived && IsArchivedActionWithoutLinesCopy(action, store, activeNoteEvByKey, archivedNoteEvByKey, archivedMetas))
+            if (!includeArchived && IsArchivedActionWithoutLinesCopy(action, store, activeSessionIds, activeNoteEvByKey, archivedNoteEvByKey, archivedMetas, EnsureQuoteKeys, () => activeQuoteKeys, () => archivedQuoteKeys))
                 continue;
 
             if (action.State != ActionState.Done) pendingCommitments++;
@@ -506,9 +533,13 @@ public static partial class TodoCenter
     private static bool IsArchivedActionWithoutLinesCopy(
         LinkedAction action,
         SessionStore store,
+        List<string> activeSessionIds,
         Dictionary<string, List<(Session Session, Evidence Evidence)>> activeNoteEvByKey,
         Dictionary<string, List<(Session Session, Evidence Evidence)>> archivedNoteEvByKey,
-        List<Session> archivedMetas)
+        List<Session> archivedMetas,
+        Action ensureQuoteKeys,
+        Func<HashSet<string>?> getActiveQuoteKeys,
+        Func<HashSet<string>?> getArchivedQuoteKeys)
     {
         if (action.Sources.Length == 0) return false;
         var allArchivedByNoteKey = true;
@@ -528,12 +559,29 @@ public static partial class TodoCenter
             && !activeNoteEvByKey.ContainsKey(action.Sources[0])
             && !archivedNoteEvByKey.ContainsKey(action.Sources[0]))
         {
+            foreach (var sid in activeSessionIds)
+                if (store.TryGetLine(sid, action.QuoteLineId) != null)
+                    return false;
             foreach (var archMeta in archivedMetas)
-            {
-                var line = store.TryGetLine(archMeta.Id, action.QuoteLineId);
-                if (line != null && string.Equals(Evidence.Quote(archMeta, line).Key, action.Sources[0], StringComparison.Ordinal))
+                if (store.TryGetLine(archMeta.Id, action.QuoteLineId) != null)
                     return true;
+            return false;
+        }
+
+        // Legacy quote commitments without QuoteLineId: match CollectUnified's archived-source rule lazily.
+        if (archivedMetas.Count > 0 && string.IsNullOrEmpty(action.QuoteLineId))
+        {
+            ensureQuoteKeys();
+            var activeQuotes = getActiveQuoteKeys();
+            var archivedQuotes = getArchivedQuoteKeys();
+            foreach (var srcKey in action.Sources)
+            {
+                if (string.IsNullOrEmpty(srcKey)) return false;
+                var inActive = activeNoteEvByKey.ContainsKey(srcKey) || activeQuotes?.Contains(srcKey) == true;
+                var inArchived = archivedNoteEvByKey.ContainsKey(srcKey) || archivedQuotes?.Contains(srcKey) == true;
+                if (inActive || !inArchived) return false;
             }
+            return true;
         }
 
         return false;

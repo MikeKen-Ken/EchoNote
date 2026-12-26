@@ -419,6 +419,11 @@ public static class EchoCheck
         var a = Letters(heard);
         var b = Letters(played);
         if (a.Length == 0 || b.Length == 0) return 0;
+        return LcsLength(a, b) / (double)a.Length;
+    }
+
+    private static int LcsLength(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+    {
         var prev = new int[b.Length + 1];
         var cur = new int[b.Length + 1];
         for (var i = 1; i <= a.Length; i++)
@@ -427,15 +432,50 @@ public static class EchoCheck
                 cur[j] = a[i - 1] == b[j - 1] ? prev[j - 1] + 1 : Math.Max(prev[j], cur[j - 1]);
             (prev, cur) = (cur, prev);
         }
-        return prev[b.Length] / (double)a.Length;
+        return prev[b.Length];
+    }
+
+    /// Best LCS overlap ratio against any contiguous window of `played` sized near `heard`,
+    /// preventing short user replies from being swallowed as scattered subsequences of a long PC utterance.
+    private static double BestLocalWindowOverlap(string a, string b)
+    {
+        var winLen = Math.Clamp((int)Math.Ceiling(a.Length * 1.15), a.Length + 2, b.Length);
+        if (winLen >= b.Length)
+            return LcsLength(a, b) / (double)a.Length;
+
+        var step = Math.Max(1, a.Length / 8);
+        var best = 0;
+        var lastStart = b.Length - winLen;
+        for (var start = 0; start <= lastStart; start += step)
+        {
+            var hit = LcsLength(a, b.AsSpan(start, winLen));
+            if (hit > best) best = hit;
+            if (best == a.Length) return 1.0;
+        }
+        if (lastStart % step != 0)
+        {
+            var hit = LcsLength(a, b.AsSpan(lastStart, winLen));
+            if (hit > best) best = hit;
+        }
+        return best / (double)a.Length;
     }
 
     /// A short line (under 8 letters) has few words to match, and an echo of it is often misheard:
     /// it needs less. Measured: my own short lines over a video matched at most 33 %.
     public const double ShortThreshold = 0.4;
+    private const double LongPlayedThreshold = 0.75;
 
-    public static bool IsEcho(string heard, string played) =>
-        Overlap(heard, played) >= (Letters(heard).Length < 8 ? ShortThreshold : Threshold);
+    public static bool IsEcho(string heard, string played)
+    {
+        var a = Letters(heard);
+        var b = Letters(played);
+        if (a.Length == 0 || b.Length == 0) return false;
+        if (a.Length < 8)
+            return LcsLength(a, b) / (double)a.Length >= ShortThreshold;
+        if (b.Length > a.Length * 2)
+            return BestLocalWindowOverlap(a, b) >= LongPlayedThreshold;
+        return LcsLength(a, b) / (double)a.Length >= Threshold;
+    }
 
     /// Whether anything was playing at all (peak 20 ms loudness).
     public static bool Playing(float[] played)
