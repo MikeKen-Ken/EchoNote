@@ -592,6 +592,7 @@ public sealed class FloatingSubtitleOverlay
             var shell = new LinearLayout(appContext)
             {
                 Orientation = Orientation.Horizontal,
+                Clickable = true,
             };
             createdShell = shell;
             overlayBg = new GradientDrawable();
@@ -981,7 +982,7 @@ public sealed class FloatingSubtitleOverlay
         public bool OnTouch(View? v, MotionEvent? e)
         {
             if (e == null) return false;
-            switch (e.Action)
+            switch (e.ActionMasked)
             {
                 case MotionEventActions.Down:
                     dragging = false;
@@ -989,12 +990,13 @@ public sealed class FloatingSubtitleOverlay
                     startY = lp.Y;
                     touchX = e.RawX;
                     touchY = e.RawY;
-                    return false;
+                    // Consume ACTION_DOWN on non-button regions so Android continues delivering ACTION_MOVE/UP.
+                    return true;
                 case MotionEventActions.Move:
                     var dx = e.RawX - touchX;
                     var dy = e.RawY - touchY;
                     if (!dragging && (dx * dx + dy * dy) < touchSlopSq)
-                        return false;
+                        return true;
                     dragging = true;
                     var safe = getSafeBounds();
                     var viewW = view.Width > 0 ? view.Width : lp.Width;
@@ -1016,7 +1018,7 @@ public sealed class FloatingSubtitleOverlay
                     var wasDragging = dragging;
                     dragging = false;
                     if (wasDragging) onDragEnded(lp.X, lp.Y);
-                    return wasDragging;
+                    return true;
                 default:
                     return false;
             }

@@ -358,12 +358,14 @@
                                 </Border>
                                 <Border x:Name="AudioReplayBar" DockPanel.Dock="Bottom" Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" CornerRadius="0,0,8,8"
                                         Padding="16,8" IsVisible="False">
-                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
                                         <Button x:Name="AudioPlayBtn" Classes="primary" Content="▶" Padding="11,4" FontSize="12" VerticalAlignment="Center"
                                                 Click="AudioPlay_Click" ToolTip.Tip="{local:Loc 播放 / 暂停本场录音}"/>
                                         <TextBlock x:Name="AudioClockText" Grid.Column="1" Text="00:00 / 00:00" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="12,0"/>
                                         <Slider x:Name="AudioSlider" Grid.Column="2" Classes="light" Minimum="0" Maximum="100" VerticalAlignment="Center"/>
-                                        <Button Grid.Column="3" Classes="ghost" Content="{local:Loc 删除录音}" FontSize="11.5" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center"
+                                        <Button x:Name="AudioSpeedBtn" Grid.Column="3" Content="1x" FontSize="11.5" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                Click="AudioSpeed_Click" ToolTip.Tip="{local:Loc 切换播放倍速 (1x → 1.25x → 1.5x → 2x → 0.75x)}"/>
+                                        <Button Grid.Column="4" Classes="ghost" Content="{local:Loc 删除录音}" FontSize="11.5" Padding="8,3" Margin="8,0,0,0" VerticalAlignment="Center"
                                                 Click="AudioDelete_Click" ToolTip.Tip="{local:Loc 删除本场本地录音文件以释放空间}"/>
                                     </Grid>
                                 </Border>

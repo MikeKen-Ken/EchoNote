@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Flora</AssemblyName>
     <RootNamespace>Flora.Mac</RootNamespace>
-    <Version>0.6.21</Version>
+    <Version>3.9.1</Version>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <AvaloniaVersion>12.2.1</AvaloniaVersion>
   </PropertyGroup>

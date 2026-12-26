@@ -9,7 +9,7 @@
 # signing is asked again whenever the build changes.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-dotnet build "$root/tools/Flora.Cli" -v q --nologo >/dev/null
+dotnet build "$root/tools/Flora.Cli" -p:FloraPlatform=mac -v q --nologo >/dev/null
 out="$root/tools/Flora.Cli/bin/Debug/net8.0"
 app="$root/artifacts/mac-cli/Flora CLI.app"
 mkdir -p "$app/Contents/MacOS"

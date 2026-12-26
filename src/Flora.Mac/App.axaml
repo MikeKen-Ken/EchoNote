@@ -192,8 +192,8 @@
             <Setter Property="Foreground" Value="White"/>
         </Style>
         <Style Selector="Button.onair">
-            <Setter Property="Background" Value="{DynamicResource OnAir}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource OnAir}"/>
+            <Setter Property="Background" Value="{DynamicResource OnAirBtnBg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource OnAirBtnBg}"/>
             <Setter Property="Foreground" Value="White"/>
         </Style>
         <Style Selector="Button.onair:pointerover /template/ ContentPresenter#PART_ContentPresenter">

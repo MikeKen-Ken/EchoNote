@@ -57,6 +57,8 @@ public partial class RecordsWindow : Window
         searchTimer.Tick += (_, _) => { searchTimer.Stop(); RefreshList(); };
         listTimer.Tick += (_, _) => { listTimer.Stop(); RefreshList(); };
         audioTimer.Tick += (_, _) => RefreshAudioBar();
+        audioPlayer.PlaybackRate = (float)AppSettings.ClampPlaybackRate(model.Settings.AudioPlaybackRate);
+        UpdateAudioSpeedButton();
         audioPlayer.StateChanged += () => Dispatcher.UIThread.Post(RefreshAudioBar);
         UiText.Set(this, TitleProperty, () => L.F("{0} · 会议记录", Brand.Name));
         Icon = Icons.Window();
@@ -1026,8 +1028,39 @@ public partial class RecordsWindow : Window
         RefreshAudioBar();
     }
 
+    private static string FormatPlaybackRate(float rate) =>
+        MathF.Abs(rate - MathF.Round(rate)) < 0.01f
+            ? $"{MathF.Round(rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture)}x"
+            : $"{rate.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}x";
+
+    private void UpdateAudioSpeedButton()
+    {
+        if (AudioSpeedBtn == null) return;
+        var label = FormatPlaybackRate(audioPlayer.PlaybackRate);
+        if (!string.Equals(AudioSpeedBtn.Content as string, label, StringComparison.Ordinal))
+            AudioSpeedBtn.Content = label;
+    }
+
+    private void AudioSpeed_Click(object? sender, RoutedEventArgs e)
+    {
+        var speeds = MacAudioPlayer.SupportedSpeeds;
+        if (speeds.Length == 0) return;
+        var current = audioPlayer.PlaybackRate;
+        var idx = -1;
+        for (var i = 0; i < speeds.Length; i++)
+        {
+            if (Math.Abs(speeds[i] - current) < 0.02f) { idx = i; break; }
+        }
+        var next = idx >= 0 ? speeds[(idx + 1) % speeds.Length] : 1.0f;
+        audioPlayer.PlaybackRate = next;
+        model.Settings.AudioPlaybackRate = AppSettings.ClampPlaybackRate(next);
+        model.Settings.Save();
+        UpdateAudioSpeedButton();
+    }
+
     private void RefreshAudioBar()
     {
+        UpdateAudioSpeedButton();
         if (currentAudioPath == null || !audioPlayer.IsLoaded)
         {
             audioTimer.Stop();

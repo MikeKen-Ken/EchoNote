@@ -1044,6 +1044,7 @@ public sealed partial class SettingsWindow : Window
         if (editing == null) return;
         var info = ProviderPreset.Find(TagOf(presetBox));
         var oldInfo = editing.Info;
+        if (info.Id != oldInfo.Id && keyBox != null) keyBox.Text = "";
         var name = nameBox!.Text ?? "";
         if (name.Trim().Length == 0 || name.StartsWith(oldInfo.Name)) nameBox.Text = info.Name;
         if (info.BaseUrl.Length > 0 || oldInfo.Id != "custom") urlBox!.Text = info.BaseUrl;

@@ -565,23 +565,41 @@ public sealed class MeetingForegroundService : Service
             if (currentPhase == ServicePhase.StartingRecording)
             {
                 // Satisfy Android's 5s FGS start contract before transitioning through PostProcessing to Idle.
-                StartMicForeground(BuildRecordingNotification(TimeSpan.Zero, silenced: false));
-                AcquireWakeLock();
+                if (StartMicForeground(BuildRecordingNotification(TimeSpan.Zero, silenced: false)))
+                    AcquireWakeLock();
                 TransitionToPostProcessingOrFinish(myToken);
             }
             else if (currentPhase == ServicePhase.PostProcessing)
             {
-                StartPostProcessForeground(BuildPostProcessNotification());
+                var notice = BuildPostProcessNotification();
+                if (!StartPostProcessForeground(notice) && !isForeground)
+                    try { Notify(notice); } catch { }
             }
             else if (currentPhase == ServicePhase.BackgroundTask)
             {
-                StartPostProcessForeground(BuildBackgroundTaskNotification(activeTaskTitle ?? L.T("正在处理…"), -1));
+                var notice = BuildBackgroundTaskNotification(activeTaskTitle ?? L.T("正在处理…"), -1);
+                if (!StartPostProcessForeground(notice) && !isForeground)
+                    try { Notify(notice); } catch { }
             }
             return;
         }
 
         // Enter foreground immediately with microphone type to satisfy Android's 5s start budget.
-        StartMicForeground(BuildRecordingNotification(TimeSpan.Zero, silenced: false));
+        // On Android 14-16 background starts without microphone FGS eligibility, fail softly instead of crashing.
+        if (!StartMicForeground(BuildRecordingNotification(TimeSpan.Zero, silenced: false)))
+        {
+            lock (stateGate)
+            {
+                if (sessionToken == myToken && phase == ServicePhase.StartingRecording)
+                {
+                    phase = ServicePhase.Idle;
+                    stopRequestedBeforeStart = false;
+                }
+            }
+            Model.Say(L.T("无法打开麦克风：") + L.T("请在系统设置 › 应用 › 电池中允许后台运行"));
+            FinishAndStopSelf();
+            return;
+        }
         AcquireWakeLock();
 
         // Android AudioRecord streams continuous hardware-clocked PCM (including during silence), so
@@ -826,8 +844,16 @@ public sealed class MeetingForegroundService : Service
             return;
         }
 
-        StartPostProcessForeground(BuildPostProcessNotification());
-        AcquireWakeLock();
+        var postNotice = BuildPostProcessNotification();
+        if (StartPostProcessForeground(postNotice) || isForeground)
+        {
+            AcquireWakeLock();
+        }
+        else
+        {
+            // Keep post-processing alive with a regular notification fallback rather than crashing or holding WakeLock without FGS.
+            try { Notify(postNotice); } catch { }
+        }
         _ = WaitForPostProcessingAsync(myToken);
     }
 
@@ -898,7 +924,38 @@ public sealed class MeetingForegroundService : Service
 
         if (alreadyRecording) return;
 
-        StartPostProcessForeground(BuildBackgroundTaskNotification(initialTitle, -1));
+        if (!StartPostProcessForeground(BuildBackgroundTaskNotification(initialTitle, -1)) && !isForeground)
+        {
+            List<BackgroundJob> dropped = [];
+            var postProcessingOwned = false;
+            lock (stateGate)
+            {
+                if (phase == ServicePhase.PostProcessing)
+                {
+                    postProcessingOwned = true;
+                }
+                else if (phase == ServicePhase.BackgroundTask && activeJob == null)
+                {
+                    while (pendingJobs.Count > 0)
+                        dropped.Add(pendingJobs.Dequeue());
+                    phase = ServicePhase.Idle;
+                }
+            }
+            if (postProcessingOwned) return;
+            if (dropped.Count > 0)
+            {
+                foreach (var job in dropped)
+                {
+                    job.DisposeCts();
+                    job.InvokeOnCancelOnce();
+                }
+                Model.Say(L.T("请在系统设置 › 应用 › 电池中允许后台运行"));
+                FinishAndStopSelf();
+                return;
+            }
+            FinishAndStopSelf();
+            return;
+        }
         AcquireWakeLock();
 
         lock (stateGate)
@@ -998,7 +1055,33 @@ public sealed class MeetingForegroundService : Service
                 phase = ServicePhase.BackgroundTask;
             }
 
-            StartPostProcessForeground(BuildBackgroundTaskNotification(job.Title, -1));
+            var taskNotice = BuildBackgroundTaskNotification(job.Title, -1);
+            if (!StartPostProcessForeground(taskNotice))
+            {
+                if (!isForeground)
+                {
+                    List<BackgroundJob> remaining = [];
+                    lock (stateGate)
+                    {
+                        if (ReferenceEquals(activeJob, job)) activeJob = null;
+                        isDrainingJobs = false;
+                        while (pendingJobs.Count > 0)
+                            remaining.Add(pendingJobs.Dequeue());
+                        if (phase == ServicePhase.BackgroundTask)
+                            phase = ServicePhase.Idle;
+                    }
+                    job.RequestCancel();
+                    job.DisposeCts();
+                    foreach (var q in remaining)
+                    {
+                        q.DisposeCts();
+                        q.InvokeOnCancelOnce();
+                    }
+                    Model.Say(L.T("请在系统设置 › 应用 › 电池中允许后台运行"));
+                    break;
+                }
+                try { Notify(taskNotice); } catch { }
+            }
             AcquireWakeLock();
 
             long lastNotifyMs = 0;
@@ -1204,24 +1287,48 @@ public sealed class MeetingForegroundService : Service
         }
     }
 
-    private void StartMicForeground(Notification notification)
+    private static bool IsForegroundStartBlocked(Exception e) =>
+        e is Java.Lang.SecurityException
+        || e is Java.Lang.IllegalStateException
+        || (OperatingSystem.IsAndroidVersionAtLeast(31) && e is ForegroundServiceStartNotAllowedException)
+        || (OperatingSystem.IsAndroidVersionAtLeast(34) && e is InvalidForegroundServiceTypeException);
+
+    private bool StartMicForeground(Notification notification)
     {
-        if (OperatingSystem.IsAndroidVersionAtLeast(30))
-            StartForeground(NotificationId, notification, ForegroundService.TypeMicrophone);
-        else
-            StartForeground(NotificationId, notification);
-        isForeground = true;
+        try
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+                StartForeground(NotificationId, notification, ForegroundService.TypeMicrophone);
+            else
+                StartForeground(NotificationId, notification);
+            isForeground = true;
+            return true;
+        }
+        catch (Exception e) when (IsForegroundStartBlocked(e))
+        {
+            Log.Debug($"fgs: StartMicForeground blocked ({e.GetType().Name}: {e.Message})");
+            return false;
+        }
     }
 
-    private void StartPostProcessForeground(Notification notification)
+    private bool StartPostProcessForeground(Notification notification)
     {
-        if (OperatingSystem.IsAndroidVersionAtLeast(35))
-            StartForeground(NotificationId, notification, ForegroundService.TypeMediaProcessing);
-        else if (OperatingSystem.IsAndroidVersionAtLeast(29))
-            StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
-        else
-            StartForeground(NotificationId, notification);
-        isForeground = true;
+        try
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(35))
+                StartForeground(NotificationId, notification, ForegroundService.TypeMediaProcessing);
+            else if (OperatingSystem.IsAndroidVersionAtLeast(29))
+                StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
+            else
+                StartForeground(NotificationId, notification);
+            isForeground = true;
+            return true;
+        }
+        catch (Exception e) when (IsForegroundStartBlocked(e))
+        {
+            Log.Debug($"fgs: StartPostProcessForeground blocked ({e.GetType().Name}: {e.Message})");
+            return false;
+        }
     }
 
     private void AcquireWakeLock()

@@ -67,8 +67,10 @@ public sealed class MacAudioPlayer : IDisposable
     public void Play()
     {
         if (player == IntPtr.Zero) return;
-        // Played to the end: start again from the top.
-        if (PositionSeconds >= DurationSeconds - 0.15) MacNative.hy_player_seek(player, 0);
+        // Played to the end: start again from the top (scaled threshold avoids rewinding very short clips).
+        var dur = DurationSeconds;
+        var endThreshold = Math.Max(dur - 0.15, dur * 0.85);
+        if (dur > 0 && PositionSeconds >= endThreshold) MacNative.hy_player_seek(player, 0);
         MacNative.hy_player_play(player);
         StateChanged?.Invoke();
     }
