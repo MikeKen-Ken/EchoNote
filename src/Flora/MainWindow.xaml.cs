@@ -71,6 +71,9 @@ public partial class MainWindow : Window
     private string? lastLiveDetailSessionId;
     private long lastLiveDetailVersion = -1;
     private int lastLiveDetailLineCount = -1;
+    private string? lastSelectedDetailSessionId;
+    private long lastSelectedDetailVersion = -1;
+    private long lastSelectedDetailNotesVersion = -1;
     private (string Current, SpeakerDisplayMode DefaultMode, string Language)? speakerDisplayBoxKey;
     private (SpeakerDisplayMode DefaultMode, string Language)? speakerDisplayItemsKey;
     private string? templateBoxItemsKey;
@@ -610,31 +613,51 @@ public partial class MainWindow : Window
         ClearSearchBtn.Visibility = SearchBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (liveOnly && !treeDirty && treeGroups.Count > 0 && q.Length == 0 && treeQuery.Length == 0 &&
             treeScope == archiveScope && model.LiveSessionId is { } liveId &&
-            model.Store.All.Count == lastSessionCount && model.Store.Snapshot(liveId) is { } liveSession)
+            model.Store.All.Count == lastSessionCount && model.Store.GetSummary(liveId) is { } liveSummary)
         {
             var liveRow = treeGroups.SelectMany(g => g.Children).FirstOrDefault(r => r.Id == liveId);
             if (liveRow != null)
             {
                 var mark = Mark(liveId);
-                var stamp = liveSession.StartedAt.ToLocalTime();
-                liveRow.Title = (mark.Favorite ? "★ " : "") + "● " + DisplayTitle(liveSession);
-                liveRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(liveSession), liveSession.Lines.Count);
+                var stamp = liveSummary.StartedAt.ToLocalTime();
+                liveRow.Title = (mark.Favorite ? "★ " : "") + "● " + liveSummary.DisplayTitle;
+                liveRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(liveSummary.Duration), liveSummary.LineCount);
                 if (LibraryBody.Visibility != Visibility.Visible)
                 {
                     if (selected == liveId && !IsChat(selected)) detailDirty = true;
                     return;
                 }
-                // Gate RefreshList(liveOnly) so historical meetings are never re-rendered every second,
+                // Gate RefreshList(liveOnly) so historical meetings are only re-rendered when actually edited,
                 // and skip live detail refresh when neither EditVersion nor LineCount changed.
-                var liveSummary = model.Store.GetSummary(liveId);
-                if (selected == liveId && !IsChat(selected) && liveSummary != null &&
-                    (liveId != lastLiveDetailSessionId || liveSummary.EditVersion != lastLiveDetailVersion || liveSummary.LineCount != lastLiveDetailLineCount))
+                if (selected == liveId && !IsChat(selected))
                 {
-                    lastLiveDetailSessionId = liveId;
-                    lastLiveDetailVersion = liveSummary.EditVersion;
-                    lastLiveDetailLineCount = liveSummary.LineCount;
-                    ShowDetail(liveId);
+                    if (liveId != lastLiveDetailSessionId || liveSummary.EditVersion != lastLiveDetailVersion || liveSummary.LineCount != lastLiveDetailLineCount)
+                    {
+                        lastLiveDetailSessionId = liveId;
+                        lastLiveDetailVersion = liveSummary.EditVersion;
+                        lastLiveDetailLineCount = liveSummary.LineCount;
+                        ShowDetail(liveId);
+                    }
                 }
+                else if (selected != null && !IsChat(selected) && model.Store.GetSummary(selected) is { } selSummary)
+                {
+                    var changedSelected = selected != lastSelectedDetailSessionId || selSummary.EditVersion != lastSelectedDetailVersion;
+                    if (changedSelected)
+                    {
+                        var selNotesChanged = selected == lastSelectedDetailSessionId && selSummary.NotesVersion != lastSelectedDetailNotesVersion;
+                        var selRow = treeGroups.SelectMany(g => g.Children).FirstOrDefault(r => r.Id == selected);
+                        if (selRow != null)
+                        {
+                            var selMark = Mark(selected);
+                            var selStamp = selSummary.StartedAt.ToLocalTime();
+                            selRow.Title = (selMark.Favorite ? "★ " : "") + selSummary.DisplayTitle;
+                            selRow.Meta = L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", selStamp, Minutes(selSummary.Duration), selSummary.LineCount);
+                        }
+                        if (selNotesChanged) todoBadgeDirty = true;
+                        ShowDetail(selected);
+                    }
+                }
+                if (todoBadgeDirty) RefreshTodoBadge();
                 return;
             }
         }
@@ -673,9 +696,11 @@ public partial class MainWindow : Window
         ShowRow(row.Id);
     }
 
-    private static string Minutes(Session s)
+    private static string Minutes(Session s) => Minutes(s.Duration);
+
+    private static string Minutes(TimeSpan duration)
     {
-        var m = (int)Math.Round(s.Duration.TotalMinutes);
+        var m = (int)Math.Round(duration.TotalMinutes);
         return m < 1 ? L.T("不到 1 分钟") : L.F("{0} 分钟", m);
     }
 
@@ -706,6 +731,15 @@ public partial class MainWindow : Window
         if (chatId != null) LeaveChat();
         if (switched) LibraryError.Visibility = Visibility.Collapsed;
         selected = id;
+        lastSelectedDetailSessionId = id;
+        lastSelectedDetailVersion = model.Store.GetEditVersion(id);
+        lastSelectedDetailNotesVersion = model.Store.GetNotesRevision(id);
+        if (id == model.LiveSessionId)
+        {
+            lastLiveDetailSessionId = id;
+            lastLiveDetailVersion = lastSelectedDetailVersion;
+            lastLiveDetailLineCount = s.Lines.Count;
+        }
         RenderActions();
         Detail.Visibility = Visibility.Visible;
         EmptyText.Visibility = Visibility.Collapsed;
@@ -761,7 +795,13 @@ public partial class MainWindow : Window
         var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode,
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
             NotesCacheKey(s.Notes));
-        if (key == notesKey && NotesHost.Content != null) { QueueSearch(); return; }
+        if (key == notesKey && NotesHost.Content != null)
+        {
+            if (SearchBox.Text.Trim().Length > 0
+                || (InMeetingSearchBar.Visibility == Visibility.Visible && InMeetingSearchBox.Text.Trim().Length > 0))
+                QueueSearch();
+            return;
+        }
         notesKey = key;
         noteLocations.Clear();
         NotesHost.Content = BuildNotesContent(s, generating, notesErr, names, builtIn, displayMode);

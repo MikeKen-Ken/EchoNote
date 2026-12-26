@@ -102,8 +102,10 @@ public class WindowsUiFixesTests
         Assert.Contains("File.OpenRead(path)", main);
         Assert.Contains("bmp.StreamSource = fs;", main);
         Assert.Contains("liveOnly", main);
-        Assert.Contains("model.Store.Snapshot(liveId)", main);
-        Assert.Contains("if (selected == liveId && !IsChat(selected) && liveSummary != null &&", main);
+        Assert.Contains("model.Store.GetSummary(liveId)", main);
+        Assert.Contains("if (selected == liveId && !IsChat(selected))", main);
+        Assert.Contains("liveSummary.EditVersion != lastLiveDetailVersion", main);
+        Assert.Contains("lastSelectedDetailVersion", main);
 
         var conv = Read("MainWindow.Conversations.cs");
         Assert.Contains("cachedChatRows", conv);

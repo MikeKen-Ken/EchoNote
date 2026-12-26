@@ -27,6 +27,7 @@ public static class WindowsAudioArchive
                 MediaFoundationEncoder.EncodeToAac(reader, m4aPath, desiredBitRate: 48_000);
                 if (File.Exists(m4aPath) && new FileInfo(m4aPath).Length > 128)
                     return m4aPath;
+                try { if (File.Exists(m4aPath)) File.Delete(m4aPath); } catch { }
             }
             catch (Exception ex)
             {
@@ -65,6 +66,7 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
     private const float UnityRateTolerance = 0.001f;
 
     private readonly ISampleProvider source;
+    private readonly Func<double>? getSourceSeconds;
     private readonly int channels;
     private readonly int sampleRate;
     private readonly int hopFrames;
@@ -86,7 +88,18 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
     private double nominalPos;
     private float rate = 1.0f;
 
-    public TimeStretchSampleProvider(ISampleProvider source, float initialRate = 1.0f)
+    // Tracks source-time anchors keyed by cumulative output frames produced since Reset(),
+    // allowing LocalAudioPlayer to report heard audio time instead of decoder read-ahead time.
+    private long inputOriginFrame;
+    private long outputFramesProduced;
+    private readonly (long OutputFrame, double SourceSeconds)[] timeAnchors = new (long, double)[256];
+    private int anchorHead;
+    private int anchorCount;
+    private double anchorBaseSourceSec;
+    private double lastHopSourceStartSec;
+    private double lastHopSourceEndSec;
+
+    public TimeStretchSampleProvider(ISampleProvider source, float initialRate = 1.0f, Func<double>? getSourceSeconds = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (source.WaveFormat.Channels <= 0)
@@ -95,6 +108,7 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
             throw new ArgumentOutOfRangeException(nameof(source), "Sample rate must be positive.");
 
         this.source = source;
+        this.getSourceSeconds = getSourceSeconds;
         channels = source.WaveFormat.Channels;
         sampleRate = source.WaveFormat.SampleRate;
 
@@ -140,7 +154,21 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
 
     public void Reset()
     {
-        lock (gate) ResetCore();
+        lock (gate) ResetCore(anchorBaseSourceSec);
+    }
+
+    private double ReadSourceSecondsSafe(double fallback)
+    {
+        if (getSourceSeconds == null) return fallback;
+        try
+        {
+            var value = getSourceSeconds();
+            return double.IsFinite(value) ? Math.Max(0.0, value) : fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
     }
 
     /// Atomically executes `onResetLocked` (e.g. repositioning the underlying stream) and clears
@@ -151,11 +179,74 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
         lock (gate)
         {
             try { onResetLocked(); }
-            finally { ResetCore(); }
+            finally { ResetCore(ReadSourceSecondsSafe(0.0)); }
         }
     }
 
-    private void ResetCore()
+    public void ResetWith(Action onResetLocked, double newSourceSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(onResetLocked);
+        lock (gate)
+        {
+            try { onResetLocked(); }
+            finally { ResetCore(double.IsFinite(newSourceSeconds) ? Math.Max(0.0, newSourceSeconds) : 0.0); }
+        }
+    }
+
+    internal double LookupSourceSeconds(long renderedOutputFrames, double fallbackSeconds)
+    {
+        lock (gate)
+        {
+            if (renderedOutputFrames < 0 || anchorCount == 0) return fallbackSeconds;
+            var firstIdx = anchorHead;
+            var first = timeAnchors[firstIdx];
+            if (renderedOutputFrames <= first.OutputFrame)
+            {
+                if (first.OutputFrame <= 0) return first.SourceSeconds;
+                var frac = renderedOutputFrames / (double)first.OutputFrame;
+                return anchorBaseSourceSec + (first.SourceSeconds - anchorBaseSourceSec) * Math.Clamp(frac, 0.0, 1.0);
+            }
+
+            var prev = first;
+            for (var i = 1; i < anchorCount; i++)
+            {
+                var cur = timeAnchors[(anchorHead + i) % timeAnchors.Length];
+                if (renderedOutputFrames <= cur.OutputFrame)
+                {
+                    var span = cur.OutputFrame - prev.OutputFrame;
+                    if (span <= 0) return cur.SourceSeconds;
+                    var frac = (renderedOutputFrames - prev.OutputFrame) / (double)span;
+                    return prev.SourceSeconds + (cur.SourceSeconds - prev.SourceSeconds) * frac;
+                }
+                prev = cur;
+            }
+            return prev.SourceSeconds;
+        }
+    }
+
+    private void RecordTimeAnchor(long outFrameEnd, double sourceSeconds)
+    {
+        if (!double.IsFinite(sourceSeconds)) return;
+        if (sourceSeconds < 0) sourceSeconds = 0;
+        var lastIdx = (anchorHead + anchorCount - 1) % timeAnchors.Length;
+        if (anchorCount > 0 && outFrameEnd <= timeAnchors[lastIdx].OutputFrame)
+        {
+            timeAnchors[lastIdx] = (outFrameEnd, sourceSeconds);
+            return;
+        }
+        if (anchorCount < timeAnchors.Length)
+        {
+            timeAnchors[(anchorHead + anchorCount) % timeAnchors.Length] = (outFrameEnd, sourceSeconds);
+            anchorCount++;
+        }
+        else
+        {
+            timeAnchors[anchorHead] = (outFrameEnd, sourceSeconds);
+            anchorHead = (anchorHead + 1) % timeAnchors.Length;
+        }
+    }
+
+    private void ResetCore(double baseSourceSec)
     {
         inCount = 0;
         inEof = false;
@@ -163,6 +254,13 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
         outCount = 0;
         hasPrev = false;
         nominalPos = 0;
+        inputOriginFrame = (long)Math.Round(baseSourceSec * sampleRate);
+        outputFramesProduced = 0;
+        anchorHead = 0;
+        anchorCount = 0;
+        anchorBaseSourceSec = baseSourceSec;
+        lastHopSourceStartSec = baseSourceSec;
+        lastHopSourceEndSec = baseSourceSec;
         Array.Clear(overlapRaw);
         Array.Clear(prevNaturalMono);
     }
@@ -184,7 +282,17 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
                 if (outCount == 0 && !hasPrev && inCount == 0)
                 {
                     var direct = source.Read(buffer, offset, wanted);
-                    inEof = direct <= 0;
+                    if (direct <= 0)
+                    {
+                        inEof = true;
+                        return 0;
+                    }
+                    var directFrames = direct / channels;
+                    inputOriginFrame += directFrames;
+                    outputFramesProduced += directFrames;
+                    lastHopSourceStartSec = lastHopSourceEndSec;
+                    lastHopSourceEndSec = inputOriginFrame / (double)sampleRate;
+                    RecordTimeAnchor(outputFramesProduced, lastHopSourceEndSec);
                     return direct;
                 }
 
@@ -197,10 +305,20 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
                 if (outCount > 0)
                 {
                     var take = Math.Min(outCount, wanted - written);
+                    var beforeFrames = outCount / channels;
+                    var takeFrames = take / channels;
                     Array.Copy(outBuf, outPos, buffer, offset + written, take);
                     outPos += take;
                     outCount -= take;
                     written += take;
+                    outputFramesProduced += takeFrames;
+                    var hopTotalFrames = Math.Max(1, (outPos + outCount) / channels);
+                    var consumedFrames = Math.Clamp(outPos / channels, 0, hopTotalFrames);
+                    var anchorSec = outCount == 0
+                        ? lastHopSourceEndSec
+                        : lastHopSourceStartSec + (lastHopSourceEndSec - lastHopSourceStartSec) * (consumedFrames / (double)hopTotalFrames);
+                    _ = beforeFrames;
+                    RecordTimeAnchor(outputFramesProduced, anchorSec);
                     continue;
                 }
 
@@ -218,10 +336,13 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
         if (outCount > 0)
         {
             var take = Math.Min(outCount, wanted - written);
+            var takeFrames = take / channels;
             Array.Copy(outBuf, outPos, buffer, offset + written, take);
             outPos += take;
             outCount -= take;
             written += take;
+            outputFramesProduced += takeFrames;
+            if (outCount == 0) RecordTimeAnchor(outputFramesProduced, lastHopSourceEndSec);
             if (written >= wanted) return written;
         }
 
@@ -245,21 +366,50 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
                 }
                 outPos = 0;
                 outCount = hopFrames * channels;
+                lastHopSourceStartSec = lastHopSourceEndSec;
+                lastHopSourceEndSec = (inputOriginFrame + start + hopFrames) / (double)sampleRate;
                 DiscardInput(start + hopFrames);
+            }
+            else if (start < inCount)
+            {
+                // Drain remaining tail frames instead of truncating them when switching back to 1.0x at EOF.
+                var tailFrames = inCount - start;
+                for (var f = 0; f < hopFrames; f++)
+                {
+                    var wOut = hann[hopFrames + f];
+                    var wIn = hann[f];
+                    var outBase = f * channels;
+                    var hasSample = f < tailFrames;
+                    var inBase = (start + f) * channels;
+                    for (var c = 0; c < channels; c++)
+                    {
+                        var incoming = hasSample ? inBuf[inBase + c] : 0f;
+                        var s = overlapRaw[outBase + c] * wOut + incoming * wIn;
+                        outBuf[outBase + c] = float.IsFinite(s) ? s : 0f;
+                    }
+                }
+                outPos = 0;
+                outCount = hopFrames * channels;
+                lastHopSourceStartSec = lastHopSourceEndSec;
+                lastHopSourceEndSec = (inputOriginFrame + inCount) / (double)sampleRate;
+                DiscardInput(inCount);
             }
             else
             {
                 FadeOutOverlap();
-                inCount = 0;
+                DiscardInput(inCount);
             }
             hasPrev = false;
             nominalPos = 0;
 
             var take = Math.Min(outCount, wanted - written);
+            var takeFrames = take / channels;
             Array.Copy(outBuf, outPos, buffer, offset + written, take);
             outPos += take;
             outCount -= take;
             written += take;
+            outputFramesProduced += takeFrames;
+            if (outCount == 0) RecordTimeAnchor(outputFramesProduced, lastHopSourceEndSec);
             if (written >= wanted) return written;
         }
 
@@ -270,9 +420,13 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
             take -= take % channels;
             if (take > 0)
             {
+                var takeFrames = take / channels;
                 Array.Copy(inBuf, 0, buffer, offset + written, take);
-                DiscardInput(take / channels);
+                DiscardInput(takeFrames);
                 written += take;
+                outputFramesProduced += takeFrames;
+                lastHopSourceEndSec = inputOriginFrame / (double)sampleRate;
+                RecordTimeAnchor(outputFramesProduced, lastHopSourceEndSec);
             }
             if (written >= wanted) return written;
         }
@@ -281,7 +435,15 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
         {
             var read = source.Read(buffer, offset + written, wanted - written);
             if (read <= 0) inEof = true;
-            else written += read;
+            else
+            {
+                var readFrames = read / channels;
+                written += read;
+                inputOriginFrame += readFrames;
+                outputFramesProduced += readFrames;
+                lastHopSourceEndSec = inputOriginFrame / (double)sampleRate;
+                RecordTimeAnchor(outputFramesProduced, lastHopSourceEndSec);
+            }
         }
 
         return written;
@@ -303,6 +465,8 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
                     outBuf[i] = float.IsFinite(inBuf[i]) ? inBuf[i] : 0f;
                 outPos = 0;
                 outCount = samples;
+                lastHopSourceStartSec = lastHopSourceEndSec;
+                lastHopSourceEndSec = (inputOriginFrame + frames) / (double)sampleRate;
                 DiscardInput(frames);
                 return true;
             }
@@ -312,6 +476,8 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
                 outBuf[i] = float.IsFinite(inBuf[i]) ? inBuf[i] : 0f;
             outPos = 0;
             outCount = hopSamples;
+            lastHopSourceStartSec = lastHopSourceEndSec;
+            lastHopSourceEndSec = (inputOriginFrame + hopFrames) / (double)sampleRate;
 
             CaptureOverlapFrom(hopFrames);
             hasPrev = true;
@@ -328,10 +494,51 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
 
         if (target + winFrames > inCount)
         {
-            FadeOutOverlap();
-            hasPrev = false;
-            inCount = 0;
-            nominalPos = 0;
+            if (target >= inCount)
+            {
+                FadeOutOverlap();
+                hasPrev = false;
+                DiscardInput(inCount);
+                nominalPos = 0;
+                return true;
+            }
+
+            // Zero-padded tail drain: preserve all remaining [target, inCount) frames instead of dropping them.
+            var tailStart = target;
+            for (var f = 0; f < hopFrames; f++)
+            {
+                var wOut = hann[hopFrames + f];
+                var wIn = hann[f];
+                var outBase = f * channels;
+                var srcFrame = tailStart + f;
+                var inBase = srcFrame * channels;
+                var inBounds = srcFrame < inCount;
+                for (var c = 0; c < channels; c++)
+                {
+                    var incoming = inBounds ? inBuf[inBase + c] : 0f;
+                    var s = overlapRaw[outBase + c] * wOut + incoming * wIn;
+                    outBuf[outBase + c] = float.IsFinite(s) ? s : 0f;
+                }
+            }
+            outPos = 0;
+            outCount = hopFrames * channels;
+            var coveredEnd = Math.Min(inCount, tailStart + hopFrames);
+            lastHopSourceStartSec = lastHopSourceEndSec;
+            lastHopSourceEndSec = (inputOriginFrame + coveredEnd) / (double)sampleRate;
+
+            if (tailStart + hopFrames < inCount)
+            {
+                CaptureOverlapFrom(tailStart + hopFrames);
+                // Drain remaining tail frames 1:1 so slow rates (<1.0x) never rewind over already-consumed samples.
+                nominalPos = tailStart + hopFrames;
+                CompactInput();
+            }
+            else
+            {
+                hasPrev = false;
+                DiscardInput(inCount);
+                nominalPos = 0;
+            }
             return true;
         }
 
@@ -354,6 +561,8 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
         }
         outPos = 0;
         outCount = hopFrames * channels;
+        lastHopSourceStartSec = lastHopSourceEndSec;
+        lastHopSourceEndSec = (inputOriginFrame + bestPos + hopFrames) / (double)sampleRate;
 
         CaptureOverlapFrom(bestPos + hopFrames);
         nominalPos += hopFrames * (double)currentRate;
@@ -379,12 +588,24 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
 
     private void CaptureOverlapFrom(int startFrame)
     {
-        var srcOffset = startFrame * channels;
-        var count = hopFrames * channels;
-        for (var i = 0; i < count; i++)
+        for (var f = 0; f < hopFrames; f++)
         {
-            var s = inBuf[srcOffset + i];
-            overlapRaw[i] = float.IsFinite(s) ? s : 0f;
+            var srcFrame = startFrame + f;
+            var dstBase = f * channels;
+            if (srcFrame < inCount)
+            {
+                var srcBase = srcFrame * channels;
+                for (var c = 0; c < channels; c++)
+                {
+                    var s = inBuf[srcBase + c];
+                    overlapRaw[dstBase + c] = float.IsFinite(s) ? s : 0f;
+                }
+            }
+            else
+            {
+                for (var c = 0; c < channels; c++)
+                    overlapRaw[dstBase + c] = 0f;
+            }
         }
 
         if (channels == 1)
@@ -563,9 +784,11 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
         if (frames <= 0) return;
         if (frames >= inCount)
         {
+            inputOriginFrame += inCount;
             inCount = 0;
             return;
         }
+        inputOriginFrame += frames;
         var remaining = inCount - frames;
         Array.Copy(inBuf, frames * channels, inBuf, 0, remaining * channels);
         inCount = remaining;
@@ -584,14 +807,51 @@ public sealed class LocalAudioPlayer : IDisposable
     private TimeStretchSampleProvider? stretcher;
     private string? loadedPath;
     private float playbackRate = 1.0f;
+    private long seekOutBytesBaseline;
+    private double seekStartSourceSec;
 
     public event Action? StateChanged;
 
     public string? LoadedPath { get { lock (gate) return loadedPath; } }
     public bool IsLoaded { get { lock (gate) return reader != null; } }
     public bool IsPlaying { get { lock (gate) return output?.PlaybackState == PlaybackState.Playing; } }
-    public double PositionSeconds { get { lock (gate) return reader?.CurrentTime.TotalSeconds ?? 0; } }
+    public double PositionSeconds { get { lock (gate) return PositionSecondsLocked(); } }
     public double DurationSeconds { get { lock (gate) return reader?.TotalTime.TotalSeconds ?? 0; } }
+
+    private double PositionSecondsLocked()
+    {
+        if (reader == null) return 0;
+        var total = reader.TotalTime.TotalSeconds;
+        var decoded = reader.CurrentTime.TotalSeconds;
+        if (output == null) return Math.Clamp(decoded, 0, total);
+        if (output.PlaybackState == PlaybackState.Stopped)
+            return stretcher?.IsEndOfStream == true ? total : Math.Clamp(seekStartSourceSec > 0 && decoded == 0 ? seekStartSourceSec : decoded, 0, total);
+
+        if (stretcher != null && output.OutputWaveFormat.BlockAlign > 0)
+        {
+            try
+            {
+                var posBytes = output.GetPosition();
+                var deltaBytes = posBytes - seekOutBytesBaseline;
+                if (deltaBytes >= 0)
+                {
+                    var playedFrames = deltaBytes / output.OutputWaveFormat.BlockAlign;
+                    return Math.Clamp(stretcher.LookupSourceSeconds(playedFrames, seekStartSourceSec), 0, total);
+                }
+            }
+            catch { }
+        }
+        return Math.Clamp(decoded, 0, total);
+    }
+
+    internal static bool ShouldRewindOnPlay(bool isStopped, bool isEndOfStream, double logicalPositionSeconds, double decodedPositionSeconds, double totalSeconds)
+    {
+        if (totalSeconds <= 0) return false;
+        var margin = Math.Min(0.05, totalSeconds * 0.15);
+        if (isStopped && (isEndOfStream || decodedPositionSeconds >= totalSeconds - margin))
+            return true;
+        return logicalPositionSeconds >= totalSeconds - margin;
+    }
 
     public float PlaybackRate
     {
@@ -651,7 +911,8 @@ public sealed class LocalAudioPlayer : IDisposable
             lock (gate) initialRate = playbackRate;
 
             newReader = new AudioFileReader(path);
-            newStretcher = new TimeStretchSampleProvider(newReader, initialRate);
+            var localReader = newReader;
+            newStretcher = new TimeStretchSampleProvider(newReader, initialRate, () => localReader.CurrentTime.TotalSeconds);
             newOutput = new WaveOutEvent();
             var localOutput = newOutput;
             newOutput.PlaybackStopped += (_, _) =>
@@ -669,6 +930,8 @@ public sealed class LocalAudioPlayer : IDisposable
                 stretcher = newStretcher;
                 output = newOutput;
                 loadedPath = path;
+                seekOutBytesBaseline = 0;
+                seekStartSourceSec = 0;
                 newReader = null;
                 newStretcher = null;
                 newOutput = null;
@@ -703,6 +966,13 @@ public sealed class LocalAudioPlayer : IDisposable
             var targetReader = reader;
             var clamped = Math.Clamp(seconds, 0, Math.Max(0, targetReader.TotalTime.TotalSeconds - 0.05));
             var targetTime = TimeSpan.FromSeconds(clamped);
+            var curOutBytes = 0L;
+            if (output != null)
+            {
+                try { curOutBytes = output.GetPosition(); } catch { curOutBytes = 0; }
+            }
+            seekOutBytesBaseline = curOutBytes;
+            seekStartSourceSec = clamped;
             if (stretcher != null)
                 stretcher.ResetWith(() => targetReader.CurrentTime = targetTime);
             else
@@ -725,13 +995,32 @@ public sealed class LocalAudioPlayer : IDisposable
         {
             if (output == null || reader == null) return;
             var targetReader = reader;
-            if (targetReader.CurrentTime >= targetReader.TotalTime - TimeSpan.FromMilliseconds(50)
-                || (output.PlaybackState == PlaybackState.Stopped && stretcher?.IsEndOfStream == true))
+            var isStopped = output.PlaybackState == PlaybackState.Stopped;
+            var logicalPos = PositionSecondsLocked();
+            var shouldRewind = ShouldRewindOnPlay(
+                isStopped,
+                stretcher?.IsEndOfStream == true,
+                logicalPos,
+                targetReader.CurrentTime.TotalSeconds,
+                targetReader.TotalTime.TotalSeconds)
+                || (isStopped && targetReader.CurrentTime >= targetReader.TotalTime - TimeSpan.FromMilliseconds(50));
+            if (shouldRewind)
             {
+                seekOutBytesBaseline = 0;
+                seekStartSourceSec = 0;
                 if (stretcher != null)
                     stretcher.ResetWith(() => targetReader.CurrentTime = TimeSpan.Zero);
                 else
                     targetReader.CurrentTime = TimeSpan.Zero;
+            }
+            else if (isStopped)
+            {
+                // WaveOutEvent resets GetPosition() back to 0 when stopped; re-anchor baseline to current logical position.
+                seekOutBytesBaseline = 0;
+                seekStartSourceSec = logicalPos;
+                var targetTime = TimeSpan.FromSeconds(logicalPos);
+                if (stretcher != null)
+                    stretcher.ResetWith(() => targetReader.CurrentTime = targetTime);
             }
             output.Play();
             started = true;
@@ -768,6 +1057,8 @@ public sealed class LocalAudioPlayer : IDisposable
             output = null;
             stretcher = null;
             reader = null;
+            seekOutBytesBaseline = 0;
+            seekStartSourceSec = 0;
         }
         try { oldOutput?.Stop(); } catch { }
         try { oldOutput?.Dispose(); } catch { }

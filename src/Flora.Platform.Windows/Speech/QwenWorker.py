@@ -1,10 +1,14 @@
 """EchoNote private worker. Stdin carries 16 kHz mono float32 buffers, never file paths."""
 import base64
 import json
+import os
 import sys
 import warnings
 
-protocol = sys.stdout
+# Redirect OS-level fd=1 to stderr so native C/CUDA/MKL writes cannot corrupt the JSON protocol stream.
+_protocol_fd = os.dup(1)
+os.dup2(2, 1)
+protocol = os.fdopen(_protocol_fd, "w", encoding="utf-8", buffering=1)
 sys.stdout = sys.stderr
 warnings.filterwarnings("ignore")
 
