@@ -19,6 +19,8 @@ public sealed class InboxAutomation
     public bool Notify { get { lock (gate) return state.Notify; } }
     public bool Voices { get { lock (gate) return state.Voices; } }
     public string? Target { get { lock (gate) return state.Target; } }
+    /// Fallback template ID used when an inbox session does not carry an explicit TemplateId.
+    public string? DefaultTemplateId { get; set; }
     public bool InvalidFile { get; private set; }
 
     public InboxAutomation(string folder)
@@ -104,8 +106,25 @@ public sealed class InboxAutomation
         }
     }
 
+    internal static NoteTemplate ResolveTemplate(string? sessionTemplateId, string? fallbackTemplateId = null,
+        IEnumerable<NoteTemplate>? customTemplates = null)
+    {
+        var id = !string.IsNullOrWhiteSpace(sessionTemplateId) ? sessionTemplateId.Trim()
+            : !string.IsNullOrWhiteSpace(fallbackTemplateId) ? fallbackTemplateId.Trim()
+            : null;
+        if (string.IsNullOrEmpty(id)) return NoteTemplates.BuiltIn[0];
+        var builtIn = NoteTemplates.BuiltIn.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.Ordinal));
+        if (builtIn != null) return builtIn;
+        var mine = customTemplates ?? NoteTemplates.LoadMine();
+        return NoteTemplates.Find(id, mine);
+    }
+
+    public Task<bool> RunNextAsync(SessionStore store, AiClient ai, Func<string, bool> available,
+        Func<string> language, CancellationToken stop) =>
+        RunNextAsync(store, ai, available, language, stop, resolveTemplate: null);
+
     public async Task<bool> RunNextAsync(SessionStore store, AiClient ai, Func<string, bool> available,
-        Func<string> language, CancellationToken stop)
+        Func<string> language, CancellationToken stop, Func<string?, NoteTemplate>? resolveTemplate)
     {
         Pending job;
         string approved;
@@ -138,14 +157,18 @@ public sealed class InboxAutomation
             if (s.EndedAt == null || s.Lines.Count == 0 || Digest(s) != job.Digest || !ai.Usable ||
                 AiClient.TargetId(ai.Current) != approved) return true;
             var lang = language();
+            var template = resolveTemplate != null
+                ? (resolveTemplate(s.TemplateId) ?? NoteTemplates.BuiltIn[0])
+                : ResolveTemplate(s.TemplateId, DefaultTemplateId);
             // No voice names, personal scratchpad, screenshots, file names or glossary.
-            var notes = await NotesBatch.Generate(s.Lines, lang, null, NoteTemplates.BuiltIn[0], s.StartedAt,
+            var notes = await NotesBatch.Generate(s.Lines, lang, null, template, s.StartedAt,
                 prompt =>
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!available(job.Id)) throw new OperationCanceledException();
                     return ai.Chat(prompt, $"Update the notes. Write them in {lang}.", AiClient.Priority.Notes,
-                        json: true, timeout: TimeSpan.FromSeconds(180), ct: ct, approvedTarget: approved);
+                        json: true, timeout: TimeSpan.FromSeconds(180), ct: ct, approvedTarget: approved,
+                        reasoning: AiClient.ReasoningHint.Medium);
                 }).ConfigureAwait(false);
             notes.Final = true;
             notes.UpdatedAt = DateTime.UtcNow;

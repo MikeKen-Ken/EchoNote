@@ -888,9 +888,10 @@ public sealed class ListenEngine : IDisposable
         var watch = Stopwatch.StartNew();
         var whole = predecoded ?? recognizer.Recognize(samples);
         IReadOnlyList<int> points = [];
-        // For autoregressive ASR without word timestamps, re-decoding sub-splits multiplies latency
-        // (and makes 2 s fragments misdetect languages); speaker tagging per utterance and post-meeting redo still apply.
-        if (Turns != null && recognizer.CanDecodeSubsegments && samples.Length >= 2 * TurnFinder.MinSentence * rate)
+        // For autoregressive ASR without word timestamps, or remote HTTP ASR, re-decoding sub-splits
+        // multiplies latency and cloud billing (and makes 2 s fragments misdetect languages);
+        // speaker tagging per utterance and post-meeting redo still apply.
+        if (Turns != null && !recognizer.IsRemote && recognizer.CanDecodeSubsegments && samples.Length >= 2 * TurnFinder.MinSentence * rate)
         {
             try { points = Turns(samples, whole); }
             catch (Exception e) { Log.Debug($"listen: turn split failed {e.Message}"); }
@@ -928,6 +929,9 @@ public sealed class ListenEngine : IDisposable
         }
         return said;
     }
+
+    internal bool FinishForTest(float[] samples, Recognized? predecoded = null) =>
+        Finish(new Channel(0, null!), samples, 0, cut: false, predecoded: predecoded);
 
     public void Dispose()
     {

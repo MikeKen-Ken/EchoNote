@@ -10,8 +10,11 @@ public sealed class TranslationService(AiClient ai)
 
     internal const int MaxCacheEntries = 256;
     internal const int MaxCacheTextLength = 240;
+    internal const double DraftReuseCoverageThreshold = 0.85;
+    private const int MaxRecentDrafts = 64;
 
     private readonly record struct CacheKey(string From, string To, string Mode, string Text);
+    private sealed record DraftRecord(string Source, string Target, string Text, string Translation, bool ViaAi, long AtMs);
 
     public Func<IReadOnlyList<string>> Glossary = () => [];
     /// The user's glossary: its spellings and fixed translations win over the translator's.
@@ -26,6 +29,7 @@ public sealed class TranslationService(AiClient ai)
     private readonly object cacheGate = new();
     private readonly Dictionary<CacheKey, LinkedListNode<(CacheKey Key, string Value)>> cacheMap = new();
     private readonly LinkedList<(CacheKey Key, string Value)> cacheOrder = new();
+    private readonly LinkedList<DraftRecord> recentDrafts = new();
 
     internal int CacheCount { get { lock (cacheGate) return cacheMap.Count; } }
 
@@ -35,7 +39,129 @@ public sealed class TranslationService(AiClient ai)
         {
             cacheMap.Clear();
             cacheOrder.Clear();
+            recentDrafts.Clear();
         }
+    }
+
+    private void RecordDraft(string source, string target, string text, string translation, bool viaAi)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(translation)) return;
+        lock (cacheGate)
+        {
+            recentDrafts.AddFirst(new DraftRecord(source, target, text.Trim(), translation.Trim(), viaAi, Environment.TickCount64));
+            while (recentDrafts.Count > MaxRecentDrafts) recentDrafts.RemoveLast();
+        }
+    }
+
+    internal bool TryReuseHighCoverageDraft(string text, string source, string target, string? shown,
+        IReadOnlyList<string> termHints, IReadOnlyList<string> glossaryNames, out string reused)
+    {
+        reused = "";
+        if (string.IsNullOrWhiteSpace(shown) || string.IsNullOrWhiteSpace(text)) return false;
+        var cleanShown = shown.Trim();
+        var cleanText = TrimEdgePunctuation(text);
+        if (cleanText.Length == 0) return false;
+        if (!LooksTranslated(cleanText, cleanShown, target)) return false;
+
+        // Never skip AI refinement when an explicit user glossary term in this line has a fixed
+        // translation that the draft did not apply.
+        if (Terms != null)
+        {
+            foreach (var term in Terms.In(text))
+            {
+                if (term.TranslationFor(target) is { Length: > 0 } fixedTr
+                    && !cleanShown.Contains(fixedTr, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
+
+        List<DraftRecord> snapshot;
+        var now = Environment.TickCount64;
+        lock (cacheGate)
+        {
+            snapshot = new List<DraftRecord>(recentDrafts.Count);
+            foreach (var d in recentDrafts)
+            {
+                if (now - d.AtMs > 120_000) continue;
+                if (string.Equals(d.Source, source, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(d.Target, target, StringComparison.OrdinalIgnoreCase))
+                    snapshot.Add(d);
+            }
+        }
+        if (snapshot.Count == 0) return false;
+
+        var needsAiGlossary = termHints.Count > 0 || HasMatchingGlossaryTerm(text, glossaryNames);
+
+        // 1. Direct draft match or prefix coverage >= 85% (e.g., draft already covered nearly the whole sentence).
+        foreach (var d in snapshot)
+        {
+            if (needsAiGlossary && !d.ViaAi) continue;
+            var draftNorm = TrimEdgePunctuation(d.Text);
+            if (draftNorm.Length == 0) continue;
+            var matchesShown = string.Equals(cleanShown, d.Translation, StringComparison.Ordinal)
+                || cleanShown.StartsWith(d.Translation, StringComparison.Ordinal);
+            if (!matchesShown) continue;
+
+            var covered = CoveredLength(cleanText, draftNorm);
+            if (covered / (double)cleanText.Length >= DraftReuseCoverageThreshold)
+            {
+                reused = cleanShown;
+                return true;
+            }
+
+            // 2. Prefix draft + tail draft (AddMissing) combined into `shown`.
+            if (covered > 0 && cleanShown.Length > d.Translation.Length)
+            {
+                var tailShown = cleanShown[d.Translation.Length..].Trim();
+                var remainingSrc = cleanText[Math.Min(covered, cleanText.Length)..].Trim();
+                foreach (var tail in snapshot)
+                {
+                    if (needsAiGlossary && !tail.ViaAi) continue;
+                    if (!string.Equals(tailShown, tail.Translation, StringComparison.Ordinal)) continue;
+                    var tailNorm = TrimEdgePunctuation(tail.Text);
+                    if (tailNorm.Length == 0) continue;
+                    if (remainingSrc.Contains(tailNorm, StringComparison.OrdinalIgnoreCase)
+                        || tailNorm.Contains(remainingSrc, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var totalCovered = Math.Min(cleanText.Length, covered + tailNorm.Length);
+                        if (totalCovered / (double)cleanText.Length >= DraftReuseCoverageThreshold)
+                        {
+                            reused = cleanShown;
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static string TrimEdgePunctuation(string s) =>
+        s.Trim().TrimEnd('.', '。', '!', '！', '?', '？', ',', '，', ';', '；', '…', ' ');
+
+    private static int CoveredLength(string full, string prefix)
+    {
+        if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return prefix.Length;
+        if (prefix.StartsWith(full, StringComparison.OrdinalIgnoreCase)) return full.Length;
+        var max = Math.Min(full.Length, prefix.Length);
+        var matched = 0;
+        while (matched < max && char.ToLowerInvariant(full[matched]) == char.ToLowerInvariant(prefix[matched]))
+            matched++;
+        return matched >= (int)(prefix.Length * 0.9) ? matched : 0;
+    }
+
+    private static bool HasMatchingGlossaryTerm(string text, IReadOnlyList<string> glossaryNames)
+    {
+        for (var i = 0; i < glossaryNames.Count; i++)
+        {
+            var entry = glossaryNames[i];
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            var paren = entry.IndexOf(" (", StringComparison.Ordinal);
+            var term = (paren > 0 ? entry[..paren] : entry).Trim();
+            if (term.Length > 0 && text.Contains(term, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private bool TryGetCached(CacheKey key, out string value)
@@ -133,6 +259,12 @@ public sealed class TranslationService(AiClient ai)
             // Snapshot glossary & term hints once so cache lookup and ViaAi prompt see identical data (no TOCTOU).
             var glossaryNames = SnapshotStrings(Glossary());
             var termHints = SnapshotStrings(Terms?.Hints(text, target));
+            if (kind == Kind.Sentence && !string.IsNullOrEmpty(shown)
+                && TryReuseHighCoverageDraft(text, source, target, shown, termHints, glossaryNames, out var reusedDraft))
+            {
+                Log.Debug($"translate reused high-coverage draft kind={kind}");
+                return reusedDraft;
+            }
             var aiCacheable = cacheable && string.IsNullOrEmpty(shown);
             CacheKey aiKey = default;
             if (aiCacheable)
@@ -140,22 +272,36 @@ public sealed class TranslationService(AiClient ai)
                 var glossaryHash = ContentHash(glossaryNames);
                 var hintsHash = ContentHash(termHints);
                 aiKey = new CacheKey(source, target, $"{kind}:ai:{machineMode}:{AiTargetKey()}:g{glossaryHash}:h{hintsHash}", text);
-                if (TryGetCached(aiKey, out var cachedAi)) return cachedAi;
+                if (TryGetCached(aiKey, out var cachedAi))
+                {
+                    if (kind == Kind.Draft) RecordDraft(source, target, text, cachedAi, viaAi: true);
+                    return cachedAi;
+                }
             }
             var started = DateTime.Now;
             var out1 = await ViaAi(text, source, target, kind, glossaryNames, termHints, shown, ct);
             if (out1 != null)
             {
                 if (aiCacheable) PutCache(aiKey, out1);
+                if (kind == Kind.Draft) RecordDraft(source, target, text, out1, viaAi: true);
                 Log.Debug($"translate via=ai kind={kind} {(int)(DateTime.Now - started).TotalMilliseconds} ms");
                 return out1;
             }
+        }
+        else if (kind == Kind.Sentence && !string.IsNullOrEmpty(shown)
+            && TryReuseHighCoverageDraft(text, source, target, shown, [], [], out var reusedMtDraft))
+        {
+            return reusedMtDraft;
         }
         // Machine translators take no instructions: terms with a fixed translation go in already translated.
         var forMachine = Terms?.Pretranslate(text, target) ?? text;
         var mtCacheable = cacheable && forMachine.Length <= MaxCacheTextLength;
         var mtKey = mtCacheable ? new CacheKey(source, target, $"{kind}:mt:{machineMode}", forMachine) : default;
-        if (mtCacheable && TryGetCached(mtKey, out var cachedMt)) return cachedMt;
+        if (mtCacheable && TryGetCached(mtKey, out var cachedMt))
+        {
+            if (kind == Kind.Draft) RecordDraft(source, target, text, cachedMt, viaAi: false);
+            return cachedMt;
+        }
 
         var tried = false;
         foreach (var e in Engines(machineMode))
@@ -178,6 +324,7 @@ public sealed class TranslationService(AiClient ai)
                     limitedSaid = false;
                 }
                 if (mtCacheable) PutCache(mtKey, out2);
+                if (kind == Kind.Draft) RecordDraft(source, target, text, out2, viaAi: false);
                 return out2;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -227,7 +374,8 @@ public sealed class TranslationService(AiClient ai)
         try
         {
             var reply = await ai.Chat(prompt, "Translate.", kind == Kind.Speak ? AiClient.Priority.Speak : AiClient.Priority.Translate,
-                timeout: TimeSpan.FromSeconds(kind switch { Kind.Speak => 10, Kind.Draft => 4, _ => 6 }), ct: ct);
+                timeout: TimeSpan.FromSeconds(kind switch { Kind.Speak => 10, Kind.Draft => 4, _ => 6 }), ct: ct,
+                reasoning: AiClient.ReasoningHint.Low);
             return reply.Length == 0 ? null : reply;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Flora;
@@ -292,6 +293,18 @@ public sealed class Glossary
     /// The terms active for this template (all of them, enabled).
     public List<GlossaryTerm> ActiveTerms(string? template) { lock (gate) return terms.Where(t => Active(t, template)).Select(t => t.Clone()).ToList(); }
 
+    /// Up to `maxCount` active term spellings for ASR prompt biasing (e.g. OpenAI/Whisper `prompt`).
+    public List<string> ActivePromptTerms(string? template = null, int maxCount = 40)
+    {
+        var effectiveTemplate = template ?? CurrentTemplate();
+        lock (gate)
+            return terms.Where(t => Active(t, effectiveTemplate) && !string.IsNullOrWhiteSpace(t.Text))
+                .Select(t => t.Text.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(Math.Max(0, maxCount))
+                .ToList();
+    }
+
     /// The active terms that occur in `text` (by their spelling), longest first.
     public List<GlossaryTerm> In(string text) => In(text, CurrentTemplate());
 
@@ -344,8 +357,13 @@ public sealed class Glossary
 
     private static string Replace(string text, string from, string to)
     {
-        if (TermFixer.IsLatin(from))
-            return Regex.Replace(text, @"(?<![A-Za-z0-9])" + Regex.Escape(from) + @"(?![A-Za-z0-9])", to.Replace("$", "$$"), RegexOptions.IgnoreCase);
+        if (from.Length == 0) return text;
+        if (TermFixer.HasAsciiLetter(from))
+        {
+            var leftBound = char.IsAsciiLetterOrDigit(from[0]) ? @"(?<![A-Za-z0-9])" : "";
+            var rightBound = char.IsAsciiLetterOrDigit(from[^1]) ? @"(?![A-Za-z0-9])" : "";
+            return Regex.Replace(text, leftBound + Regex.Escape(from) + rightBound, to.Replace("$", "$$"), RegexOptions.IgnoreCase);
+        }
         return text.Replace(from, to);
     }
 
@@ -415,17 +433,102 @@ public sealed record TermFix(string From, string To, int At);
 /// speakers and recognizers blur Mandarin (z/zh, c/ch, s/sh, n/l, -n/-ng).
 public sealed class TermFixer
 {
-    private sealed record Rule(string From, string To, bool Latin);
+    private sealed record Rule(string From, string To, bool CaseInsensitive, bool LeftAsciiBoundary, bool RightAsciiBoundary);
+    private sealed record FlexRule(string Compact, string To, bool LeftAsciiBoundary, bool RightAsciiBoundary);
+    private sealed record MixedAlikeRule(string AsciiPrefix, string HanSuffix, Pinyin.CharSound[] Sounds, bool Loose, string To, bool LeftAsciiBoundary);
+
+    /// Built-in Chinese ASR transliterations for common English tech terms. Only activated when the
+    /// user has enabled that exact English term (and ExactOnly == false) in their Glossary.
+    private static readonly Dictionary<string, string[]> BuiltInTransliterations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Kubernetes"] = ["库伯内蒂斯", "库伯尼蒂斯", "库博内蒂斯", "酷伯奈提斯"],
+        ["Redis"] = ["瑞迪斯", "雷迪斯", "莱迪斯"],
+        ["Docker"] = ["道克尔", "多克尔"],
+        ["Python"] = ["派森", "帕森"],
+        ["Nginx"] = ["恩金克斯"],
+        ["Kafka"] = ["卡夫卡"],
+        ["GitHub"] = ["吉特哈布", "给特哈布"],
+        ["Claude"] = ["克劳德"],
+        ["Whisper"] = ["维斯珀"],
+        ["Prometheus"] = ["普罗米修斯"],
+        ["Grafana"] = ["格拉法纳"],
+        ["Linux"] = ["利纳克斯", "林纳克斯"],
+        ["TypeScript"] = ["泰普斯克里普特"],
+        ["PostgreSQL"] = ["波斯特格雷"],
+        ["MySQL"] = ["迈斯克尔"],
+        ["CUDA"] = ["库达"],
+        ["RAG"] = ["拉格"],
+    };
+
     private readonly Dictionary<char, List<Rule>> exactByFirst;   // each bucket longest first
+    private readonly Dictionary<char, List<FlexRule>> flexByFirst; // space/hyphen-tolerant ASCII & mixed rules
     private readonly List<(string Text, Pinyin.CharSound[] Sounds, bool Loose)> alike;   // longest first
+    private readonly List<MixedAlikeRule> mixedAlike;
+    private readonly List<string> latinSuspectTerms;
 
     public TermFixer(IEnumerable<GlossaryTerm> terms)
     {
         var on = terms.Where(t => t.Enabled && t.Text.Trim().Length > 0).ToList();
-        var exact = on.SelectMany(t => t.Misheard.Where(m => m.Length > 0 && m != t.Text).Select(m => new Rule(m, t.Text, IsLatin(m)))
-                    // A Latin term in another case ("kubernetes", "KUBERNETES") is still that term.
-                    .Concat(IsLatin(t.Text) ? [new Rule(t.Text, t.Text, true)] : []))
-            .OrderByDescending(r => r.From.Length).ToList();
+        var exact = new List<Rule>();
+        var flex = new List<FlexRule>();
+        mixedAlike = [];
+        latinSuspectTerms = [];
+
+        static Rule MakeRule(string from, string to)
+        {
+            var hasAscii = HasAsciiLetter(from);
+            var leftAscii = hasAscii && char.IsAsciiLetterOrDigit(from[0]);
+            var rightAscii = hasAscii && char.IsAsciiLetterOrDigit(from[^1]);
+            return new Rule(from, to, hasAscii, leftAscii, rightAscii);
+        }
+
+        foreach (var t in on)
+        {
+            foreach (var m in t.Misheard.Where(m => m.Length > 0 && m != t.Text))
+                exact.Add(MakeRule(m, t.Text));
+
+            var hasAscii = HasAsciiLetter(t.Text);
+            if (hasAscii)
+            {
+                // Both pure Latin ("Kubernetes", "API") and mixed CJK+Latin ("AI参谋", "K8s集群", "MCP协议")
+                // normalize ASCII case cleanly while keeping whole-word boundaries on ASCII edges.
+                exact.Add(MakeRule(t.Text, t.Text));
+
+                // Space/hyphen-tolerant matching for mixed CJK+Latin ("ai 参谋" -> "AI参谋") and multi-segment
+                // Latin terms ("git hub" -> "GitHub", "fast api" -> "FastAPI", "spring-boot" -> "Spring Boot").
+                var compact = CompactForFlex(t.Text);
+                if (compact.Length >= 2 && (HasBoundarySplit(t.Text) || compact.Length != t.Text.Length))
+                {
+                    flex.Add(new FlexRule(
+                        compact,
+                        t.Text,
+                        char.IsAsciiLetterOrDigit(t.Text[0]),
+                        char.IsAsciiLetterOrDigit(t.Text[^1])));
+                }
+
+                // Mixed term pinyin-alike matching on the Han suffix (e.g. "k8s集裙" -> "K8s集群", "mcp 协义" -> "MCP协议").
+                if (!t.ExactOnly && TrySplitAsciiPrefixHanSuffix(t.Text, out var asciiPart, out var hanPart) && hanPart.Length >= 2)
+                {
+                    var hanSounds = hanPart.Select(Pinyin.SoundOf).ToArray();
+                    if (hanSounds.All(s => s.Exact.Length > 0))
+                    {
+                        mixedAlike.Add(new MixedAlikeRule(
+                            asciiPart, hanPart, hanSounds, hanPart.Length >= 3, t.Text, char.IsAsciiLetterOrDigit(asciiPart[0])));
+                    }
+                }
+
+                if (!t.ExactOnly && IsLatin(t.Text) && t.Text.Length >= 5 && t.Text.All(char.IsAsciiLetter))
+                    latinSuspectTerms.Add(t.Text);
+            }
+
+            if (!t.ExactOnly && BuiltInTransliterations.TryGetValue(t.Text, out var translits))
+            {
+                foreach (var tr in translits)
+                    exact.Add(new Rule(tr, t.Text, CaseInsensitive: false, LeftAsciiBoundary: false, RightAsciiBoundary: false));
+            }
+        }
+
+        exact = exact.OrderByDescending(r => r.From.Length).ToList();
         exactByFirst = new Dictionary<char, List<Rule>>();
         foreach (var r in exact)
         {
@@ -433,14 +536,44 @@ public sealed class TermFixer
             if (!exactByFirst.TryGetValue(key, out var bucket)) exactByFirst[key] = bucket = [];
             bucket.Add(r);
         }
-        alike = on.Where(t => !t.ExactOnly && t.Text.Length >= 2 && t.Text.All(Pinyin.IsHan))
+
+        flex = flex.OrderByDescending(r => r.Compact.Length).ToList();
+        flexByFirst = new Dictionary<char, List<FlexRule>>();
+        foreach (var r in flex)
+        {
+            var key = char.ToUpperInvariant(r.Compact[0]);
+            if (!flexByFirst.TryGetValue(key, out var bucket)) flexByFirst[key] = bucket = [];
+            bucket.Add(r);
+        }
+
+        var alikeList = on.Where(t => !t.ExactOnly && t.Text.Length >= 2 && t.Text.All(Pinyin.IsHan))
             .Select(t => (t.Text, t.Text.Select(Pinyin.SoundOf).ToArray(), t.Text.Length >= 3))
             .Where(x => x.Item2.All(s => s.Exact.Length > 0))
-            .OrderByDescending(x => x.Text.Length).ToList();
-        spellings = on.Select(t => t.Text).ToHashSet(StringComparer.Ordinal);
+            .ToList();
+        // Also allow pinyin-alike variants of active English transliterations (e.g. "库博内迪斯" -> "Kubernetes").
+        foreach (var t in on.Where(t => !t.ExactOnly))
+        {
+            if (!BuiltInTransliterations.TryGetValue(t.Text, out var translits)) continue;
+            foreach (var tr in translits.Where(x => x.Length >= 3 && x.All(Pinyin.IsHan)))
+            {
+                var trSounds = tr.Select(Pinyin.SoundOf).ToArray();
+                if (trSounds.All(s => s.Exact.Length > 0))
+                    alikeList.Add((t.Text, trSounds, true));
+            }
+        }
+        alike = alikeList.OrderByDescending(x => x.Item2.Length).ThenByDescending(x => x.Text.Length).ToList();
+        mixedAlike = mixedAlike.OrderByDescending(x => x.To.Length).ToList();
+        spellings = on.Select(t => t.Text).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private readonly HashSet<string> spellings;
+
+    public static bool HasAsciiLetter(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+            if (char.IsAsciiLetter(s[i])) return true;
+        return false;
+    }
 
     public static bool IsLatin(string s)
     {
@@ -452,6 +585,50 @@ public sealed class TermFixer
             if (char.IsAsciiLetter(c)) hasAscii = true;
         }
         return hasAscii;
+    }
+
+    private static string CompactForFlex(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c is ' ' or '\t' or '-' or '_') continue;
+            sb.Append(char.ToUpperInvariant(c));
+        }
+        return sb.ToString();
+    }
+
+    private static bool HasBoundarySplit(string s)
+    {
+        for (var i = 1; i < s.Length; i++)
+        {
+            var prev = s[i - 1];
+            var cur = s[i];
+            if (prev is ' ' or '-' or '_') return true;
+            if (Pinyin.IsHan(prev) != Pinyin.IsHan(cur)) return true;
+            if (char.IsAsciiLetterLower(prev) && char.IsAsciiLetterUpper(cur)) return true;
+            if (char.IsAsciiDigit(prev) && char.IsAsciiLetter(cur)) return true;
+            if (char.IsAsciiLetter(prev) && char.IsAsciiDigit(cur)) return true;
+        }
+        return false;
+    }
+
+    private static bool TrySplitAsciiPrefixHanSuffix(string s, out string asciiPrefix, out string hanSuffix)
+    {
+        asciiPrefix = "";
+        hanSuffix = "";
+        var split = 0;
+        while (split < s.Length && (char.IsAsciiLetterOrDigit(s[split]) || s[split] is '-' or '_' or '.')) split++;
+        if (split == 0 || split >= s.Length) return false;
+        var restStart = split;
+        while (restStart < s.Length && char.IsWhiteSpace(s[restStart])) restStart++;
+        if (restStart >= s.Length) return false;
+        var tail = s[restStart..];
+        if (!tail.All(Pinyin.IsHan)) return false;
+        asciiPrefix = s[..split];
+        hanSuffix = tail;
+        return HasAsciiLetter(asciiPrefix);
     }
 
     private static Pinyin.CharSound[] BuildSounds(string text)
@@ -467,14 +644,18 @@ public sealed class TermFixer
 
     public (string Text, IReadOnlyList<TermFix> Fixes) Fix(string text)
     {
-        if (text.Length == 0 || (exactByFirst.Count == 0 && alike.Count == 0)) return (text, []);
-        var sounds = alike.Count > 0 ? BuildSounds(text) : null;
+        if (text.Length == 0 || (exactByFirst.Count == 0 && flexByFirst.Count == 0 && alike.Count == 0 && mixedAlike.Count == 0))
+            return (text, []);
+        var sounds = alike.Count > 0 || mixedAlike.Count > 0 ? BuildSounds(text) : null;
         var sb = new StringBuilder(text.Length + 8);
         var fixes = new List<TermFix>();
         var i = 0;
         while (i < text.Length)
         {
-            var hit = Exact(text, i) ?? (sounds != null ? Alike(text, sounds, i) : null);
+            var hit = Exact(text, i)
+                ?? Flex(text, i)
+                ?? (sounds != null ? MixedAlike(text, sounds, i) : null)
+                ?? (sounds != null ? Alike(text, sounds, i) : null);
             if (hit is { } h)
             {
                 if (!text.AsSpan(i, h.Length).SequenceEqual(h.To.AsSpan()))
@@ -490,41 +671,116 @@ public sealed class TermFixer
     }
 
     /// Runs that sound close to a term but were not replaced: a two-character term with the
-    /// common blurs, or a longer one with one character off. Each window is reported once.
+    /// common blurs, a longer Chinese or mixed CJK+English term with one character off, or an
+    /// English term within edit distance 1. Each window is reported once.
     public IReadOnlyList<(string Heard, string Term)> Suspects(string text)
     {
         var found = new List<(string, string)>();
-        if (alike.Count == 0 || text.Length == 0) return found;
-        var sounds = BuildSounds(text);
+        if (text.Length == 0 || (alike.Count == 0 && mixedAlike.Count == 0 && latinSuspectTerms.Count == 0)) return found;
+        var sounds = alike.Count > 0 || mixedAlike.Count > 0 ? BuildSounds(text) : null;
         var seen = new HashSet<(string, string)>();
-        foreach (var (term, termSounds, _) in alike)
+        if (sounds != null)
         {
-            var n = term.Length;
-            for (var i = 0; i + n <= text.Length; i++)
+            foreach (var (term, termSounds, _) in alike)
             {
-                if (sounds[i].Exact.Length == 0) continue;
-                // Per character: alike (loosely the same sound), near (same initial or final), or off.
-                int alikeCount = 0, near = 0, off = 0;
-                for (var k = 0; k < n; k++)
+                var n = termSounds.Length;
+                for (var i = 0; i + n <= text.Length; i++)
                 {
-                    ref readonly var ch = ref sounds[i + k];
-                    if (ch.Exact.Length == 0) { off = 9; break; }
-                    if (Pinyin.Alike(in ch, in termSounds[k], true)) alikeCount++;
-                    else if (Pinyin.Near(in ch, in termSounds[k]))
+                    if (sounds[i].Exact.Length == 0) continue;
+                    // Per character: alike (loosely the same sound), near (same initial or final), or off.
+                    int alikeCount = 0, near = 0, off = 0;
+                    for (var k = 0; k < n; k++)
                     {
-                        if (++near > 1) break;
+                        ref readonly var ch = ref sounds[i + k];
+                        if (ch.Exact.Length == 0) { off = 9; break; }
+                        if (Pinyin.Alike(in ch, in termSounds[k], true)) alikeCount++;
+                        else if (Pinyin.Near(in ch, in termSounds[k]))
+                        {
+                            if (++near > 1) break;
+                        }
+                        else { off = 1; break; }
                     }
-                    else { off = 1; break; }
+                    // Every character at least near, and at most one of them only near.
+                    if (off != 0 || near > 1 || alikeCount < 1) continue;
+                    if (text.AsSpan(i, n).SequenceEqual(term.AsSpan())) continue;
+                    var window = text.Substring(i, n);
+                    if (spellings.Contains(window)) continue;
+                    if (seen.Add((window, term))) found.Add((window, term));
                 }
-                // Every character at least near, and at most one of them only near.
-                if (off != 0 || near > 1 || alikeCount < 1) continue;
-                if (text.AsSpan(i, n).SequenceEqual(term.AsSpan())) continue;
-                var window = text.Substring(i, n);
-                if (spellings.Contains(window)) continue;
-                if (seen.Add((window, term))) found.Add((window, term));
+            }
+
+            foreach (var rule in mixedAlike)
+            {
+                var pLen = rule.AsciiPrefix.Length;
+                var hLen = rule.Sounds.Length;
+                for (var i = 0; i + pLen + hLen <= text.Length; i++)
+                {
+                    if (rule.LeftAsciiBoundary && i > 0 && char.IsAsciiLetterOrDigit(text[i - 1])) continue;
+                    if (string.Compare(text, i, rule.AsciiPrefix, 0, pLen, StringComparison.OrdinalIgnoreCase) != 0) continue;
+                    var hStart = i + pLen;
+                    if (hStart < text.Length && text[hStart] == ' ') hStart++;
+                    if (hStart + hLen > text.Length) continue;
+                    int alikeCount = 0, near = 0, off = 0;
+                    for (var k = 0; k < hLen; k++)
+                    {
+                        ref readonly var ch = ref sounds[hStart + k];
+                        if (ch.Exact.Length == 0) { off = 9; break; }
+                        if (Pinyin.Alike(in ch, in rule.Sounds[k], true)) alikeCount++;
+                        else if (Pinyin.Near(in ch, in rule.Sounds[k]))
+                        {
+                            if (++near > 1) break;
+                        }
+                        else { off = 1; break; }
+                    }
+                    if (off != 0 || near > 1 || alikeCount < 1) continue;
+                    var totalLen = hStart + hLen - i;
+                    var window = text.Substring(i, totalLen);
+                    if (string.Equals(window, rule.To, StringComparison.OrdinalIgnoreCase) || spellings.Contains(window)) continue;
+                    if (seen.Add((window, rule.To))) found.Add((window, rule.To));
+                }
+            }
+        }
+
+        if (latinSuspectTerms.Count > 0)
+        {
+            var i = 0;
+            while (i < text.Length)
+            {
+                if (!char.IsAsciiLetter(text[i])) { i++; continue; }
+                var start = i;
+                while (i < text.Length && char.IsAsciiLetter(text[i])) i++;
+                var len = i - start;
+                if (len < 4) continue;
+                var word = text.Substring(start, len);
+                if (spellings.Contains(word)) continue;
+                foreach (var term in latinSuspectTerms)
+                {
+                    if (Math.Abs(term.Length - len) > 1) continue;
+                    if (char.ToUpperInvariant(word[0]) != char.ToUpperInvariant(term[0])) continue;
+                    if (IsEditDistanceOne(word, term) && seen.Add((word, term)))
+                        found.Add((word, term));
+                }
             }
         }
         return found;
+    }
+
+    private static bool IsEditDistanceOne(string a, string b)
+    {
+        var la = a.Length;
+        var lb = b.Length;
+        if (Math.Abs(la - lb) > 1) return false;
+        int i = 0, j = 0, edits = 0;
+        while (i < la && j < lb)
+        {
+            if (char.ToUpperInvariant(a[i]) == char.ToUpperInvariant(b[j])) { i++; j++; continue; }
+            if (++edits > 1) return false;
+            if (la > lb) i++;
+            else if (lb > la) j++;
+            else { i++; j++; }
+        }
+        if (i < la || j < lb) edits++;
+        return edits == 1;
     }
 
     private (int Length, string To)? Exact(string text, int i)
@@ -534,16 +790,79 @@ public sealed class TermFixer
         {
             var r = bucket[idx];
             if (i + r.From.Length > text.Length) continue;
-            if (r.Latin)
+            if (r.CaseInsensitive)
             {
                 if (string.Compare(text, i, r.From, 0, r.From.Length, StringComparison.OrdinalIgnoreCase) != 0) continue;
-                // Whole words only: "API" inside "rapid" or "APIs" is not the term.
-                if (i > 0 && char.IsAsciiLetterOrDigit(text[i - 1])) continue;
+                // Whole words only on ASCII edges: "API" inside "rapid" or "APIs" is not the term.
+                if (r.LeftAsciiBoundary && i > 0 && char.IsAsciiLetterOrDigit(text[i - 1])) continue;
                 var end = i + r.From.Length;
-                if (end < text.Length && char.IsAsciiLetterOrDigit(text[end])) continue;
+                if (r.RightAsciiBoundary && end < text.Length && char.IsAsciiLetterOrDigit(text[end])) continue;
                 return (r.From.Length, r.To);
             }
             if (string.CompareOrdinal(text, i, r.From, 0, r.From.Length) == 0) return (r.From.Length, r.To);
+        }
+        return null;
+    }
+
+    private (int Length, string To)? Flex(string text, int i)
+    {
+        if (flexByFirst.Count == 0 || !flexByFirst.TryGetValue(char.ToUpperInvariant(text[i]), out var bucket)) return null;
+        for (var idx = 0; idx < bucket.Count; idx++)
+        {
+            var r = bucket[idx];
+            if (r.LeftAsciiBoundary && i > 0 && char.IsAsciiLetterOrDigit(text[i - 1])) continue;
+            var pos = i;
+            var matched = 0;
+            var separators = 0;
+            while (matched < r.Compact.Length && pos < text.Length)
+            {
+                var c = text[pos];
+                if (matched > 0 && (c is ' ' or '\t' or '-' or '_'))
+                {
+                    if (++separators > 3) break;
+                    pos++;
+                    continue;
+                }
+                if (char.ToUpperInvariant(c) != r.Compact[matched]) break;
+                matched++;
+                pos++;
+            }
+            if (matched != r.Compact.Length) continue;
+            if (r.RightAsciiBoundary && pos < text.Length && char.IsAsciiLetterOrDigit(text[pos])) continue;
+            return (pos - i, r.To);
+        }
+        return null;
+    }
+
+    private (int Length, string To)? MixedAlike(string text, Pinyin.CharSound[] sounds, int i)
+    {
+        if (mixedAlike.Count == 0) return null;
+        for (var idx = 0; idx < mixedAlike.Count; idx++)
+        {
+            var r = mixedAlike[idx];
+            var pLen = r.AsciiPrefix.Length;
+            if (i + pLen >= text.Length) continue;
+            if (r.LeftAsciiBoundary && i > 0 && char.IsAsciiLetterOrDigit(text[i - 1])) continue;
+            if (string.Compare(text, i, r.AsciiPrefix, 0, pLen, StringComparison.OrdinalIgnoreCase) != 0) continue;
+            var hStart = i + pLen;
+            if (hStart < text.Length && text[hStart] == ' ') hStart++;
+            var hLen = r.Sounds.Length;
+            if (hStart + hLen > text.Length) continue;
+            var ok = true;
+            for (var k = 0; k < hLen; k++)
+            {
+                ref readonly var ch = ref sounds[hStart + k];
+                if (ch.Exact.Length == 0 || !Pinyin.Alike(in ch, in r.Sounds[k], r.Loose))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            var totalLen = hStart + hLen - i;
+            if (spellings.Contains(text.Substring(i, totalLen)) && !string.Equals(text.Substring(i, totalLen), r.To, StringComparison.OrdinalIgnoreCase))
+                continue;
+            return (totalLen, r.To);
         }
         return null;
     }
@@ -555,7 +874,7 @@ public sealed class TermFixer
         for (var idx = 0; idx < alike.Count; idx++)
         {
             var (term, termSounds, loose) = alike[idx];
-            var n = term.Length;
+            var n = termSounds.Length;
             if (i + n > text.Length) continue;
             if (!Pinyin.Alike(in first, in termSounds[0], loose)) continue;
             var ok = true;
@@ -706,30 +1025,35 @@ public static class GlossaryAiCheck
         return at < 0 ? text : text[..at] + to + text[(at + from.Length)..];
     }
 
+    /// Runs the AI binary suspect check with explicit Low reasoning effort and strict JSON schema when supported.
+    public static async Task<List<LineFix>?> CheckAsync(AiClient ai, string line,
+        IReadOnlyList<(string Heard, string Term)> suspects, IEnumerable<GlossaryTerm> terms, CancellationToken ct = default)
+    {
+        if (suspects.Count == 0 || !ai.Usable) return null;
+        var reply = await ai.ChatStructured(Prompt(line, suspects, terms), "Judge each word.", AiClient.Priority.Notes,
+            AiJsonSchemas.GlossaryAiCheck, timeout: TimeSpan.FromSeconds(20), ct: ct, temperature: 0,
+            reasoning: AiClient.ReasoningHint.Low);
+        return Corrections(reply, suspects);
+    }
+
     /// The corrections the AI's verdicts allow: each suspect it judged not to fit becomes its term.
     public static List<LineFix>? Corrections(string reply, IReadOnlyList<(string Heard, string Term)> suspects)
     {
-        try
+        var root = AiJson.ParseObject(reply);
+        if (root?["words"] is not JsonArray words) return null;
+        var fixes = new List<LineFix>();
+        foreach (var item in words)
         {
-            var start = reply.IndexOf('{');
-            var end = reply.LastIndexOf('}');
-            if (start < 0 || end <= start) return null;
-            using var doc = System.Text.Json.JsonDocument.Parse(reply[start..(end + 1)]);
-            var fixes = new List<LineFix>();
-            foreach (var w in doc.RootElement.GetProperty("words").EnumerateArray())
+            if (item is not JsonObject w) continue;
+            if (!AiJson.TryReadInt(w["n"], out var n) || n < 1 || n > suspects.Count) continue;
+            // Only a clear "misheard": true changes the word.
+            if (AiJson.TryReadBool(w["misheard"], out var misheard) && misheard)
             {
-                var n = w.GetProperty("n").GetInt32();
-                if (n < 1 || n > suspects.Count) continue;
-                // Only a clear "misheard": true changes the word.
-                if (w.TryGetProperty("misheard", out var misheard) && misheard.ValueKind == System.Text.Json.JsonValueKind.True)
-                {
-                    var (heard, term) = suspects[n - 1];
-                    if (!fixes.Any(f => f.From == heard)) fixes.Add(new LineFix { From = heard, To = term });
-                }
+                var (heard, term) = suspects[n - 1];
+                if (!fixes.Any(f => f.From == heard)) fixes.Add(new LineFix { From = heard, To = term });
             }
-            return fixes.Count > 0 ? fixes : null;
         }
-        catch (Exception) { return null; }
+        return fixes.Count > 0 ? fixes : null;
     }
 
     /// The AI's corrections, if every change it made turns a stretch into a glossary term; null when

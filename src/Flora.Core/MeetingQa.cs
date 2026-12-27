@@ -98,14 +98,20 @@ public static class MeetingQa
                 }
             }
 
-            var scored = new List<(int Index, int Score)>();
+            var weights = BuildBm25Weights(formattedLines, tokens);
+            var avgLen = formattedLines.Count == 0 ? 1.0 : Math.Max(1.0, formattedLines.Average(x => (double)x.Length));
+            var scored = new List<(int Index, double Score)>();
             for (var i = 0; i < formattedLines.Count; i++)
             {
                 if (selected.Contains(i)) continue;
-                var score = ScoreText(formattedLines[i], tokens);
+                var score = ScoreBm25(formattedLines[i], weights, avgLen);
                 if (score > 0) scored.Add((i, score));
             }
-            scored.Sort((a, b) => b.Score.CompareTo(a.Score));
+            scored.Sort((a, b) =>
+            {
+                var cmp = b.Score.CompareTo(a.Score);
+                return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+            });
 
             var used = selected.Sum(i => formattedLines[i].Length + 1);
             foreach (var (idx, _) in scored)
@@ -139,13 +145,16 @@ public static class MeetingQa
     {
         var projected = sessions.Select(s => SessionRedactor.RedactForDisplay(s, defaultDisplay)).ToList();
         var tokens = ExtractKeywords(question);
+        var sessionDocs = projected.Select(BuildSessionSearchText).ToList();
+        var sessionWeights = BuildBm25Weights(sessionDocs, tokens);
+        var avgSessionLen = sessionDocs.Count == 0 ? 1.0 : Math.Max(1.0, sessionDocs.Average(x => (double)x.Length));
         var ranked = projected
-            .Select(s =>
+            .Select((s, idx) =>
             {
-                var score = ScoreText(s.DisplayTitle, tokens) * 3
-                    + ScoreText(s.UserNotes, tokens) * 3
-                    + ScoreText(s.Notes?.Summary, tokens) * 2
-                    + s.Lines.Sum(l => Math.Min(2, ScoreText(l.Src, tokens) + ScoreText(l.Dst, tokens)));
+                var score = ScoreBm25(s.DisplayTitle, sessionWeights, Math.Max(1.0, s.DisplayTitle.Length)) * 3.0
+                    + ScoreBm25(s.UserNotes, sessionWeights, Math.Max(1.0, s.UserNotes?.Length ?? 1)) * 3.0
+                    + ScoreBm25(s.Notes?.Summary, sessionWeights, Math.Max(1.0, s.Notes?.Summary.Length ?? 1)) * 2.0
+                    + ScoreBm25(sessionDocs[idx], sessionWeights, avgSessionLen) * 2.0;
                 return (Session: s, Score: score);
             })
             .OrderByDescending(x => x.Score)
@@ -185,8 +194,11 @@ public static class MeetingQa
             }
 
             // Add starred lines and keyword-matched transcript excerpts within per-meeting budget.
+            var lineDocs = s.Lines.Select(l => string.IsNullOrWhiteSpace(l.Dst) ? l.Src : $"{l.Src} {l.Dst}").ToList();
+            var lineWeights = BuildBm25Weights(lineDocs, tokens);
+            var avgLineLen = lineDocs.Count == 0 ? 1.0 : Math.Max(1.0, lineDocs.Average(x => (double)x.Length));
             var candidates = s.Lines
-                .Select((l, idx) => (Line: l, Index: idx, Score: (l.Starred == true ? 10 : 0) + ScoreText(l.Src, tokens) + ScoreText(l.Dst, tokens)))
+                .Select((l, idx) => (Line: l, Index: idx, Score: (l.Starred == true ? 10.0 : 0.0) + ScoreBm25(lineDocs[idx], lineWeights, avgLineLen)))
                 .Where(x => x.Score > 0 || s.Notes is null or { IsEmpty: true })
                 .OrderByDescending(x => x.Score)
                 .ThenBy(x => x.Index)
@@ -221,7 +233,7 @@ public static class MeetingQa
         if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
         var systemContext = BuildSingleContext(session, q, history, defaultDisplay);
         return ai.Chat(systemContext, q, AiClient.Priority.Interactive, json: false, maxTokens: null,
-            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
+            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3, reasoning: AiClient.ReasoningHint.Low);
     }
 
     public static Task<string> AskSessionStreamAsync(
@@ -237,7 +249,7 @@ public static class MeetingQa
         if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
         var systemContext = BuildSingleContext(session, q, history, defaultDisplay);
         return ai.ChatStreamAsync(systemContext, q, AiClient.Priority.Interactive, onDelta,
-            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
+            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3, reasoning: AiClient.ReasoningHint.Low);
     }
 
     public static Task<string> AskGroupAsync(
@@ -253,7 +265,7 @@ public static class MeetingQa
         if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
         var systemContext = BuildGroupContext(sessions, groupName, q, history, defaultDisplay);
         return ai.Chat(systemContext, q, AiClient.Priority.Interactive, json: false, maxTokens: null,
-            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
+            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3, reasoning: AiClient.ReasoningHint.Low);
     }
 
     public static Task<string> AskGroupStreamAsync(
@@ -270,7 +282,7 @@ public static class MeetingQa
         if (q.Length == 0) throw new ArgumentException("Question cannot be empty.", nameof(question));
         var systemContext = BuildGroupContext(sessions, groupName, q, history, defaultDisplay);
         return ai.ChatStreamAsync(systemContext, q, AiClient.Priority.Interactive, onDelta,
-            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3);
+            timeout: TimeSpan.FromSeconds(90), ct: ct, temperature: 0.3, reasoning: AiClient.ReasoningHint.Low);
     }
 
     private static void AppendHistory(StringBuilder sb, IReadOnlyList<QaTurn>? history)
@@ -286,7 +298,7 @@ public static class MeetingQa
         }
     }
 
-    private static List<string> ExtractKeywords(string text)
+    internal static List<string> ExtractKeywords(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
         var list = new List<string>();
@@ -294,22 +306,83 @@ public static class MeetingQa
         {
             var v = m.Value.Trim();
             if (v.Length >= 2) list.Add(v);
-            // Also index 2-char bigrams for long Chinese phrases so partial matches score well.
-            if (v.Length >= 4 && v[0] >= 0x4E00 && v[0] <= 0x9FFF)
+            // Sliding 2-gram (stride = 1) for CJK spans so odd-aligned words are never skipped.
+            if (v.Length >= 3 && v[0] >= 0x4E00 && v[0] <= 0x9FFF)
             {
-                for (var i = 0; i + 2 <= Math.Min(v.Length, 12); i += 2)
+                var limit = Math.Min(v.Length, 48);
+                for (var i = 0; i + 2 <= limit; i += 1)
                     list.Add(v.Substring(i, 2));
             }
         }
-        return list.Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        return list.Distinct(StringComparer.OrdinalIgnoreCase).Take(48).ToList();
     }
 
-    private static int ScoreText(string? text, List<string> tokens)
+    private static string BuildSessionSearchText(Session s)
     {
-        if (string.IsNullOrEmpty(text) || tokens.Count == 0) return 0;
-        var score = 0;
-        foreach (var t in tokens)
-            if (text.Contains(t, StringComparison.OrdinalIgnoreCase)) score++;
+        var sb = new StringBuilder();
+        sb.AppendLine(s.DisplayTitle);
+        if (!string.IsNullOrWhiteSpace(s.UserNotes)) sb.AppendLine(s.UserNotes);
+        if (s.Notes is { IsEmpty: false } n)
+        {
+            if (!string.IsNullOrWhiteSpace(n.Summary)) sb.AppendLine(n.Summary);
+            foreach (var part in n.Parts())
+                foreach (var item in part.Items) sb.AppendLine(item.Text);
+        }
+        foreach (var l in s.Lines)
+        {
+            sb.AppendLine(l.Src);
+            if (!string.IsNullOrWhiteSpace(l.Dst)) sb.AppendLine(l.Dst);
+        }
+        return sb.ToString();
+    }
+
+    internal static List<(string Term, double Weight)> BuildBm25Weights(IReadOnlyList<string> documents, IReadOnlyList<string> tokens)
+    {
+        if (tokens.Count == 0) return [];
+        var n = Math.Max(1, documents.Count);
+        var weights = new List<(string Term, double Weight)>(tokens.Count);
+        foreach (var token in tokens)
+        {
+            var df = 0;
+            for (var i = 0; i < documents.Count; i++)
+            {
+                if (documents[i].Contains(token, StringComparison.OrdinalIgnoreCase)) df++;
+            }
+            // Lucene positive BM25 IDF: always > 0, rewards rare discriminating terms over ubiquitous phrases.
+            var idf = Math.Log(1.0 + (n - df + 0.5) / (df + 0.5));
+            var specificity = token.Length > 2 ? 1.0 + 0.2 * Math.Min(token.Length - 2, 5) : 1.0;
+            weights.Add((token, idf * specificity));
+        }
+        return weights;
+    }
+
+    internal static double ScoreBm25(string? text, IReadOnlyList<(string Term, double Weight)> weights, double avgDocLen)
+    {
+        if (string.IsNullOrEmpty(text) || weights.Count == 0) return 0.0;
+        const double k1 = 1.2;
+        const double b = 0.75;
+        var norm = k1 * (1.0 - b + b * (text.Length / Math.Max(1.0, avgDocLen)));
+        var score = 0.0;
+        for (var i = 0; i < weights.Count; i++)
+        {
+            var (term, weight) = weights[i];
+            var tf = CountOccurrences(text, term);
+            if (tf > 0)
+                score += weight * (tf * (k1 + 1.0)) / (tf + norm);
+        }
         return score;
+    }
+
+    private static int CountOccurrences(string text, string term)
+    {
+        var count = 0;
+        var pos = 0;
+        while ((pos = text.IndexOf(term, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            count++;
+            pos += term.Length;
+            if (count >= 8) break;
+        }
+        return count;
     }
 }

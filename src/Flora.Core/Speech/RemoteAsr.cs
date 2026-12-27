@@ -159,8 +159,11 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
     private bool disposed;
 
     public AsrModel Model => AsrModel.SenseVoice;
+    public bool CanDecodeSubsegments => false;
     public bool IsRemote => true;
     public Func<string, (string Text, IReadOnlyList<TermFix> Fixes)>? Fix { get; set; }
+    /// Optional provider of active glossary terms injected into OpenAI/Whisper-compatible `prompt` (top 40).
+    public Func<IReadOnlyList<string>>? PromptTerms { get; set; }
 
     public RemoteAsrRecognizer(
         RemoteAsrSettings settings,
@@ -314,6 +317,24 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
         }
     }
 
+    internal static string? BuildAsrPrompt(IEnumerable<string>? terms, int maxTerms = 40, int maxChars = 600)
+    {
+        if (terms == null || maxTerms <= 0 || maxChars <= 0) return null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sb = new StringBuilder();
+        var count = 0;
+        foreach (var raw in terms)
+        {
+            var term = raw?.Trim();
+            if (string.IsNullOrEmpty(term) || !seen.Add(term)) continue;
+            var sep = count > 0 ? ", " : "";
+            if (sb.Length + sep.Length + term.Length > maxChars) break;
+            sb.Append(sep).Append(term);
+            if (++count >= maxTerms) break;
+        }
+        return count > 0 ? sb.ToString() : null;
+    }
+
     /// One-shot async remote transcription used by background refinement after local ASR finishes an utterance.
     /// Returns null on empty/unconfigured/failed requests so live local captions are never disrupted.
     public static async Task<Recognized?> TranscribeOnceAsync(
@@ -322,7 +343,8 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
         Func<string, (string Text, IReadOnlyList<TermFix>? Fixes)>? fix = null,
         Func<string?>? keyReader = null,
         HttpClient? http = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IEnumerable<string>? promptTerms = null)
     {
         if (config == null || !config.IsConfigured() || samples == null || samples.Length < Recognizer.SampleRate / 4)
             return null;
@@ -343,7 +365,8 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
                 (keyReader ?? (() => AIKey.Read(RemoteAsrSettings.KeyId)))(),
                 wavBytes,
                 TimeSpan.FromSeconds(config.EffectiveTimeoutSeconds()),
-                ct).ConfigureAwait(false);
+                ct,
+                BuildAsrPrompt(promptTerms)).ConfigureAwait(false);
 
             var cleaned = CleanRemoteText(text);
             if (cleaned.Length == 0) return null;
@@ -380,6 +403,12 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
             throw new InvalidOperationException("Invalid remote ASR endpoint.");
 
         var wavBytes = EncodePcm16Wav(samples);
+        string? prompt = null;
+        if (PromptTerms is { } termsProvider)
+        {
+            try { prompt = BuildAsrPrompt(termsProvider()); }
+            catch (Exception e) { Log.Debug($"remote-asr: prompt terms failed ({e.GetType().Name})"); }
+        }
         var (text, rawLang) = await SendMultipartAsync(
             http,
             endpoint,
@@ -389,7 +418,8 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
             keyReader(),
             wavBytes,
             TimeSpan.FromSeconds(settings.EffectiveTimeoutSeconds()),
-            ct).ConfigureAwait(false);
+            ct,
+            prompt).ConfigureAwait(false);
 
         var cleaned = CleanRemoteText(text);
         if (cleaned.Length == 0) return new Recognized("", "");
@@ -418,7 +448,8 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
         string? apiKey,
         byte[] wavBytes,
         TimeSpan timeout,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? prompt = null)
     {
         using var content = new MultipartFormDataContent();
         var fileContent = new ByteArrayContent(wavBytes);
@@ -433,6 +464,8 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
             var langCode = NormalizeLanguageHint(language);
             if (!string.IsNullOrEmpty(langCode))
                 content.Add(new StringContent(langCode), "language");
+            if (!string.IsNullOrWhiteSpace(prompt))
+                content.Add(new StringContent(prompt), "prompt");
         }
 
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = content };

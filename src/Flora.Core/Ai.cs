@@ -122,14 +122,38 @@ public sealed class AiClient
 {
     public enum Priority { Speak = 0, Translate = 1, Interactive = 2, Notes = 3 }
     public enum KeyState { None, Unchecked, Checking, Ok, Invalid, Unreachable }
+    public enum ReasoningHint { Auto = 0, Low = 1, Medium = 2 }
 
     private enum ParamFallback { None, StripTemperature, StripReasoningEffort, ForceMediumReasoning }
+    internal enum ResponseFormatLevel { Full = 0, JsonObjectOnly = 1, Strip = 2 }
 
     private const int MaxJsonResponseBytes = 16 * 1024 * 1024;
     private const int MaxParamFallbackEntries = 256;
     private static readonly ConcurrentDictionary<string, ParamFallback> ParamFallbacks = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, ResponseFormatLevel> ResponseFormatFallbacks = new(StringComparer.Ordinal);
 
-    internal static void ClearParamFallbacksForTest() => ParamFallbacks.Clear();
+    internal static void ClearParamFallbacksForTest()
+    {
+        ParamFallbacks.Clear();
+        ResponseFormatFallbacks.Clear();
+    }
+
+    internal static string ResponseFormatCacheKey(AiProvider p) =>
+        $"{p.Info.NormalizeBaseUrl(p.BaseUrl)}\0{p.Model.Trim()}";
+
+    internal static bool SupportsStrictJsonSchema(AiProvider p) =>
+        string.Equals(p.Preset, "openai", StringComparison.OrdinalIgnoreCase);
+
+    internal static ResponseFormatLevel GetResponseFormatLevel(AiProvider p) =>
+        ResponseFormatFallbacks.TryGetValue(ResponseFormatCacheKey(p), out var level) ? level : ResponseFormatLevel.Full;
+
+    private static void CacheResponseFormatFallback(AiProvider p, ResponseFormatLevel level)
+    {
+        var key = ResponseFormatCacheKey(p);
+        if (ResponseFormatFallbacks.Count >= MaxParamFallbackEntries && !ResponseFormatFallbacks.ContainsKey(key))
+            ResponseFormatFallbacks.Clear();
+        ResponseFormatFallbacks.AddOrUpdate(key, level, (_, existing) => level > existing ? level : existing);
+    }
 
     private static void CacheParamFallback(string targetKey, ParamFallback fallback)
     {
@@ -155,6 +179,14 @@ public sealed class AiClient
                 break;
         }
     }
+
+    internal static bool ResolveLowLatency(Priority priority, TimeSpan? timeout, ReasoningHint reasoning) => reasoning switch
+    {
+        ReasoningHint.Low => true,
+        ReasoningHint.Medium => false,
+        _ => priority is Priority.Speak or Priority.Translate
+            || (priority == Priority.Interactive && timeout is { } t && t <= TimeSpan.FromSeconds(15)),
+    };
 
     private static readonly string[] HijackPrefixes = ["根据现有检索证据", "暂未找到足够可靠的信息", "根据检索"];
     /// Default User-Agent sent on every AI HTTP request so gateways/WAFs that block empty UA accept Flora.
@@ -435,7 +467,8 @@ public sealed class AiClient
 
     private static Uri BaseOf(AiProvider p) => new(p.Info.NormalizeBaseUrl(p.BaseUrl) + "/");
 
-    private static JsonObject Body(AiProvider p, JsonArray messages, bool json = false, double temperature = 0.2, bool lowLatency = false)
+    private static JsonObject Body(AiProvider p, JsonArray messages, bool json = false, double temperature = 0.2,
+        bool lowLatency = false, AiJsonSchema? jsonSchema = null)
     {
         // Never send max_tokens globally: reasoning/thinking models consume tokens before content and
         // any cap silently truncates JSON or translation replies. Always apply the platform's thinking-off switch.
@@ -449,7 +482,30 @@ public sealed class AiClient
         p.Info.ApplyChatOptions(body, p.Model, temperature, lowLatency);
         if (TargetId(p) is { } targetKey)
             ApplyCachedParamFallback(body, targetKey);
-        if (json) body["response_format"] = new JsonObject { ["type"] = "json_object" };
+        if (json)
+        {
+            var rfLevel = GetResponseFormatLevel(p);
+            if (rfLevel != ResponseFormatLevel.Strip)
+            {
+                if (jsonSchema != null && rfLevel == ResponseFormatLevel.Full && SupportsStrictJsonSchema(p))
+                {
+                    body["response_format"] = new JsonObject
+                    {
+                        ["type"] = "json_schema",
+                        ["json_schema"] = new JsonObject
+                        {
+                            ["name"] = jsonSchema.Name,
+                            ["strict"] = true,
+                            ["schema"] = JsonNode.Parse(jsonSchema.SchemaJson),
+                        },
+                    };
+                }
+                else
+                {
+                    body["response_format"] = new JsonObject { ["type"] = "json_object" };
+                }
+            }
+        }
         return body;
     }
 
@@ -458,9 +514,19 @@ public sealed class AiClient
     /// fall back to another translator.
     /// `temperature`: 0 for a judgement that should not change from one call to the next.
     /// `maxTokens` is kept only for source compatibility and is never sent in the request payload.
-    public async Task<string> Chat(string content, string instruction, Priority priority, bool json = false,
+    public Task<string> Chat(string content, string instruction, Priority priority, bool json = false,
         int? maxTokens = null, TimeSpan? timeout = null, CancellationToken ct = default, double temperature = 0.2,
-        string? approvedTarget = null)
+        string? approvedTarget = null, ReasoningHint reasoning = ReasoningHint.Auto) =>
+        ChatCoreAsync(content, instruction, priority, json, jsonSchema: null, maxTokens, timeout, ct, temperature, approvedTarget, reasoning);
+
+    internal Task<string> ChatStructured(string content, string instruction, Priority priority, AiJsonSchema? schema,
+        TimeSpan? timeout = null, CancellationToken ct = default, double temperature = 0.2,
+        string? approvedTarget = null, ReasoningHint reasoning = ReasoningHint.Auto) =>
+        ChatCoreAsync(content, instruction, priority, json: true, jsonSchema: schema, maxTokens: null, timeout, ct, temperature, approvedTarget, reasoning);
+
+    private async Task<string> ChatCoreAsync(string content, string instruction, Priority priority, bool json,
+        AiJsonSchema? jsonSchema, int? maxTokens, TimeSpan? timeout, CancellationToken ct, double temperature,
+        string? approvedTarget, ReasoningHint reasoning)
     {
         ct.ThrowIfCancellationRequested();
         if (Current is not { } p || !HasKey) throw new AiException(AiFailure.NoKey);
@@ -472,11 +538,10 @@ public sealed class AiClient
         var approvedKey = AIKey.Read(p.Id);
         if (approvedKey == null && !p.Info.KeyOptional) throw new AiException(AiFailure.NoKey);
         if (State == KeyState.Invalid) throw new AiException(AiFailure.InvalidKey);
-        var lowLatency = priority is Priority.Speak or Priority.Translate
-            || (priority == Priority.Interactive && timeout is { } t && t <= TimeSpan.FromSeconds(15));
+        var lowLatency = ResolveLowLatency(priority, timeout, reasoning);
         var body = Body(p, new JsonArray(
             new JsonObject { ["role"] = "system", ["content"] = content },
-            new JsonObject { ["role"] = "user", ["content"] = instruction }), json, temperature, lowLatency);
+            new JsonObject { ["role"] = "user", ["content"] = instruction }), json, temperature, lowLatency, jsonSchema);
         var canRetry = priority is Priority.Notes or Priority.Interactive;
         var maxRateLimitRetries = priority == Priority.Notes ? 3 : priority == Priority.Interactive ? 2 : 0;
         var maxTransientRetries = canRetry ? 2 : 0;
@@ -552,7 +617,8 @@ public sealed class AiClient
         string content, string instruction, Priority priority,
         Action<string>? onDelta = null,
         TimeSpan? timeout = null, CancellationToken ct = default,
-        double temperature = 0.2, string? approvedTarget = null)
+        double temperature = 0.2, string? approvedTarget = null,
+        ReasoningHint reasoning = ReasoningHint.Auto)
     {
         ct.ThrowIfCancellationRequested();
         if (Current is not { } p || !HasKey) throw new AiException(AiFailure.NoKey);
@@ -564,8 +630,7 @@ public sealed class AiClient
         var approvedKey = AIKey.Read(p.Id);
         if (approvedKey == null && !p.Info.KeyOptional) throw new AiException(AiFailure.NoKey);
         if (State == KeyState.Invalid) throw new AiException(AiFailure.InvalidKey);
-        var lowLatency = priority is Priority.Speak or Priority.Translate
-            || (priority == Priority.Interactive && timeout is { } t && t <= TimeSpan.FromSeconds(15));
+        var lowLatency = ResolveLowLatency(priority, timeout, reasoning);
         var body = Body(p, new JsonArray(
             new JsonObject { ["role"] = "system", ["content"] = content },
             new JsonObject { ["role"] = "user", ["content"] = instruction }), json: false, temperature, lowLatency);
@@ -1342,15 +1407,19 @@ public sealed class AiClient
     }
 
     /// Multimodal image understanding through the active OpenAI-compatible AI provider (strictly omitting max_tokens
-    /// and respecting platform thinking-off switches). Returns null gracefully when the active model is text-only.
+    /// and respecting platform thinking-off switches). Retries transient 429/5xx errors with backoff and returns null
+    /// gracefully when the active model is text-only.
     public async Task<string?> DescribeImageAsync(byte[] imageBytes, string mimeType = "image/png",
         string? instruction = null, TimeSpan? timeout = null, CancellationToken ct = default)
     {
-        if (Current is not { } p || !HasKey || State == KeyState.Invalid || imageBytes == null || imageBytes.Length == 0)
+        if (Current is not { } current || !HasKey || State == KeyState.Invalid || imageBytes == null || imageBytes.Length == 0)
             return null;
 
+        var p = new AiProvider { Id = current.Id, Preset = current.Preset, Model = current.Model, BaseUrl = current.BaseUrl, Name = current.Name };
         var imageTarget = TargetId(p);
         var imageKey = AIKey.Read(p.Id);
+        if (imageKey == null && !p.Info.KeyOptional) return null;
+
         var dataUrl = $"data:{mimeType};base64,{Convert.ToBase64String(imageBytes)}";
         var prompt = string.IsNullOrWhiteSpace(instruction)
             ? "这是会议中的屏幕截图（可能是 PPT、流程图、数据表或白板）。请用简洁的中文提炼图中的核心标题、关键数据、架构要点或结论（不超过 120 字，不要寒暄）。"
@@ -1367,24 +1436,66 @@ public sealed class AiClient
             new JsonObject { ["role"] = "system", ["content"] = "You extract concise factual information from meeting screen captures." },
             new JsonObject { ["role"] = "user", ["content"] = userContent }), json: false, temperature: 0.1);
 
-        await Acquire(Priority.Notes, p.Info.Spacing, ct);
-        try
+        const int maxRateLimitRetries = 2;
+        const int maxTransientRetries = 2;
+        var rateLimitRetries = 0;
+        var transientRetries = 0;
+        var rateLimitDelay = 1.0;
+        var transientDelay = 0.5;
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(35);
+
+        while (true)
         {
-            var root = await Post(p, "chat/completions", body, timeout ?? TimeSpan.FromSeconds(35), ct, imageTarget, imageKey);
-            var text = root["choices"]?[0]?["message"]?["content"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            var cleaned = StripThinking(text).Trim();
-            return cleaned.Length == 0 ? null : cleaned;
-        }
-        catch (Exception ex)
-        {
-            // Text-only models return 400/422 for image_url blocks: fail softly without logging image data.
-            Log.Debug($"ai: vision unavailable ({ex.GetType().Name})");
-            return null;
-        }
-        finally
-        {
-            Release(Priority.Notes);
+            if (ct.IsCancellationRequested) return null;
+            await Acquire(Priority.Notes, p.Info.Spacing, ct);
+            TimeSpan? retryWait = null;
+            string? retryReason = null;
+            try
+            {
+                var root = await Post(p, "chat/completions", body, effectiveTimeout, ct, imageTarget, imageKey);
+                var text = root["choices"]?[0]?["message"]?["content"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(text)) return null;
+                var cleaned = StripThinking(text).Trim();
+                RateLimitedAt = null;
+                return cleaned.Length == 0 ? null : cleaned;
+            }
+            catch (AiException e) when (e.Failure == AiFailure.RateLimited && rateLimitRetries < maxRateLimitRetries)
+            {
+                rateLimitRetries++;
+                retryWait = e.RetryAfter ?? TimeSpan.FromSeconds(rateLimitDelay + Random.Shared.NextDouble() * 0.5);
+                rateLimitDelay *= 2;
+                retryReason = "429";
+            }
+            catch (AiException e) when (e.Failure == AiFailure.RateLimited)
+            {
+                RateLimitedAt = DateTime.Now;
+                Log.Debug("ai: vision rate limited");
+                return null;
+            }
+            catch (AiException e) when (e.Failure == AiFailure.Http && e.StatusCode is 502 or 503 or 504 && transientRetries < maxTransientRetries)
+            {
+                transientRetries++;
+                retryWait = e.RetryAfter ?? TimeSpan.FromSeconds(transientDelay + Random.Shared.NextDouble() * 0.25);
+                transientDelay *= 2;
+                retryReason = $"HTTP {e.StatusCode}";
+            }
+            catch (Exception ex)
+            {
+                // Text-only models return 400/422 for image_url blocks: fail softly without logging image data.
+                Log.Debug($"ai: vision unavailable ({ex.GetType().Name})");
+                return null;
+            }
+            finally
+            {
+                Release(Priority.Notes);
+            }
+
+            if (retryWait is { } wait)
+            {
+                Log.Debug($"ai: vision {retryReason}, retry in {wait.TotalSeconds:F1} s");
+                try { await Task.Delay(wait, ct); }
+                catch (OperationCanceledException) { return null; }
+            }
         }
     }
 
@@ -1546,6 +1657,13 @@ public sealed class AiClient
                             ? fields.FirstOrDefault(f => string.Equals(f, explicitParam.Trim(), StringComparison.OrdinalIgnoreCase))
                             : null)
                         ?? fields.FirstOrDefault(f => rawMessage?.Contains(f, StringComparison.OrdinalIgnoreCase) == true);
+                    if (field == null && rawMessage != null &&
+                        (rawMessage.Contains("json_schema", StringComparison.OrdinalIgnoreCase)
+                         || rawMessage.Contains("json_object", StringComparison.OrdinalIgnoreCase)
+                         || rawMessage.Contains("structured output", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        field = "response_format";
+                    }
                     Log.Debug("ai: HTTP 400");
                     throw new AiException(AiFailure.Http, 400, field) { RawErrorMessage = rawMessage };
                 case HttpStatusCode.TooManyRequests:
@@ -1584,86 +1702,91 @@ public sealed class AiClient
         AiProvider p, string path, JsonObject body, CancellationToken ct, CancellationToken timeoutToken,
         string? approvedTarget, string? approvedKey, bool checking, bool requireCurrentReply)
     {
-        try
-        {
-            return await SendPostAsync(p, path, body, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
-        }
-        catch (AiException ex) when (ex.Failure == AiFailure.Http && ex.StatusCode == 400 && ex.Detail is "reasoning_effort" or "temperature")
-        {
-            var retryBody = (JsonObject)body.DeepClone();
-            ParamFallback candidate;
-            var triedPromoteMedium = false;
-            if (ex.Detail == "reasoning_effort" && retryBody.ContainsKey("reasoning_effort"))
-            {
-                if (ShouldPromoteLowToMedium(p, retryBody, ex))
-                {
-                    retryBody["reasoning_effort"] = "medium";
-                    candidate = ParamFallback.ForceMediumReasoning;
-                    triedPromoteMedium = true;
-                }
-                else
-                {
-                    retryBody.Remove("reasoning_effort");
-                    candidate = ParamFallback.StripReasoningEffort;
-                }
-            }
-            else if (ex.Detail == "temperature" && retryBody.ContainsKey("temperature"))
-            {
-                retryBody.Remove("temperature");
-                candidate = ParamFallback.StripTemperature;
-            }
-            else
-            {
-                throw;
-            }
+        var currentBody = body;
+        ParamFallback? pendingParam = null;
+        ResponseFormatLevel? pendingRf = null;
+        AiException? firstError = null;
 
+        for (var step = 0; step < 4; step++)
+        {
             try
             {
-                var retried = await SendPostAsync(p, path, retryBody, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
-                if (TargetId(p) is { } targetKey)
-                    CacheParamFallback(targetKey, candidate);
-                Log.Debug($"ai: HTTP 400 param fallback succeeded ({candidate})");
-                return retried;
+                var resp = await SendPostAsync(p, path, currentBody, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
+                if (pendingParam is { } pf && TargetId(p) is { } targetKey)
+                {
+                    CacheParamFallback(targetKey, pf);
+                    Log.Debug($"ai: HTTP 400 param fallback succeeded ({pf})");
+                }
+                if (pendingRf is { } rf)
+                {
+                    CacheResponseFormatFallback(p, rf);
+                    Log.Debug($"ai: HTTP 400 response_format fallback succeeded ({rf})");
+                }
+                return resp;
             }
             catch (OperationCanceledException)
             {
                 throw;
             }
-            catch (AiException retryEx) when (retryEx.Failure is AiFailure.InvalidKey or AiFailure.NoKey or AiFailure.RateLimited or AiFailure.Forbidden or AiFailure.Timeout)
+            catch (AiException retryEx) when (step > 0 && retryEx.Failure is AiFailure.InvalidKey or AiFailure.NoKey or AiFailure.RateLimited or AiFailure.Forbidden or AiFailure.Timeout)
             {
                 throw;
             }
-            catch (AiException retryEx) when (triedPromoteMedium && retryEx.Failure == AiFailure.Http && retryEx.StatusCode == 400 && retryEx.Detail == "reasoning_effort")
+            catch (AiException ex) when (ex.Failure == AiFailure.Http && ex.StatusCode == 400
+                && ex.Detail is "reasoning_effort" or "temperature" or "response_format")
             {
-                // Gateway rejected both "low" and "medium" for reasoning_effort; strip the field once as a final fallback.
-                var stripBody = (JsonObject)retryBody.DeepClone();
-                stripBody.Remove("reasoning_effort");
-                try
+                firstError ??= ex;
+                var nextBody = (JsonObject)currentBody.DeepClone();
+                var mutated = false;
+
+                if (ex.Detail == "response_format" && nextBody["response_format"] is JsonObject rfObj)
                 {
-                    var stripped = await SendPostAsync(p, path, stripBody, ct, timeoutToken, approvedTarget, approvedKey, checking, requireCurrentReply);
-                    if (TargetId(p) is { } targetKey)
-                        CacheParamFallback(targetKey, ParamFallback.StripReasoningEffort);
-                    Log.Debug("ai: HTTP 400 param fallback succeeded (StripReasoningEffort)");
-                    return stripped;
+                    var rfType = TryReadString(rfObj["type"]);
+                    if (string.Equals(rfType, "json_schema", StringComparison.OrdinalIgnoreCase))
+                    {
+                        nextBody["response_format"] = new JsonObject { ["type"] = "json_object" };
+                        pendingRf = ResponseFormatLevel.JsonObjectOnly;
+                        mutated = true;
+                    }
+                    else
+                    {
+                        nextBody.Remove("response_format");
+                        pendingRf = ResponseFormatLevel.Strip;
+                        mutated = true;
+                    }
                 }
-                catch (OperationCanceledException)
+                else if (ex.Detail == "reasoning_effort" && nextBody.ContainsKey("reasoning_effort"))
                 {
-                    throw;
+                    if (pendingParam != ParamFallback.ForceMediumReasoning && ShouldPromoteLowToMedium(p, nextBody, ex))
+                    {
+                        nextBody["reasoning_effort"] = "medium";
+                        pendingParam = ParamFallback.ForceMediumReasoning;
+                        mutated = true;
+                    }
+                    else
+                    {
+                        nextBody.Remove("reasoning_effort");
+                        pendingParam = ParamFallback.StripReasoningEffort;
+                        mutated = true;
+                    }
                 }
-                catch (AiException stripEx) when (stripEx.Failure is AiFailure.InvalidKey or AiFailure.NoKey or AiFailure.RateLimited or AiFailure.Forbidden or AiFailure.Timeout)
+                else if (ex.Detail == "temperature" && nextBody.ContainsKey("temperature"))
                 {
-                    throw;
+                    nextBody.Remove("temperature");
+                    pendingParam = ParamFallback.StripTemperature;
+                    mutated = true;
                 }
-                catch
-                {
-                    throw ex;
-                }
+
+                if (!mutated) throw firstError;
+                currentBody = nextBody;
             }
             catch
             {
-                throw ex;
+                if (firstError != null) throw firstError;
+                throw;
             }
         }
+        throw firstError ?? new AiException(AiFailure.Http, 400);
     }
 
     private async Task<JsonNode> Post(AiProvider p, string path, JsonObject body, TimeSpan timeout,
@@ -1878,5 +2001,271 @@ public sealed class AiClient
                 granted.Tcs.TrySetResult();
             }
         }, TaskScheduler.Default);
+    }
+}
+
+/// Fixed JSON schema descriptor for OpenAI strict Structured Outputs on whitelisted presets.
+internal sealed record AiJsonSchema(string Name, string SchemaJson);
+
+internal static class AiJsonSchemas
+{
+    internal static readonly AiJsonSchema CoachBrief = new("coach_brief", """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "evidence": { "type": "integer" },
+            "focus": { "type": "string" },
+            "need": { "type": "string" },
+            "risk": { "type": "string" },
+            "reply": { "type": "string" },
+            "question": { "type": "string" },
+            "scope": { "type": "string" },
+            "acceptance": { "type": "string" },
+            "missing": { "type": "string" },
+            "history": { "type": "integer" },
+            "difference": { "type": "string" }
+          },
+          "required": ["evidence", "focus", "need", "risk", "reply", "question", "scope", "acceptance", "missing", "history", "difference"]
+        }
+        """);
+
+    internal static readonly AiJsonSchema CoachProgress = new("coach_progress", """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ledger": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "type": { "type": "string" },
+                  "line": { "type": "string" },
+                  "text": { "type": "string" }
+                },
+                "required": ["type", "line", "text"]
+              }
+            },
+            "focus": { "type": "string" }
+          },
+          "required": ["ledger", "focus"]
+        }
+        """);
+
+    internal static readonly AiJsonSchema DeveloperBrief = new("developer_brief", """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": { "type": "string", "enum": ["goal", "confirmed", "proposal", "change", "commitment", "task", "acceptance", "gap"] },
+                  "text": { "type": "string" },
+                  "lines": { "type": "array", "items": { "type": "integer" } }
+                },
+                "required": ["kind", "text", "lines"]
+              }
+            }
+          },
+          "required": ["items"]
+        }
+        """);
+
+    internal static readonly AiJsonSchema ConversationTimeline = new("conversation_timeline", """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "text": { "type": "string" },
+                  "lines": { "type": "array", "items": { "type": "integer" } }
+                },
+                "required": ["text", "lines"]
+              }
+            }
+          },
+          "required": ["points"]
+        }
+        """);
+
+    internal static readonly AiJsonSchema SpeakerNameGuess = new("speaker_name_guess", """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "speakers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "speaker": { "type": "integer" },
+                  "name": { "type": "string" },
+                  "evidence": { "type": "string" }
+                },
+                "required": ["speaker", "name", "evidence"]
+              }
+            }
+          },
+          "required": ["speakers"]
+        }
+        """);
+
+    internal static readonly AiJsonSchema GlossaryAiCheck = new("glossary_ai_check", """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "words": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "n": { "type": "integer" },
+                  "misheard": { "type": "boolean" }
+                },
+                "required": ["n", "misheard"]
+              }
+            }
+          },
+          "required": ["words"]
+        }
+        """);
+}
+
+/// Shared resilient JSON parser for structured AI responses: strips Markdown code fences,
+/// repairs minor syntax slips via JsonMend, folds newlines/tabs to spaces instead of throwing
+/// on control characters, and helps callers skip individual malformed list entries.
+internal static class AiJson
+{
+    internal static JsonObject? ParseObject(string? raw, int maxLength = 0, int maxDepth = 32)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (maxLength > 0 && raw.Length > maxLength) return null;
+        var candidate = ExtractObjectSlice(raw);
+        if (candidate == null) return null;
+        var obj = JsonMend.Object(candidate, out _);
+        if (obj == null) return null;
+        if (maxDepth > 0 && ExceedsDepth(obj, maxDepth)) return null;
+        return obj;
+    }
+
+    internal static string? ExtractObjectSlice(string raw)
+    {
+        var s = StripCodeFence(raw);
+        var a = s.IndexOf('{');
+        var b = s.LastIndexOf('}');
+        if (a < 0 || b <= a) return null;
+        return s[a..(b + 1)];
+    }
+
+    internal static string StripCodeFence(string raw)
+    {
+        var trimmed = raw.Trim();
+        var open = trimmed.IndexOf("```", StringComparison.Ordinal);
+        if (open < 0) return trimmed;
+        var lineEnd = trimmed.IndexOf('\n', open + 3);
+        if (lineEnd < 0) return trimmed;
+        var close = trimmed.IndexOf("```", lineEnd + 1, StringComparison.Ordinal);
+        var body = close > lineEnd ? trimmed[(lineEnd + 1)..close] : trimmed[(lineEnd + 1)..];
+        var inner = body.Trim();
+        var firstBrace = inner.IndexOf('{');
+        return firstBrace >= 0 && inner.LastIndexOf('}') > firstBrace ? inner : trimmed;
+    }
+
+    /// Folds \r, \n, \t and Unicode line separators into single spaces; rejects NUL or non-whitespace control chars.
+    internal static bool TryCleanSingleLine(string? value, int maxLength, out string cleaned)
+    {
+        cleaned = "";
+        if (value == null) return false;
+        var sb = new StringBuilder(value.Length);
+        var lastSpace = true;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (c is '\r' or '\n' or '\t' or '\u2028' or '\u2029')
+            {
+                if (!lastSpace)
+                {
+                    sb.Append(' ');
+                    lastSpace = true;
+                }
+                continue;
+            }
+            if (char.IsControl(c)) return false;
+            if (char.IsWhiteSpace(c))
+            {
+                if (!lastSpace)
+                {
+                    sb.Append(' ');
+                    lastSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(c);
+                lastSpace = false;
+            }
+        }
+        if (sb.Length > 0 && sb[^1] == ' ') sb.Length--;
+        if (sb.Length > maxLength) return false;
+        cleaned = sb.ToString();
+        return true;
+    }
+
+    internal static string? ReadString(JsonObject obj, string key) =>
+        obj.TryGetPropertyValue(key, out var node) && node is JsonValue jv && jv.TryGetValue<string>(out var s) ? s : null;
+
+    internal static bool TryReadInt(JsonNode? node, out int value)
+    {
+        value = 0;
+        if (node is not JsonValue jv) return false;
+        if (jv.TryGetValue<int>(out value)) return true;
+        if (jv.TryGetValue<long>(out var l) && l >= int.MinValue && l <= int.MaxValue)
+        {
+            value = (int)l;
+            return true;
+        }
+        if (jv.TryGetValue<string>(out var s) && int.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+            return true;
+        return false;
+    }
+
+    internal static bool TryReadBool(JsonNode? node, out bool value)
+    {
+        value = false;
+        if (node is not JsonValue jv) return false;
+        if (jv.TryGetValue<bool>(out value)) return true;
+        if (jv.TryGetValue<string>(out var s) && bool.TryParse(s.Trim(), out value))
+            return true;
+        return false;
+    }
+
+    private static bool ExceedsDepth(JsonNode? node, int maxDepth, int current = 1)
+    {
+        if (current > maxDepth) return true;
+        if (node is JsonObject obj)
+        {
+            foreach (var kv in obj)
+                if (ExceedsDepth(kv.Value, maxDepth, current + 1)) return true;
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+                if (ExceedsDepth(item, maxDepth, current + 1)) return true;
+        }
+        return false;
     }
 }

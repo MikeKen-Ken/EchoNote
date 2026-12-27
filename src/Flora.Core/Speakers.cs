@@ -75,6 +75,8 @@ public sealed class VoiceClusterer
     /// guest stayed merged with the host, at 0.55 the switch fell where the words say it does.
     public const float Join = 0.55f;
     public const float StartNew = 0.55f;
+    /// Minimum similarity lead over the second-best speaker before joining, preventing overlap drift.
+    public const float JoinMargin = 0.06f;
 
     /// A stray voice: this few lines at most…
     public const int StrayLines = 3;
@@ -219,11 +221,29 @@ public sealed class VoiceClusterer
         return result;
     }
 
+    /// Duration-based centroid weight: short clips (<1s) contribute minimally while clear long monologues
+    /// carry up to 4x baseline weight (capped at 8 s).
+    internal static float CentroidWeight(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds <= 0) return 0f;
+        return Math.Clamp((float)(seconds / 2.0), 0.15f, 4.0f);
+    }
+
     public int? Label(float[] v, double seconds)
     {
         lineNo++;
+        if (v == null || v.Length == 0) return null;
+        float nv = 0;
+        for (var k = 0; k < v.Length; k++)
+        {
+            if (!float.IsFinite(v[k])) return null;
+            nv += v[k] * v[k];
+        }
+        if (nv <= 1e-12f) return null;
+        var invNorm = 1f / MathF.Sqrt(nv);
+
         int best = -1;
-        float bestSim = -1;
+        float bestSim = -1, secondSim = -1;
         for (var i = 0; i < Sums.Count; i++)
         {
             var s = Sums[i];
@@ -235,19 +255,40 @@ public sealed class VoiceClusterer
                 sq += s[k] * s[k];
             }
             if (sq <= 1e-12f) continue;
-            var sim = dot / Math.Max(MathF.Sqrt(sq), float.Epsilon);
-            if (sim > bestSim) { bestSim = sim; best = i; }
+            var sim = (dot * invNorm) / Math.Max(MathF.Sqrt(sq), float.Epsilon);
+            if (sim > bestSim) { secondSim = bestSim; bestSim = sim; best = i; }
+            else if (sim > secondSim) secondSim = sim;
         }
         if (best >= 0 && bestSim >= Join)
         {
-            for (var k = 0; k < v.Length; k++) Sums[best][k] += v[k];
+            // Second-best margin gate: abstain on ambiguous/overlapping speech instead of contaminating centroids.
+            var hasSecond = secondSim > -1f;
+            var margin = hasSecond ? bestSim - secondSim : float.PositiveInfinity;
+            if (hasSecond && margin < JoinMargin)
+                return null;
+
+            // Duration-weighted centroid update: skip centroid drift on very short marginal clips.
+            var skipCentroidUpdate = seconds < 1.0 && counts[best] >= 2 && (bestSim < 0.65f || margin < 0.12f);
+            if (!skipCentroidUpdate)
+            {
+                var weight = CentroidWeight(seconds);
+                if (weight > 0f)
+                {
+                    var scale = invNorm * weight;
+                    for (var k = 0; k < v.Length; k++) Sums[best][k] += v[k] * scale;
+                }
+            }
             counts[best]++;
             lastLine[best] = lineNo;
             return best;
         }
         if (seconds >= NewSeconds && (Sums.Count == 0 || bestSim < StartNew))
         {
-            Sums.Add((float[])v.Clone());
+            var weight = Math.Max(1f, CentroidWeight(seconds));
+            var scale = invNorm * weight;
+            var seeded = new float[v.Length];
+            for (var k = 0; k < v.Length; k++) seeded[k] = v[k] * scale;
+            Sums.Add(seeded);
             counts.Add(1);
             lastLine.Add(lineNo);
             return Sums.Count - 1;
@@ -561,11 +602,36 @@ public static class SpeakerLabels
     public const int ShownAfter = 2;
 
     /// A line long enough to say whose voice it is: three words, or four CJK characters.
+    /// Zero-allocation single-pass scan over ReadOnlySpan&lt;char&gt;.
     public static bool Substantive(string text)
     {
-        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Count(w => w.Any(char.IsLetter));
-        if (words >= 3) return true;
-        return text.Count(c => c is >= '぀' and <= 'ヿ' or >= '一' and <= '鿿' or >= '가' and <= '힣') >= 4;
+        if (string.IsNullOrEmpty(text)) return false;
+        var span = text.AsSpan();
+        var words = 0;
+        var cjk = 0;
+        var inWord = false;
+        var wordHasLetter = false;
+        for (var i = 0; i < span.Length; i++)
+        {
+            var c = span[i];
+            if (c is >= '぀' and <= 'ヿ' or >= '一' and <= '鿿' or >= '가' and <= '힣')
+            {
+                if (++cjk >= 4) return true;
+            }
+            if (char.IsWhiteSpace(c))
+            {
+                if (inWord && wordHasLetter && ++words >= 3) return true;
+                inWord = false;
+                wordHasLetter = false;
+            }
+            else
+            {
+                inWord = true;
+                if (!wordHasLetter && char.IsLetter(c)) wordHasLetter = true;
+            }
+        }
+        if (inWord && wordHasLetter) words++;
+        return words >= 3;
     }
 
     /// Voice id → 1-based speaker number, for the voices on show. Auto-detected voices appear once
@@ -1012,18 +1078,90 @@ public static class SpeakerNameGuess
                string.Join(", ", list.Take(40).Select(k => $"\"{k}\"")) + ".";
     }
 
-    /// The transcript as the AI sees it, newest 400 lines, with speaker labels; nil when no voices are shown.
-    public static string? Content(Session s)
+    private const int CompactWindowThreshold = 30;
+    private const int KeywordContextRadius = 6;
+    private const int UnnamedSpeakerSampleLines = 5;
+
+    /// Whether a voice already has a user-confirmed name or a voiceprint-library auto match
+    /// (ordinary AI guesses stay unresolved so the `refuted` correction channel remains active).
+    internal static bool IsResolvedVoice(Session s, int voice)
+    {
+        var key = voice.ToString();
+        return s.VoiceNames?.ContainsKey(key) == true
+            || (s.VoiceGuesses?.TryGetValue(key, out var guess) == true && guess.FromLibrary);
+    }
+
+    /// The transcript as the AI sees it (focused window around trigger cues + first 5 lines per
+    /// unresolved speaker on longer meetings, keeping canonical L# indices within the latest 400 lines);
+    /// nil when no voices are shown.
+    public static string? Content(Session s) => Content(s, null);
+
+    public static string? Content(Session s, IReadOnlyList<string>? keywords)
     {
         var numbers = SpeakerLabels.Numbers(s);
         if (numbers.Count == 0) return null;
         var lines = s.Lines.Skip(Math.Max(0, s.Lines.Count - 400)).ToList();
         var sb = new System.Text.StringBuilder("Meeting transcript. Speakers: 你 = the user; 发言人N = one person on the other side, told apart by voice; 对方 = someone on the other side, not identified.\n");
-        for (var i = 0; i < lines.Count; i++)
+
+        List<int> indices;
+        if (lines.Count <= CompactWindowThreshold)
         {
+            indices = Enumerable.Range(0, lines.Count).ToList();
+        }
+        else
+        {
+            var selected = new SortedSet<int>();
+            var cues = EffectiveKeywords(keywords);
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!MatchesKeyword(lines[i].Src, cues)) continue;
+                var lo = Math.Max(0, i - KeywordContextRadius);
+                var hi = Math.Min(lines.Count - 1, i + KeywordContextRadius);
+                for (var j = lo; j <= hi; j++) selected.Add(j);
+            }
+
+            var voiceNumbers = SpeakerLabels.VoiceNumbers(s);
+            var unresolvedCounts = new Dictionary<int, int>();
+            foreach (var v in voiceNumbers.Keys)
+            {
+                if (!IsResolvedVoice(s, v)) unresolvedCounts[v] = 0;
+            }
+            if (unresolvedCounts.Count > 0)
+            {
+                for (var i = 0; i < lines.Count; i++)
+                {
+                    var l = lines[i];
+                    if (l.Speaker != "them" || l.Voice is not { } v) continue;
+                    if (!unresolvedCounts.TryGetValue(v, out var taken) || taken >= UnnamedSpeakerSampleLines) continue;
+                    selected.Add(i);
+                    unresolvedCounts[v] = taken + 1;
+                }
+            }
+
+            if (selected.Count == 0)
+            {
+                var perVoice = new Dictionary<int, int>();
+                for (var i = 0; i < lines.Count; i++)
+                {
+                    var l = lines[i];
+                    if (l.Speaker != "them" || l.Voice is not { } v || !voiceNumbers.ContainsKey(v)) continue;
+                    var taken = perVoice.GetValueOrDefault(v);
+                    if (taken >= UnnamedSpeakerSampleLines) continue;
+                    selected.Add(i);
+                    perVoice[v] = taken + 1;
+                }
+            }
+            indices = selected.ToList();
+        }
+
+        var prev = -1;
+        foreach (var i in indices)
+        {
+            if (prev >= 0 && i > prev + 1) sb.Append("…\n");
             var l = lines[i];
             var who = l.Speaker == "me" ? "你" : numbers.TryGetValue(l.Id, out var n) ? $"发言人{n}" : "对方";
             sb.Append($"[L{i + 1} {TranscriptExport.Clock(l.T)} {who}] {l.Src}\n");
+            prev = i;
         }
         return sb.ToString();
     }
@@ -1084,15 +1222,8 @@ public static class SpeakerNameGuess
     {
         var found = new Dictionary<int, VoiceGuess>();
         var refuted = new Dictionary<int, string>();
-        JsonArray? list;
-        try
-        {
-            var a = reply.IndexOf('{');
-            var b = reply.LastIndexOf('}');
-            list = a >= 0 && b > a ? JsonNode.Parse(reply[a..(b + 1)])?["speakers"] as JsonArray : null;
-        }
-        catch { return (found, refuted); }
-        if (list == null) return (found, refuted);
+        var root = AiJson.ParseObject(reply);
+        if (root?["speakers"] is not JsonArray list) return (found, refuted);
         var voiceOf = SpeakerLabels.VoiceNumbers(s).ToDictionary(kv => kv.Value, kv => kv.Key);
         var lines = s.Lines.Skip(Math.Max(0, s.Lines.Count - 400)).ToList();
         var cueList = keywords ?? [];
@@ -1100,9 +1231,8 @@ public static class SpeakerNameGuess
         static string Text(JsonNode? n) => n is JsonValue jv ? jv.ToString() : "";
         foreach (var item in list.OfType<JsonObject>())
         {
-            if (!int.TryParse(Text(item["speaker"]), out var number) || !voiceOf.TryGetValue(number, out var v)) continue;
-            var name = Text(item["name"]).Trim();
-            if (name.Length == 0 || name.Length > 40) continue;
+            if (!AiJson.TryReadInt(item["speaker"], out var number) || !voiceOf.TryGetValue(number, out var v)) continue;
+            if (!AiJson.TryCleanSingleLine(Text(item["name"]), 40, out var name) || name.Length == 0) continue;
             var e = Text(item["evidence"]);
             var digits = new string(e.SkipWhile(c => !char.IsDigit(c)).TakeWhile(char.IsDigit).ToArray());
             var ok = int.TryParse(digits, out var ln) && ln - 1 >= 0 && ln - 1 < lines.Count;
@@ -1181,8 +1311,9 @@ public sealed class SpeakerNamer(AiClient ai, SessionStore store)
             if (!force && s.Lines.Count < askedAt.GetValueOrDefault(id, -1000) + 20) return;
             if (store.Snapshot(id) is not { } latest) return;
             var numbers = SpeakerLabels.VoiceNumbers(latest);
-            // Everyone already has a name the user gave: nothing to ask.
-            if (numbers.Count == 0 || numbers.Keys.All(v => latest.VoiceNames?.ContainsKey(v.ToString()) == true)) return;
+            // Skip voices already named by the user or auto-matched from the voiceprint library;
+            // ordinary AI guesses remain eligible so the refuted correction channel stays active.
+            if (numbers.Count == 0 || numbers.Keys.All(v => SpeakerNameGuess.IsResolvedVoice(latest, v))) return;
             busy.Add(id);
             askedAt[id] = s.Lines.Count;
             lastAskedUtc[id] = DateTime.UtcNow;
@@ -1192,10 +1323,10 @@ public sealed class SpeakerNamer(AiClient ai, SessionStore store)
             try
             {
                 if (store.Snapshot(id, freezeLines: true) is not { } snapshot ||
-                    SpeakerNameGuess.Content(snapshot) is not { } content) return;
+                    SpeakerNameGuess.Content(snapshot, kw) is not { } content) return;
                 // No max_tokens cap and generous timeout so speaker name extraction never silently drops.
-                var reply = await ai.Chat(content, SpeakerNameGuess.BuildInstruction(kw), AiClient.Priority.Notes,
-                    json: true, timeout: TimeSpan.FromSeconds(60));
+                var reply = await ai.ChatStructured(content, SpeakerNameGuess.BuildInstruction(kw), AiClient.Priority.Notes,
+                    AiJsonSchemas.SpeakerNameGuess, timeout: TimeSpan.FromSeconds(60), reasoning: AiClient.ReasoningHint.Low);
                 var (found, refuted) = SpeakerNameGuess.Read(reply, snapshot, kw);
                 if (found.Count == 0 && refuted.Count == 0) return;
                 store.Mutate(id, x =>
