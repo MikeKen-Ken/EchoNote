@@ -111,8 +111,8 @@ public static class Snapshot
             Shot(new GlossaryWindow(model), "glossary");
             Shot(GroupScopeWindow.ForSnapshot("支付项目", model.Templates, ["weekly"]), "glossary-scope");
             Shot(new GlossaryCandidatesWindow(model), "glossary-candidates");
-            if (full != null) Shot(new ScratchpadWindow(full, _ => { }), "scratchpad");
-            foreach (var (tab, name) in new[] { (SettingsWindow.Subtitles, "subtitles"), (SettingsWindow.AiServices, "ai"), (SettingsWindow.Interpreting, "interpreting"), (SettingsWindow.Meetings, "meetings"), (SettingsWindow.Sync, "sync"), (SettingsWindow.General, "general") })
+            if (full != null) Shot(new ScratchpadWindow(full, _ => { }, model), "scratchpad");
+            foreach (var (tab, name) in new[] { (SettingsWindow.SpeechGlossary, "speech"), (SettingsWindow.Subtitles, "subtitles"), (SettingsWindow.Meetings, "meetings"), (SettingsWindow.Speakers, "speakers"), (SettingsWindow.IntegrationSync, "integration"), (SettingsWindow.General, "general") })
             {
                 var settings = new SettingsWindow(model) { Height = 1500 };
                 settings.ShowPage(tab);

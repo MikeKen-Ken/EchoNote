@@ -133,7 +133,7 @@ public sealed class AskMeetingWindow : Window
         util.Children.Add(sendBtn);
         var chip = new Border { Background = Ground, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 9, 3), Cursor = new Cursor(StandardCursorType.Hand),
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { modelDot, modelLabel } } };
-        chip.PointerReleased += (_, _) => App.Instance.OpenSettings(1);
+        chip.PointerReleased += (_, _) => App.Instance.OpenSettings(SettingsWindow.AiServices);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(chip);
         left.Children.Add(UiText.Bind(new TextBlock { FontSize = 11, Foreground = Palette.Grey2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) },
@@ -172,7 +172,7 @@ public sealed class AskMeetingWindow : Window
         var setup = UiText.Bind(new Button { Padding = new Thickness(14, 6), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) },
             (ContentControl.ContentProperty, () => L.T("去配置 AI 服务 →")));
         setup.Classes.Add("primary");
-        setup.Click += (_, _) => App.Instance.OpenSettings(1);
+        setup.Click += (_, _) => App.Instance.OpenSettings(SettingsWindow.AiServices);
         DockPanel.SetDock(setup, Dock.Right);
         var bannerText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         bannerText.Children.Add(UiText.Bind(new TextBlock { FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = WarnText }, (TextBlock.TextProperty, () => L.T("尚未配置 AI 大模型"))));

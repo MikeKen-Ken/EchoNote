@@ -9,4 +9,22 @@
   <string name="widget_quick_record_desc">點擊直接開啟會議錄音或查看歷史會議記錄</string>
   <string name="settings_screen_privacy_title">防錄影/投屏隱私保護</string>
   <string name="settings_screen_privacy_sub">開啟後阻止系統截圖、錄影與投屏顯示主畫面與會議詳情（預設關閉）</string>
+  <string name="settings_search_hint">搜尋設定項（如：模型、翻譯、聲紋、同步）</string>
+  <string name="settings_search_empty">沒有符合的設定項</string>
+  <string name="settings_search_clear">清除搜尋</string>
+  <string name="settings_search_count">符合 %1$d 項</string>
+  <string name="settings_cat_recognition_title">語音與詞庫</string>
+  <string name="settings_cat_recognition_summary">語音辨識模型、遠端 ASR、鏡像加速與詞庫</string>
+  <string name="settings_cat_subtitles_title">字幕與翻譯</string>
+  <string name="settings_cat_subtitles_summary">目標語言、翻譯源、懸浮字幕與隱私保護</string>
+  <string name="settings_cat_meeting_title">會議與紀要</string>
+  <string name="settings_cat_meeting_summary">自動紀要、範本、錄音留存與靜音自動結束</string>
+  <string name="settings_cat_speakers_title">發言人與聲紋</string>
+  <string name="settings_cat_speakers_summary">區分發言人、姓名顯示、觸發詞與聲紋庫</string>
+  <string name="settings_cat_integration_title">整合與雲端同步</string>
+  <string name="settings_cat_integration_summary">AI 大模型服務與多端雲端同步設定</string>
+  <string name="settings_cat_general_title">通用</string>
+  <string name="settings_cat_general_summary">介面語言、外觀、背景電池最佳化、更新與日誌</string>
+  <string name="session_export_copy_md">一鍵複製 Markdown 紀要</string>
+  <string name="session_export_copied_md">已複製 Markdown 紀要</string>
 </resources>

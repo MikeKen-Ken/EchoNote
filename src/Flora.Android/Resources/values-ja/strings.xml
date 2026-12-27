@@ -9,4 +9,22 @@
   <string name="widget_quick_record_desc">タップして会議録音を開始、または会議記録を開きます</string>
   <string name="settings_screen_privacy_title">画面キャプチャ・共有の保護</string>
   <string name="settings_screen_privacy_sub">オンにするとメイン画面と会議詳細のスクショ・録画・画面共有を防ぎます（既定オフ）</string>
+  <string name="settings_search_hint">設定を検索（モデル、翻訳、声紋、同期…）</string>
+  <string name="settings_search_empty">一致する設定項目がありません</string>
+  <string name="settings_search_clear">検索をクリア</string>
+  <string name="settings_search_count">%1$d 件一致</string>
+  <string name="settings_cat_recognition_title">音声と用語集</string>
+  <string name="settings_cat_recognition_summary">音声認識モデル、リモート ASR、ミラー加速、用語集</string>
+  <string name="settings_cat_subtitles_title">字幕と翻訳</string>
+  <string name="settings_cat_subtitles_summary">翻訳先言語、翻訳ソース、フローティング字幕、画面保護</string>
+  <string name="settings_cat_meeting_title">会議と議事録</string>
+  <string name="settings_cat_meeting_summary">自動議事録、テンプレート、録音保存、無音自動終了</string>
+  <string name="settings_cat_speakers_title">話者と声紋</string>
+  <string name="settings_cat_speakers_summary">話者分離、表示形式、トリガー語、声紋ライブラリ</string>
+  <string name="settings_cat_integration_title">連携とクラウド同期</string>
+  <string name="settings_cat_integration_summary">AI プロバイダーとマルチデバイスクラウド同期</string>
+  <string name="settings_cat_general_title">一般</string>
+  <string name="settings_cat_general_summary">表示言語、テーマ、バッテリー最適化、更新とログ</string>
+  <string name="session_export_copy_md">Markdown 議事録をコピー</string>
+  <string name="session_export_copied_md">Markdown 議事録をコピーしました</string>
 </resources>

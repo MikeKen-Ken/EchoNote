@@ -25,6 +25,7 @@ public partial class App : Application
     private TemplateWindow? templates;
     private GlossaryWindow? glossary;
     private SettingsWindow? settings;
+    private TodoCenterWindow? todoCenter;
     private ToastWindow? toast;
     private IClassicDesktopStyleApplicationLifetime? desktop;
     private readonly MeetingStartWatch meetingStartWatch = new();
@@ -312,6 +313,8 @@ public partial class App : Application
     {
         livePanel?.ApplyCapturable();
         subtitles?.ApplyCapturable();
+        meetingPrompt?.ApplyCapturable();
+        FloatingWindow.RefreshAllCapturable();
     }
 
     /// Applies the saved opacity to the live panel and the subtitles at once.
@@ -386,6 +389,21 @@ public partial class App : Application
             glossary.Closed += (_, _) => glossary = null;
         }
         Bring(glossary);
+    }
+
+    public void OpenTodos()
+    {
+        if (records is { IsVisible: true })
+        {
+            records.OpenTodoCenter();
+            return;
+        }
+        if (todoCenter == null)
+        {
+            todoCenter = new TodoCenterWindow(Model, id => OpenRecords(id, notes: true));
+            todoCenter.Closed += (_, _) => todoCenter = null;
+        }
+        Bring(todoCenter);
     }
 
     /// A normal window, in front.

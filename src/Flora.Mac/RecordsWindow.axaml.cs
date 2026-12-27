@@ -74,6 +74,7 @@ public partial class RecordsWindow : Window
         LinesList.ItemsSource = lines;
         LinesList.Tag = "";
         HookAudioSlider();
+        HookShortcuts();
         L.Changed += Refresh;
         Palette.ThemeChanged += OnThemeChanged;
         ReadingScale.Instance.PropertyChanged += OnReadingScaleChanged;
@@ -370,7 +371,7 @@ public partial class RecordsWindow : Window
         if (model.Notes.Status is NotesEngine.State.NoKey or NotesEngine.State.InvalidKey)
         {
             var cfg = new Button { Content = L.T("检查 AI 服务设置"), Padding = new Thickness(12, 5) };
-            cfg.Click += (_, _) => App.Instance.OpenSettings(1);
+            cfg.Click += (_, _) => App.Instance.OpenSettings(SettingsWindow.AiServices);
             actions.Children.Add(cfg);
         }
         stack.Children.Add(actions);
@@ -397,7 +398,9 @@ public partial class RecordsWindow : Window
     private AskMeetingWindow? askWindow;
     private TodoCenterWindow? todoWindow;
 
-    private void Todos_Click(object? sender, RoutedEventArgs e)
+    private void Todos_Click(object? sender, RoutedEventArgs e) => OpenTodoCenter();
+
+    internal void OpenTodoCenter()
     {
         if (todoWindow is { IsVisible: true })
         {
@@ -736,31 +739,9 @@ public partial class RecordsWindow : Window
         EditLine(vm);
     }
 
-    private async void EditLine(LineVM vm)
-    {
-        if (selected is not { } id || model.Store.Get(id) is not { } s) return;
-        var line = s.Lines.FirstOrDefault(l => l.Id == vm.Id);
-        if (line == null) return;
-        if (await LineEditWindow.Ask(this, vm.Who, vm.Time, line.Src, line.Dst) is not { } answer) return;
-        if (answer.Deleted)
-        {
-            if (!model.DeleteLine(id, vm.Id)) return;
-            ShowDetail(id, keepTab: true);
-            model.Say(L.T("已删除该句"));
-            return;
-        }
-        if (!model.UpdateLineText(id, vm.Id, answer.Src, answer.Dst)) return;
-        ShowDetail(id, keepTab: true);
-        model.Say(L.T("已保存修改"));
-    }
+    private void EditLine(LineVM vm) => BeginInlineEdit(vm);
 
-    private async void DeleteLineConfirm(LineVM vm)
-    {
-        if (selected is not { } id || model.Store.Get(id) is not { } s || s.Lines.All(l => l.Id != vm.Id)) return;
-        if (!await LineEditWindow.ConfirmDelete(this) || !model.DeleteLine(id, vm.Id)) return;
-        ShowDetail(id, keepTab: true);
-        model.Say(L.T("已删除该句"));
-    }
+    private async void DeleteLineConfirm(LineVM vm) => await DeleteLineConfirmAsync(vm);
 
     private async void FixWord(string heard)
     {
@@ -807,7 +788,7 @@ public partial class RecordsWindow : Window
         if (!model.Ai.HasKey)
         {
             model.Say(L.T("在「设置 › AI 服务」里接入一个大模型后可以生成纪要。"));
-            App.Instance.OpenSettings(1);
+            App.Instance.OpenSettings(SettingsWindow.AiServices);
             return;
         }
         if (s.Lines.Count == 0)
@@ -826,6 +807,10 @@ public partial class RecordsWindow : Window
     {
         if (selected == null || sender is not Button button) return;
         var menu = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedRight };
+        var copyMd = new MenuItem { Header = MacL10n.T("一键复制 Markdown 纪要") };
+        copyMd.Click += (_, _) => _ = CopyMarkdownSummaryAsync();
+        menu.Items.Add(copyMd);
+        menu.Items.Add(new Separator());
         (string Label, string Format)[] items =
         [
             ("Word 文档 (.docx)", "docx"), ("Markdown (.md)", "md"), ("文本 (.txt)", "txt"),

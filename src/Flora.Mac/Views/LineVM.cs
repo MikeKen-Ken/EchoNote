@@ -88,6 +88,25 @@ public sealed class LineVM : INotifyPropertyChanged
     }
     public bool HasDst => !string.IsNullOrEmpty(dst);
 
+    private bool isEditing;
+    private string editSrc = "";
+    private string editDst = "";
+
+    public bool IsEditing
+    {
+        get => isEditing;
+        set
+        {
+            if (isEditing == value) return;
+            isEditing = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsNotEditing));
+        }
+    }
+    public bool IsNotEditing => !isEditing;
+    public string EditSrc { get => editSrc; set => Set(ref editSrc, value); }
+    public string EditDst { get => editDst; set => Set(ref editDst, value); }
+
     private bool canReplay;
     public bool CanReplay
     {

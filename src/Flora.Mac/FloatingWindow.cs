@@ -12,8 +12,15 @@ namespace Flora.Mac;
 /// out of screen sharing unless the user lets them show.
 public abstract class FloatingWindow : Window
 {
+    private static readonly List<FloatingWindow> OpenPanels = [];
     protected readonly MacAppModel Model;
     private bool made;
+
+    public static void RefreshAllCapturable()
+    {
+        foreach (var panel in OpenPanels.ToArray())
+            panel.ApplyCapturable();
+    }
 
     protected FloatingWindow(MacAppModel model)
     {
@@ -26,7 +33,12 @@ public abstract class FloatingWindow : Window
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         Background = null;
         Icon = Icons.Window();
-        Opened += (_, _) => MakePanel();
+        Opened += (_, _) =>
+        {
+            if (!OpenPanels.Contains(this)) OpenPanels.Add(this);
+            MakePanel();
+        };
+        Closed += (_, _) => OpenPanels.Remove(this);
     }
 
     /// The NSWindow behind this window (off a real desktop, e.g. snapshots: none).
@@ -59,7 +71,7 @@ public abstract class FloatingWindow : Window
     }
 
     /// Kept out of captures unless 共享中可见 is chosen in settings.
-    public virtual void ApplyCapturable() => MacWindows.SetCapturable(NativeHandle, !Model.Settings.HideFromCaptures);
+    public virtual void ApplyCapturable() => MacWindows.SetCapturable(NativeHandle, !(Model?.Settings.HideFromCaptures ?? true));
 
     public void ApplyOpacity() => Opacity = AppSettings.ClampOpacity(Model.Settings.OverlayOpacity);
 

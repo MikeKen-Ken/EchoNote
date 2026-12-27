@@ -135,9 +135,9 @@
       android:layout_marginHorizontal="16dp"
       android:background="@color/flora_line" />
 
-  <!-- 防录屏/投屏隐私保护 -->
+  <!-- 后台运行与电池优化 -->
   <LinearLayout
-      android:id="@+id/settingsRowScreenPrivacy"
+      android:id="@+id/settingsRowBattery"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
       android:background="?attr/selectableItemBackground"
@@ -156,30 +156,39 @@
         android:orientation="vertical">
 
       <TextView
-          android:id="@+id/settingsScreenPrivacyTitle"
-          android:labelFor="@+id/settingsScreenPrivacySwitch"
+          android:id="@+id/settingsBatteryTitle"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
-          android:text="@string/settings_screen_privacy_title"
+          android:text="后台运行与电池优化"
           android:textColor="@color/flora_ink"
           android:textSize="15sp"
           android:textStyle="bold" />
 
       <TextView
-          android:id="@+id/settingsScreenPrivacySub"
+          android:id="@+id/settingsBatterySub"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:layout_marginTop="2dp"
           android:lineSpacingMultiplier="1.25"
-          android:text="@string/settings_screen_privacy_sub"
           android:textColor="@color/flora_muted"
           android:textSize="12sp" />
     </LinearLayout>
 
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/settingsScreenPrivacySwitch"
+    <TextView
+        android:id="@+id/settingsBatteryBadge"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content" />
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="6dp"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="3dp"
+        android:textSize="11.5sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_chevron_right" />
   </LinearLayout>
 
   <View

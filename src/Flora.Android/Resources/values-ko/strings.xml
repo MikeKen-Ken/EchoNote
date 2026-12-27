@@ -9,4 +9,22 @@
   <string name="widget_quick_record_desc">눌러서 바로 회의 녹음을 시작하거나 기록을 확인합니다</string>
   <string name="settings_screen_privacy_title">화면 캡처 및 공유 보호</string>
   <string name="settings_screen_privacy_sub">켜면 메인 및 회의 상세 화면의 스크린샷·녹화·화면 공유를 차단합니다 (기본 꺼짐)</string>
+  <string name="settings_search_hint">설정 검색 (모델, 번역, 성문, 동기화…)</string>
+  <string name="settings_search_empty">일치하는 설정이 없습니다</string>
+  <string name="settings_search_clear">검색 지우기</string>
+  <string name="settings_search_count">%1$d개 일치</string>
+  <string name="settings_cat_recognition_title">음성 및 용어집</string>
+  <string name="settings_cat_recognition_summary">음성 인식 모델, 원격 ASR, 다운로드 미러, 용어집</string>
+  <string name="settings_cat_subtitles_title">자막 및 번역</string>
+  <string name="settings_cat_subtitles_summary">대상 언어, 번역 엔진, 플로팅 자막 및 화면 보호</string>
+  <string name="settings_cat_meeting_title">회의 및 회의록</string>
+  <string name="settings_cat_meeting_summary">자동 회의록, 템플릿, 녹음 보관 및 무음 자동 종료</string>
+  <string name="settings_cat_speakers_title">화자 및 성문</string>
+  <string name="settings_cat_speakers_summary">화자 구분, 이름 표시, 키워드 및 성문 라이브러리</string>
+  <string name="settings_cat_integration_title">연동 및 클라우드 동기화</string>
+  <string name="settings_cat_integration_summary">AI 모델 서비스 및 다중 기기 클라우드 동기화</string>
+  <string name="settings_cat_general_title">일반</string>
+  <string name="settings_cat_general_summary">인터페이스 언어, 테마, 배터리 최적화, 업데이트 및 로그</string>
+  <string name="session_export_copy_md">Markdown 회의록 복사</string>
+  <string name="session_export_copied_md">Markdown 회의록이 복사되었습니다</string>
 </resources>

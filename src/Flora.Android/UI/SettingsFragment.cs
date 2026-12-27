@@ -60,7 +60,6 @@ public sealed class SettingsFragment : Fragment
     private View? rowUpdate;
     private View? rowGitHub;
 
-    private TextView? shortcutsHeader;
     private TextView? aiTitle;
     private TextView? aiSub;
     private TextView? aiBadge;
@@ -138,6 +137,7 @@ public sealed class SettingsFragment : Fragment
     private TextView? githubTitle;
     private TextView? githubSub;
 
+    private SettingsSearchController? searchController;
     private AndroidX.AppCompat.App.AlertDialog? activeDialog;
     private bool isStarted;
     private bool suppressEvents;
@@ -151,6 +151,7 @@ public sealed class SettingsFragment : Fragment
         BindCategories(view, savedInstanceState);
         BindViews(view);
         WireEvents();
+        searchController = SettingsSearchController.Attach(view, RequireContext(), () => SettingsSearchController.BuildEntries(view, RequireContext()), OnSearchHit);
     }
 
     public override void OnStart()
@@ -180,6 +181,7 @@ public sealed class SettingsFragment : Fragment
         activeDialog?.Dismiss();
         activeDialog = null;
 
+        searchController = null;
         categories.Clear();
         categoryBack = null;
         rowAi = null;
@@ -203,7 +205,6 @@ public sealed class SettingsFragment : Fragment
         rowUpdate = null;
         rowGitHub = null;
 
-        shortcutsHeader = null;
         aiTitle = null;
         aiSub = null;
         aiBadge = null;
@@ -303,27 +304,21 @@ public sealed class SettingsFragment : Fragment
     private void BindCategories(View root, Bundle? state)
     {
         var menu = root.FindViewById<LinearLayout>(Resource.Id.settingsCategories)!;
-        void Add(int pageId, int icon, string title, string summary)
+        void Add(int pageId, int icon)
         {
             var row = LayoutInflater.Inflate(Resource.Layout.settings_category, menu, false)!;
             row.FindViewById<ImageView>(Resource.Id.categoryIcon)!.SetImageResource(icon);
             row.Click += (_, _) => ShowCategory(pageId);
             menu.AddView(row);
-            categories.Add(new(row, root.FindViewById(pageId)!, title, summary));
+            categories.Add(new(row, root.FindViewById(pageId)!, "", ""));
         }
 
-        Add(Resource.Id.settingsMeetingPage, Resource.Drawable.ic_ready_template,
-            "会议与纪要", "实时重点、纪要更新、输出语言和模板");
-        Add(Resource.Id.settingsSubtitlesPage, Resource.Drawable.ic_ready_translate,
-            "字幕与翻译", "目标语言、翻译源和悬浮字幕");
-        Add(Resource.Id.settingsSpeakersPage, Resource.Drawable.ic_ready_speakers,
-            "发言人与声纹", "区分发言人、姓名显示和声纹库");
-        Add(Resource.Id.settingsRecordingPage, Resource.Drawable.ic_notification_mic,
-            "录音与后台", "保留录音、静音自动结束和电池优化");
-        Add(Resource.Id.settingsRecognitionPage, Resource.Drawable.ic_ready_waveform,
-            "语音识别与词库", "本机或远程模型、下载加速和词库");
-        Add(Resource.Id.settingsGeneralPage, Resource.Drawable.ic_tab_settings,
-            "通用与关于", "界面语言、外观、版本更新和日志");
+        Add(Resource.Id.settingsRecognitionPage, Resource.Drawable.ic_ready_waveform);
+        Add(Resource.Id.settingsSubtitlesPage, Resource.Drawable.ic_ready_translate);
+        Add(Resource.Id.settingsMeetingPage, Resource.Drawable.ic_ready_template);
+        Add(Resource.Id.settingsSpeakersPage, Resource.Drawable.ic_ready_speakers);
+        Add(Resource.Id.settingsIntegrationPage, Resource.Drawable.ic_ready_cloud);
+        Add(Resource.Id.settingsGeneralPage, Resource.Drawable.ic_tab_settings);
 
         categoryBack = new CategoryBackCallback(this);
         RequireActivity().OnBackPressedDispatcher.AddCallback(ViewLifecycleOwner, categoryBack);
@@ -339,6 +334,16 @@ public sealed class SettingsFragment : Fragment
 
     public void OpenRecognition() => ShowCategory(Resource.Id.settingsRecognitionPage);
 
+    private void OnSearchHit(int pageId, int focusViewId)
+    {
+        ShowCategory(pageId);
+        if (focusViewId == 0 || View is not { } root) return;
+        var scroll = root.FindViewById<ScrollView>(Resource.Id.settingsDetailScroll);
+        var target = root.FindViewById(focusViewId);
+        if (scroll == null || target == null) return;
+        scroll.Post(() => scroll.SmoothScrollTo(0, target.Top));
+    }
+
     private void ShowCategory(int pageId)
     {
         if (View is not { } root) return;
@@ -352,7 +357,7 @@ public sealed class SettingsFragment : Fragment
             category.Page.Visibility = category == active ? ViewStates.Visible : ViewStates.Gone;
         if (active != null)
         {
-            root.FindViewById<TextView>(Resource.Id.settingsHeading)!.Text = L.T(active.Title);
+            root.FindViewById<TextView>(Resource.Id.settingsHeading)!.Text = SettingsCategoryText.CategoryTitle(RequireContext(), active.Page.Id);
             root.FindViewById<ScrollView>(Resource.Id.settingsDetailScroll)!.ScrollTo(0, 0);
         }
     }
@@ -360,12 +365,13 @@ public sealed class SettingsFragment : Fragment
     private void LocalizeCategories()
     {
         var root = RequireView();
+        var ctx = RequireContext();
         root.FindViewById(Resource.Id.settingsBack)!.ContentDescription = L.T("返回");
         foreach (var category in categories)
         {
-            var title = L.T(category.Title);
+            var title = SettingsCategoryText.CategoryTitle(ctx, category.Page.Id);
             category.Row.FindViewById<TextView>(Resource.Id.categoryName)!.Text = title;
-            category.Row.FindViewById<TextView>(Resource.Id.categorySummary)!.Text = L.T(category.Summary);
+            category.Row.FindViewById<TextView>(Resource.Id.categorySummary)!.Text = SettingsCategoryText.CategorySummary(ctx, category.Page.Id);
             if (category.Page.Id == selectedPage)
                 root.FindViewById<TextView>(Resource.Id.settingsHeading)!.Text = title;
         }
@@ -394,7 +400,6 @@ public sealed class SettingsFragment : Fragment
         rowUpdate = root.FindViewById<View>(Resource.Id.settingsRowUpdate);
         rowGitHub = root.FindViewById<View>(Resource.Id.settingsRowGitHub);
 
-        shortcutsHeader = root.FindViewById<TextView>(Resource.Id.settingsShortcutsHeader);
         aiTitle = root.FindViewById<TextView>(Resource.Id.settingsAiTitle);
         aiSub = root.FindViewById<TextView>(Resource.Id.settingsAiSub);
         aiBadge = root.FindViewById<TextView>(Resource.Id.settingsAiBadge);
@@ -626,7 +631,6 @@ public sealed class SettingsFragment : Fragment
         var s = Model.Settings;
 
         LocalizeCategories();
-        if (shortcutsHeader != null) shortcutsHeader.Text = L.T("快捷入口");
         if (aiTitle != null) aiTitle.Text = L.T("AI 服务");
         if (aiSub != null)
         {
@@ -661,7 +665,7 @@ public sealed class SettingsFragment : Fragment
 
         if (uiLangTitle != null) uiLangTitle.Text = L.T("界面语言");
         if (uiLangSub != null) uiLangSub.Text = L.T("切换后立即生效。字幕和纪要语言可分别设置。");
-        if (uiLangValue != null) uiLangValue.Text = UiLanguageLabel(s.UiLanguage);
+        if (uiLangValue != null) uiLangValue.Text = SettingsUiLabels.UiLanguage(s.UiLanguage);
 
         if (themeTitle != null) themeTitle.Text = L.T("外观主题");
         if (themeSub != null) themeSub.Text = L.T("切换后立即生效，作用于主窗口、实时面板与悬浮字幕。");
@@ -682,7 +686,7 @@ public sealed class SettingsFragment : Fragment
         if (translatorTitle != null) translatorTitle.Text = L.T("翻译源");
         if (translatorSub != null)
             translatorSub.Text = L.T("正在说的话用它即时翻译。免费翻译不用注册，选「自动」时哪个能连上用哪个；选「AI 大模型」更准但更耗额度，没接入时改用免费翻译。说完的整句，接入了大模型就由大模型翻译。");
-        if (translatorValue != null) translatorValue.Text = MachineTranslatorLabel(s.MachineTranslator);
+        if (translatorValue != null) translatorValue.Text = SettingsUiLabels.MachineTranslator(s.MachineTranslator);
         if (floatingSubTitle != null) floatingSubTitle.Text = L.T("悬浮双语字幕条");
         if (floatingSubSub != null)
             floatingSubSub.Text = L.T("开会或看外语视频时，在屏幕顶层悬浮显示可拖动的双语字幕条（需授予悬浮窗权限）");
@@ -716,7 +720,7 @@ public sealed class SettingsFragment : Fragment
         if (speakerDisplayTitle != null) speakerDisplayTitle.Text = L.T("发言人显示");
         if (speakerDisplaySub != null)
             speakerDisplaySub.Text = L.T("选择逐字稿、纪要和导出文件中发言人的显示方式；单场会议也可在详情页单独切换。");
-        if (speakerDisplayValue != null) speakerDisplayValue.Text = SpeakerDisplayLabel(s.SpeakerDisplay);
+        if (speakerDisplayValue != null) speakerDisplayValue.Text = SettingsUiLabels.SpeakerDisplay(s.SpeakerDisplay);
 
         if (speakerKeywordsTitle != null) speakerKeywordsTitle.Text = L.T("姓名识别触发词");
         if (speakerKeywordsSub != null)
@@ -739,7 +743,7 @@ public sealed class SettingsFragment : Fragment
         suppressEvents = false;
 
         if (silenceEndTitle != null) silenceEndTitle.Text = L.T("静音自动结束");
-        if (silenceEndValue != null) silenceEndValue.Text = SilenceModeLabel(s.SilenceEnd);
+        if (silenceEndValue != null) silenceEndValue.Text = SettingsUiLabels.SilenceMode(s.SilenceEnd);
 
         var silenceEnabled = s.SilenceEnd != MeetingEndWatch.Silence.Off;
         if (silenceMinutesTitle != null)
@@ -835,6 +839,7 @@ public sealed class SettingsFragment : Fragment
 
         if (githubTitle != null) githubTitle.Text = L.T("GitHub 项目仓库");
         if (githubSub != null) githubSub.Text = ReleaseCheck.RepoUrl.Replace("https://", "", StringComparison.OrdinalIgnoreCase);
+        searchController?.RefreshLocalization();
     }
 
     // MARK: Actions & Pickers
@@ -1142,13 +1147,6 @@ public sealed class SettingsFragment : Fragment
             Model.SaveSettings();
         });
     }
-
-    private static string SpeakerDisplayLabel(SpeakerDisplayMode mode) => mode switch
-    {
-        SpeakerDisplayMode.NameWithNumber => L.T("姓名（编号）"),
-        SpeakerDisplayMode.NumberOnly => L.T("仅编号（匿名）"),
-        _ => L.T("仅姓名"),
-    };
 
     private void ShowSpeakerDisplayPicker()
     {
@@ -2183,30 +2181,6 @@ public sealed class SettingsFragment : Fragment
         badge.SetTextColor(new Color(fg));
         badge.Background = LiveNotesViewBuilder.MakeRounded(bg, 8 * dp);
     }
-
-    private static string UiLanguageLabel(string code) => code switch
-    {
-        "zh-CN" => "简体中文",
-        "zh-TW" => "繁體中文",
-        "en" => "English",
-        "ja" => "日本語",
-        "ko" => "한국어",
-        _ => L.T("跟随系统"),
-    };
-
-    private static string MachineTranslatorLabel(string id) => id switch
-    {
-        MachineTranslators.Auto => L.T("自动（推荐）"),
-        MachineTranslators.Ai => L.T("AI 大模型"),
-        _ => MachineTranslators.ById(id) is { } e ? L.T(e.Name) : L.T("自动（推荐）"),
-    };
-
-    private static string SilenceModeLabel(MeetingEndWatch.Silence mode) => mode switch
-    {
-        MeetingEndWatch.Silence.End => L.T("直接结束"),
-        MeetingEndWatch.Silence.Off => L.T("不处理"),
-        _ => L.T("先提醒再结束"),
-    };
 
     private void ShowToast(string message)
     {

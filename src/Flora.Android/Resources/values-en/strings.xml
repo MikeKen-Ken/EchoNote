@@ -9,4 +9,22 @@
   <string name="widget_quick_record_desc">Tap to start a meeting recording or open meeting records</string>
   <string name="settings_screen_privacy_title">Screen capture privacy</string>
   <string name="settings_screen_privacy_sub">Block screenshots, screen recording, and casting on main and detail screens (off by default)</string>
+  <string name="settings_search_hint">Search settings (model, translation, voiceprint, sync…)</string>
+  <string name="settings_search_empty">No matching settings</string>
+  <string name="settings_search_clear">Clear search</string>
+  <string name="settings_search_count">%1$d match(es)</string>
+  <string name="settings_cat_recognition_title">Speech &amp; Glossary</string>
+  <string name="settings_cat_recognition_summary">ASR models, remote ASR, China mirror, and glossary</string>
+  <string name="settings_cat_subtitles_title">Subtitles &amp; Translation</string>
+  <string name="settings_cat_subtitles_summary">Target language, translator, floating subtitles, and capture privacy</string>
+  <string name="settings_cat_meeting_title">Meetings &amp; Notes</string>
+  <string name="settings_cat_meeting_summary">Live notes, templates, audio retention, and silence auto-end</string>
+  <string name="settings_cat_speakers_title">Speakers &amp; Voiceprints</string>
+  <string name="settings_cat_speakers_summary">Speaker diarization, display mode, keywords, and voiceprints</string>
+  <string name="settings_cat_integration_title">Integrations &amp; Sync</string>
+  <string name="settings_cat_integration_summary">AI model providers and multi-device cloud sync</string>
+  <string name="settings_cat_general_title">General</string>
+  <string name="settings_cat_general_summary">Language, theme, battery optimization, updates, and logs</string>
+  <string name="session_export_copy_md">Copy Markdown Notes</string>
+  <string name="session_export_copied_md">Markdown notes copied</string>
 </resources>

@@ -9,9 +9,8 @@ using Flora.Localization;
 namespace Flora.Mac;
 
 /// 随手记: the meeting's own notes in a roomy editor, with quick tags and a timestamp (the Windows
-/// app's ScratchpadWindow). Opened from the live panel (which never takes the keyboard) and from the
-/// records' 展开编辑; `onSave` gets the text on 保存笔记 or ⌘↩.
-public sealed class ScratchpadWindow : Window
+/// app's ScratchpadWindow). Inherits FloatingWindow so Tier A capture protection applies automatically.
+public sealed class ScratchpadWindow : FloatingWindow
 {
     private static IBrush BorderSubtle => Palette.Line;
     private static IBrush StarBg => Palette.WarnBg;
@@ -22,24 +21,87 @@ public sealed class ScratchpadWindow : Window
     private readonly TextBox editor;
     private readonly TextBlock charCount = new() { FontSize = 11.5, Foreground = Palette.Grey, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button clearBtn;
-    private readonly MacAppModel? model;
 
-    public ScratchpadWindow(Session session, Action<string> onSave, MacAppModel? model = null)
+    public ScratchpadWindow(Session session, Action<string> onSave, MacAppModel? model = null) : base(model!)
     {
-        this.model = model;
         Title = L.T("随手记");
-        Icon = Icons.Window();
         Width = 520;
         Height = 420;
         MinWidth = 420;
         MinHeight = 330;
+        CanResize = true;
+        ShowActivated = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Topmost = true;
-        Background = Palette.Ground;
         Foreground = Palette.Ink;
 
-        // Header
         var starred = session.Lines.Where(l => l.Starred == true).ToList();
+        var header = BuildHeader(session, starred);
+        DockPanel.SetDock(header, Dock.Top);
+
+        editor = new TextBox
+        {
+            Classes = { "bare" }, Text = session.UserNotes ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top,
+            FontSize = 14, LineHeight = 22, Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+            PlaceholderText = L.T("点上方标签快速记录，或直接输入你的会议重点、待确认问题…"),
+        };
+        var editorCard = new Border
+        {
+            Background = Palette.Surface, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12),
+            BoxShadow = Palette.CreateCardShadow(12, 2, 0x14),
+            Child = editor,
+        };
+        editor.GotFocus += (_, _) => { AllowKey(true); editorCard.BorderBrush = Palette.Primary; };
+        editor.LostFocus += (_, _) => editorCard.BorderBrush = BorderSubtle;
+        editor.TextChanged += (_, _) => RefreshState();
+
+        clearBtn = new Button { Content = L.T("清空"), Classes = { "ghost" }, FontSize = 12, Padding = new Thickness(10, 5) };
+        clearBtn.Click += (_, _) => { editor.Text = ""; editor.Focus(); };
+        void CommitAndClose()
+        {
+            onSave(editor.Text ?? "");
+            Close();
+        }
+        var footer = BuildFooter(CommitAndClose);
+        DockPanel.SetDock(footer, Dock.Bottom);
+
+        var body = BuildBody(starred, editorCard);
+        var root = new Border
+        {
+            Background = Palette.Ground, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            ClipToBounds = true, BoxShadow = Palette.CreateCardShadow(20, 4, 0x18),
+            Child = new DockPanel { Children = { header, footer, body } },
+        };
+        DragBy(header);
+        ResizeFromCorner(root);
+        Content = root;
+
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            else if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Meta)) { e.Handled = true; CommitAndClose(); }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        RefreshState();
+        void OnStateChanged() => Dispatcher.UIThread.Post(ApplyCapturable);
+        if (Model != null) Model.StateChanged += OnStateChanged;
+        Closed += (_, _) =>
+        {
+            AllowKey(false);
+            if (Model != null) Model.StateChanged -= OnStateChanged;
+        };
+        Opened += (_, _) =>
+        {
+            ApplyCapturable();
+            AllowKey(true);
+            Dispatcher.UIThread.Post(() =>
+            {
+                editor.Focus();
+                editor.CaretIndex = (editor.Text ?? "").Length;
+            }, DispatcherPriority.Loaded);
+        };
+    }
+
+    private Border BuildHeader(Session session, List<TranscriptLine> starred)
+    {
         var pill = new Border
         {
             Background = starred.Count > 0 ? StarBg : Palette.Ground, BorderBrush = starred.Count > 0 ? StarBorder : BorderSubtle,
@@ -62,42 +124,19 @@ public sealed class ScratchpadWindow : Window
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(new TextBlock { Text = L.T("随手记"), FontSize = 15, FontWeight = FontWeight.SemiBold });
         titles.Children.Add(new TextBlock { Text = L.T("AI 整理纪要时会优先纳入"), FontSize = 11.5, Foreground = Palette.Grey, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-        var header = new Border
+        return new Border
         {
             Background = Palette.Surface, BorderBrush = BorderSubtle, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(18, 13),
             Child = new DockPanel { Children = { pill, badge, titles } },
         };
-        DockPanel.SetDock(header, Dock.Top);
+    }
 
-        // The editor
-        editor = new TextBox
-        {
-            Classes = { "bare" }, Text = session.UserNotes ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top,
-            FontSize = 14, LineHeight = 22, Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            PlaceholderText = L.T("点上方标签快速记录，或直接输入你的会议重点、待确认问题…"),
-        };
-        var editorCard = new Border
-        {
-            Background = Palette.Surface, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1.2), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12),
-            BoxShadow = Palette.CreateCardShadow(12, 2, 0x14),
-            Child = editor,
-        };
-        editor.GotFocus += (_, _) => editorCard.BorderBrush = Palette.Primary;
-        editor.LostFocus += (_, _) => editorCard.BorderBrush = BorderSubtle;
-        editor.TextChanged += (_, _) => RefreshState();
-
-        // Footer
-        clearBtn = new Button { Content = L.T("清空"), Classes = { "ghost" }, FontSize = 12, Padding = new Thickness(10, 5) };
-        clearBtn.Click += (_, _) => { editor.Text = ""; editor.Focus(); };
+    private Border BuildFooter(Action commitAndClose)
+    {
         var cancel = new Button { Content = L.T("取消"), Padding = new Thickness(14, 6) };
         cancel.Click += (_, _) => Close();
         var save = new Button { Content = L.T("保存笔记"), Classes = { "primary" }, Padding = new Thickness(18, 6) };
-        void CommitAndClose()
-        {
-            onSave(editor.Text ?? "");
-            Close();
-        }
-        save.Click += (_, _) => CommitAndClose();
+        save.Click += (_, _) => commitAndClose();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { clearBtn, cancel, save } };
         DockPanel.SetDock(buttons, Dock.Right);
         var info = new StackPanel
@@ -105,14 +144,15 @@ public sealed class ScratchpadWindow : Window
             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             Children = { charCount, new TextBlock { Text = "  ·  " + L.T("⌘↩ 保存"), FontSize = 11.5, Foreground = Palette.Grey2, VerticalAlignment = VerticalAlignment.Center } },
         };
-        var footer = new Border
+        return new Border
         {
             Background = Palette.Surface, BorderBrush = BorderSubtle, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 11),
             Child = new DockPanel { Children = { buttons, info } },
         };
-        DockPanel.SetDock(footer, Dock.Bottom);
+    }
 
-        // Quick tags, the editor, and the latest starred line
+    private DockPanel BuildBody(List<TranscriptLine> starred, Border editorCard)
+    {
         var tags = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         (string Label, Func<string> Snippet)[] snippets =
         [
@@ -151,41 +191,15 @@ public sealed class ScratchpadWindow : Window
             body.Children.Add(star);
         }
         body.Children.Add(editorCard);
-
-        Content = new DockPanel { Children = { header, footer, body } };
-
-        AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
-            else if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Meta)) { e.Handled = true; CommitAndClose(); }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        RefreshState();
-        void OnStateChanged() => Dispatcher.UIThread.Post(ApplyCapturable);
-        if (this.model != null) this.model.StateChanged += OnStateChanged;
-        Closed += (_, _) =>
-        {
-            if (this.model != null) this.model.StateChanged -= OnStateChanged;
-        };
-        Opened += (_, _) =>
-        {
-            ApplyCapturable();
-            Dispatcher.UIThread.Post(() =>
-            {
-                editor.Focus();
-                editor.CaretIndex = (editor.Text ?? "").Length;
-            }, DispatcherPriority.Loaded);
-        };
+        return body;
     }
-
-    private IntPtr NativeHandle => TryGetPlatformHandle() is { HandleDescriptor: "NSWindow" } h ? h.Handle : IntPtr.Zero;
-
-    public void ApplyCapturable() => MacWindows.SetCapturable(NativeHandle, !(model?.Settings.HideFromCaptures ?? true));
 
     /// Opens it in front: the app may not be active (the live panel never takes the keyboard).
     public void ShowInFront(Window? owner)
     {
         if (owner is { IsVisible: true } and not FloatingWindow) Show(owner);
         else Show();
+        AllowKey(true);
         MacWindows.ActivateApp();
         Activate();
     }

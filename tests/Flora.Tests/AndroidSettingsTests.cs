@@ -58,7 +58,7 @@ public class AndroidSettingsTests
         Assert.DoesNotContain("readySpeakersSwitch", live);
         Assert.DoesNotContain("readyKeepAudio", live);
         Assert.DoesNotContain("settingsSpeakerVoicesSwitch", File.ReadAllText(Path.Combine(layouts, "settings_speakers.xml")));
-        Assert.DoesNotContain("settingsKeepAudioSwitch", File.ReadAllText(Path.Combine(layouts, "settings_recording.xml")));
+        Assert.DoesNotContain("settingsKeepAudioSwitch", File.ReadAllText(Path.Combine(layouts, "settings_meeting.xml")));
         foreach (var page in new[] { "SetupActivity", "LiveFragment", "PocketActivity" })
             Assert.DoesNotContain("纯录音", File.ReadAllText(Path.Combine(dir, "UI", page + ".cs")));
         var model = File.ReadAllText(Path.Combine(dir, "Core", "AndroidAppModel.cs"));
@@ -75,12 +75,12 @@ public class AndroidSettingsTests
         var fragment = File.ReadAllText(Path.Combine(Project(), "UI", "SettingsFragment.cs"));
         var sections = new Dictionary<string, string[]>
         {
-            ["meeting"] = ["LiveNotesTitle", "NotesInterval", "FocusInterval", "NotesLangTitle", "TemplatesTitle"],
-            ["subtitles"] = ["TargetLangTitle", "TranslatorTitle", "FloatingSubTitle", "FloatingOpacityTitle"],
-            ["speakers"] = ["SpeakerVoicesTitle", "RedoSpeakersTitle", "SpeakerDisplayTitle", "SpeakerKeywordsTitle", "VoiceLibraryTitle"],
-            ["recording"] = ["KeepAudioTitle", "SilenceEndTitle", "SilenceMinutesTitle", "BatteryTitle"],
             ["recognition"] = ["ModelsTitle", "MirrorTitle", "GlossaryTitle"],
-            ["general"] = ["UiLangTitle", "ThemeTitle", "ScreenPrivacyTitle", "UpdateTitle", "ExportLogTitle", "GitHubTitle"]
+            ["subtitles"] = ["TargetLangTitle", "TranslatorTitle", "FloatingSubTitle", "FloatingOpacityTitle", "ScreenPrivacyTitle"],
+            ["meeting"] = ["LiveNotesTitle", "NotesInterval", "FocusInterval", "NotesLangTitle", "TemplatesTitle", "KeepAudioTitle", "SilenceEndTitle", "SilenceMinutesTitle"],
+            ["speakers"] = ["SpeakerVoicesTitle", "RedoSpeakersTitle", "SpeakerDisplayTitle", "SpeakerKeywordsTitle", "VoiceLibraryTitle"],
+            ["integration"] = ["AiTitle", "SyncTitle"],
+            ["general"] = ["UiLangTitle", "ThemeTitle", "BatteryTitle", "UpdateTitle", "ExportLogTitle", "GitHubTitle"],
         };
         static IEnumerable<string> Entries(XDocument document) => document.Descendants()
             .Select(e => (string?)e.Attribute(Android + "id"))
@@ -88,10 +88,11 @@ public class AndroidSettingsTests
                 && (id.EndsWith("Title", StringComparison.Ordinal) || id.EndsWith("Interval", StringComparison.Ordinal)))
             .Select(id => id["@+id/settings".Length..]);
 
-        Assert.Equal(new[] { "AiTitle", "SyncTitle" }, Entries(main));
+        Assert.Empty(Entries(main));
+        Assert.Contains(main.Descendants().Select(e => (string?)e.Attribute(Android + "id")), id => id == "@+id/settingsSearchInput");
         var includes = main.Descendants("include").Select(e => (string?)e.Attribute("layout")).ToArray();
         Assert.Equal(sections.Count, includes.Length);
-        var entries = Regex.Matches(fragment, @"\bAdd\(Resource\.Id\.(settings\w+Page),")
+        var entries = Regex.Matches(fragment, @"\bAdd\(Resource\.Id\.(settings\w+Page)")
             .Select(m => m.Groups[1].Value).ToArray();
         Assert.Equal(sections.Count, entries.Length);
         foreach (var (name, expected) in sections)

@@ -92,7 +92,7 @@
         </Style>
     </Window.Styles>
 
-    <Grid ColumnDefinitions="290,*">
+    <Grid x:Name="MainSplitGrid" ColumnDefinitions="290,*">
         <!-- Sidebar -->
         <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
             <DockPanel Margin="14,16,8,12">
@@ -411,7 +411,7 @@
                                                                    ToolTip.Tip="{local:Loc 标星重点（AI 整理纪要时优先纳入）}" PointerReleased="StarLine_Click"/>
                                                     </StackPanel>
                                                 </StackPanel>
-                                                <StackPanel Grid.Column="1">
+                                                <StackPanel Grid.Column="1" IsVisible="{Binding IsNotEditing}">
                                                     <local:SelectableText Source="{Binding Src}" Marks="{Binding Fixes}" Query="{Binding $parent[ItemsControl].Tag}"
                                                                           FontSize="{Binding CurrentBodyFontSize, Source={x:Static local:ReadingScale.Instance}}"
                                                                           LineHeight="{Binding CurrentBodyLineHeight, Source={x:Static local:ReadingScale.Instance}}"
@@ -422,6 +422,25 @@
                                                                           LineHeight="{Binding CurrentSecondaryLineHeight, Source={x:Static local:ReadingScale.Instance}}"
                                                                           Margin="0,3,0,0"/>
                                                 </StackPanel>
+                                                <Border Grid.Column="1" IsVisible="{Binding IsEditing}" Background="{DynamicResource FieldBg}"
+                                                        BorderBrush="{DynamicResource Primary}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                                    <StackPanel Spacing="6">
+                                                        <TextBox Text="{Binding EditSrc, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap"
+                                                                 FontSize="{Binding CurrentBodyFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                                                 PlaceholderText="{local:Loc 输入原文内容}" KeyDown="InlineEditor_KeyDown"/>
+                                                        <TextBox Text="{Binding EditDst, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap"
+                                                                 FontSize="{Binding CurrentSecondaryFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                                                 PlaceholderText="{local:Loc 留空可清除译文}" KeyDown="InlineEditor_KeyDown"/>
+                                                        <DockPanel LastChildFill="False">
+                                                            <Button DockPanel.Dock="Left" Classes="deleteText" Content="{local:Loc 删除此句}" FontSize="12" Padding="8,4"
+                                                                    Click="InlineDeleteLine_Click"/>
+                                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                                                                <Button Content="{local:Loc 取消}" FontSize="12" Padding="10,4" Click="InlineCancelEdit_Click"/>
+                                                                <Button Classes="primary" Content="{local:Loc 保存}" FontSize="12" Padding="12,4" Click="InlineSaveEdit_Click"/>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </StackPanel>
+                                                </Border>
                                                 <Border Grid.Column="2" Classes="editLine" CornerRadius="4" Padding="5,2" Margin="8,-2,0,0" Background="Transparent"
                                                         VerticalAlignment="Top" Cursor="Hand" ToolTip.Tip="{local:Loc 编辑逐字稿}" PointerReleased="EditLine_Click">
                                                     <TextBlock Text="✎" Foreground="{DynamicResource Faint}" FontSize="13"/>

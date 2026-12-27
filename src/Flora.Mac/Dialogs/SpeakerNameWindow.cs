@@ -5,9 +5,11 @@ using Flora.Localization;
 
 namespace Flora.Mac;
 
+public sealed record SpeakerNameResult(string Name, bool EnrollVoice);
+
 /// Names a speaker (or a new one, for a line moved to someone not yet in the meeting): a small card
 /// under the name that was clicked. Enter saves, Esc cancels; "" puts 发言人 N back.
-public sealed class SpeakerNameWindow : CardWindow<string>
+public sealed class SpeakerNameWindow : CardWindow<SpeakerNameResult>
 {
     /// Under a name near the screen's edge: moved back inside its work area.
     private void KeepOnScreen()
@@ -21,29 +23,49 @@ public sealed class SpeakerNameWindow : CardWindow<string>
     }
 
     /// `at`: where to open, in screen pixels (null: centred on `owner`).
-    public static Task<string?> Ask(Window owner, PixelPoint? at, int number, string current) =>
-        new SpeakerNameWindow(at, number, current, isNew: false).Ask(owner);
+    public static async Task<string?> Ask(Window owner, PixelPoint? at, int number, string current) =>
+        (await new SpeakerNameWindow(at, number, current, isNew: false, canEnroll: false, alreadyEnrolled: false).Ask(owner))?.Name;
 
-    public static Task<string?> AskNew(Window owner, PixelPoint? at) => new SpeakerNameWindow(at, 0, "", isNew: true).Ask(owner);
+    public static Task<SpeakerNameResult?> AskWithEnroll(Window owner, PixelPoint? at, int number, string current, bool canEnroll, bool alreadyEnrolled) =>
+        new SpeakerNameWindow(at, number, current, isNew: false, canEnroll: canEnroll, alreadyEnrolled: alreadyEnrolled).Ask(owner);
 
-    public static Window ForSnapshot(int number, string current) => new SpeakerNameWindow(null, number, current, isNew: false);
+    public static async Task<string?> AskNew(Window owner, PixelPoint? at) =>
+        (await new SpeakerNameWindow(at, 0, "", isNew: true, canEnroll: false, alreadyEnrolled: false).Ask(owner))?.Name;
 
-    private SpeakerNameWindow(PixelPoint? at, int number, string current, bool isNew)
+    public static Window ForSnapshot(int number, string current) =>
+        new SpeakerNameWindow(null, number, current, isNew: false, canEnroll: true, alreadyEnrolled: false);
+
+    private SpeakerNameWindow(PixelPoint? at, int number, string current, bool isNew, bool canEnroll, bool alreadyEnrolled)
     {
         if (at is { } p)
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
             Position = new PixelPoint(p.X - 26, p.Y - 16);
         }
-        var body = new StackPanel { Width = 280 };
+        var body = new StackPanel { Width = 290 };
         body.Children.Add(UiText.Bind(new TextBlock { FontSize = 13, FontWeight = FontWeight.SemiBold },
             (TextBlock.TextProperty, () => isNew ? L.T("新建发言人") : L.F("给「发言人 {0}」起个名字", number))));
         var box = UiText.Bind(new TextBox { Text = current, FontSize = 14, Margin = new Thickness(0, 10, 0, 0) },
             (TextBox.PlaceholderTextProperty, () => L.T("例如：张三、Daniel")));
         body.Children.Add(box);
         body.Children.Add(Note(() => isNew ? L.T("输入新发言人的名字，这句会归到 TA 名下。") : L.T("这场会议里这个人说的话都会显示这个名字，纪要里也会用它。"), 6));
+
+        CheckBox? enrollCheck = null;
+        if (!isNew && canEnroll)
+        {
+            enrollCheck = new CheckBox
+            {
+                Content = MacL10n.T("记住声纹（跨会议自动识别）"),
+                IsChecked = alreadyEnrolled,
+                FontSize = 12,
+                Margin = new Thickness(0, 10, 0, 0),
+            };
+            body.Children.Add(enrollCheck);
+        }
+
         var buttons = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = false };
-        var ok = Btn(() => L.T("保存"), "primary", () => Finish((box.Text ?? "").Trim()));
+        var ok = Btn(() => L.T("保存"), "primary", () =>
+            Finish(new SpeakerNameResult((box.Text ?? "").Trim(), enrollCheck?.IsChecked == true)));
         ok.Padding = new Thickness(16, 4);
         ok.IsDefault = true;
         var cancel = CancelButton();
@@ -55,7 +77,7 @@ public sealed class SpeakerNameWindow : CardWindow<string>
         buttons.Children.Add(cancel);
         if (current.Length > 0)
         {
-            var reset = Btn(() => L.F("恢复为发言人 {0}", number), "ghost", () => Finish(""));
+            var reset = Btn(() => L.F("恢复为发言人 {0}", number), "ghost", () => Finish(new SpeakerNameResult("", false)));
             reset.Classes.Add("muted");
             reset.Margin = new Thickness(-6, 0, 0, 0);
             DockPanel.SetDock(reset, Dock.Left);
@@ -65,14 +87,11 @@ public sealed class SpeakerNameWindow : CardWindow<string>
         SetBody(body, 16);
         Opened += (_, _) =>
         {
-            // Off a real desktop (snapshots) there is no app to bring forward and nothing to leave.
             if (TryGetPlatformHandle() is { HandleDescriptor: "NSWindow" })
             {
                 KeepOnScreen();
-                // Opened from the live panel, the app isn't active: the card takes the keyboard anyway.
                 MacWindows.ActivateApp();
                 Activate();
-                // A click elsewhere puts it away, as on Windows.
                 Deactivated += (_, _) => { if (IsVisible) Finish(default); };
             }
             box.Focus();
@@ -113,21 +132,28 @@ public static class LineSpeakerMenu
         menu.Items.Add(me);
         menu.Items.Add(new Separator());
         var fresh = new MenuItem { Header = L.T("＋ 设为新发言人…") };
-        fresh.Click += async (_, _) =>
+        fresh.Click += (_, _) => _ = AddNewSpeakerAsync();
+        async Task AddNewSpeakerAsync()
         {
             var name = await SpeakerNameWindow.AskNew(owner, Under(anchor));
             if (!string.IsNullOrWhiteSpace(name)) Moved(model.ReassignLineSpeaker(sessionId, vm.Id, "them", null, name));
-        };
+        }
         menu.Items.Add(fresh);
         if (vm.Renamable && vm.Voice is { } voice && vm.Number is { } num)
         {
             var rename = new MenuItem { Header = L.F("重命名「{0}」…", vm.Who) };
-            rename.Click += async (_, _) =>
+            rename.Click += (_, _) => _ = RenameAndMaybeEnrollAsync();
+            async Task RenameAndMaybeEnrollAsync()
             {
-                if (await SpeakerNameWindow.Ask(owner, Under(anchor), num, vm.RawName ?? "") is not { } name) return;
-                model.RenameVoice(sessionId, voice, name);
+                var canEnroll = model.CanEnrollVoice(sessionId, voice);
+                var enrolled = !string.IsNullOrWhiteSpace(vm.RawName) && model.Voices.HasName(vm.RawName);
+                if (await SpeakerNameWindow.AskWithEnroll(owner, Under(anchor), num, vm.RawName ?? "", canEnroll, enrolled) is not { } res)
+                    return;
+                model.RenameVoice(sessionId, voice, res.Name);
+                if (res.EnrollVoice && res.Name.Length > 0 && model.EnrollVoice(sessionId, voice, res.Name))
+                    model.Say(L.F("已记住「{0}」的声纹", res.Name));
                 onChanged();
-            };
+            }
             menu.Items.Add(rename);
         }
         menu.Open(anchor);

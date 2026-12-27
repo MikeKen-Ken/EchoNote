@@ -11,13 +11,13 @@ using Flora.Sync;
 
 namespace Flora.Mac;
 
-/// Settings (the Windows app's SettingsWindow), page for page: 字幕, AI 服务, 同声传译, 会议, 云同步,
-/// 通用. Every page is built from the settings,
-/// so a new interface language builds them again, on the same page.
+/// Settings aligned across all 3 platforms into 6 unified task categories + real-time search:
+/// 语音与词库, 字幕与翻译 (incl. 同声传译), 会议与纪要, 发言人与声纹, 集成与云同步 (incl. MCP), 通用.
 public sealed partial class SettingsWindow : Window
 {
-    /// The Windows app's tab numbers, which `App.OpenSettings` callers use.
-    public const int Subtitles = 0, AiServices = 1, Interpreting = 2, Meetings = 3, Sync = 4, General = 5;
+    /// Unified 6-category indices plus backward-compatible aliases for callers.
+    public const int SpeechGlossary = 0, Subtitles = 1, Meetings = 2, Speakers = 3, IntegrationSync = 4, General = 5;
+    public const int Interpreting = Subtitles, AiServices = IntegrationSync, Sync = IntegrationSync;
 
     private readonly MacAppModel model;
     private bool loading = true;
@@ -31,20 +31,23 @@ public sealed partial class SettingsWindow : Window
         this.model = model;
         UiText.Set(this, TitleProperty, () => L.F("{0} · 设置", Brand.Name));
         Icon = Icons.Window();
-        Width = 660;
-        Height = 680;
-        MinWidth = 580;
+        Width = 740;
+        Height = 700;
+        MinWidth = 620;
         MinHeight = 480;
         Background = Palette.Ground;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
+        var searchBar = BuildSearchBar();
+        DockPanel.SetDock(searchBar, Dock.Top);
         var tabBar = new Border
         {
             Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(8), Padding = new Thickness(2),
-            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 4), Child = tabs,
+            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 4), Child = tabs,
         };
         DockPanel.SetDock(tabBar, Dock.Top);
-        Content = new DockPanel { Children = { tabBar, pageHost } };
+        Content = new DockPanel { Children = { searchBar, tabBar, pageHost } };
+        HookSettingsSearchShortcuts();
 
         void OnLanguage() => Dispatcher.UIThread.Post(Rebuild);
         void OnAi() => Dispatcher.UIThread.Post(() =>
@@ -104,10 +107,10 @@ public sealed partial class SettingsWindow : Window
         Rebuild();
     }
 
-    /// Opens one page (a Windows tab number).
+    /// Opens one category page.
     public void ShowPage(int tab)
     {
-        page = tab is AiServices or Interpreting or Meetings or Sync or General ? tab : Subtitles;
+        page = tab is >= SpeechGlossary and <= General ? tab : SpeechGlossary;
         RenderTabs();
         pageHost.Content = pages.GetValueOrDefault(page);
     }
@@ -123,24 +126,36 @@ public sealed partial class SettingsWindow : Window
     {
         loading = true;
         pages.Clear();
-        pages[Subtitles] = Scroll(BuildSubtitles());
-        pages[AiServices] = Scroll(BuildAi());
-        pages[Interpreting] = Scroll(BuildInterpreting());
+        pages[SpeechGlossary] = Scroll(BuildSpeechAndGlossary());
+        pages[Subtitles] = Scroll(BuildSubtitlesAndTranslation());
         pages[Meetings] = Scroll(BuildMeetings());
-        pages[Sync] = Scroll(BuildSync());
+        pages[Speakers] = Scroll(BuildSpeakersSection());
+        pages[IntegrationSync] = Scroll(BuildIntegrationAndSync());
         pages[General] = Scroll(BuildGeneral());
         loading = false;
         ShowPage(page);
+        ApplySettingsSearch();
         _ = RefreshMics();
     }
 
     private void RenderTabs()
     {
         tabs.Children.Clear();
-        foreach (var (tab, name) in new[] { (Subtitles, "字幕"), (AiServices, "AI 服务"), (Interpreting, "同声传译"), (Meetings, "会议"), (Sync, "云同步"), (General, "通用") })
+        tabButtons.Clear();
+        (int Tab, string Name)[] items =
+        [
+            (SpeechGlossary, MacL10n.T("语音与词库")),
+            (Subtitles, L.T("字幕与翻译")),
+            (Meetings, L.T("会议与纪要")),
+            (Speakers, L.T("发言人与声纹")),
+            (IntegrationSync, MacL10n.T("集成与云同步")),
+            (General, L.T("通用")),
+        ];
+        foreach (var (tab, name) in items)
         {
-            var button = new RadioButton { Classes = { "tab" }, Content = L.T(name), GroupName = "settings-page", IsChecked = tab == page, Padding = new Thickness(16, 5) };
+            var button = new RadioButton { Classes = { "tab" }, Content = name, GroupName = "settings-page", IsChecked = tab == page, Padding = new Thickness(12, 5) };
             button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true && page != tab) ShowPage(tab); };
+            tabButtons[tab] = button;
             tabs.Children.Add(button);
         }
     }
@@ -240,7 +255,7 @@ public sealed partial class SettingsWindow : Window
 
     private void Save() => model.SaveSettings();
 
-    // MARK: 字幕
+    // MARK: 1. 语音与词库 / 2. 字幕与翻译 / 4. 发言人与声纹
 
     private CheckBox? translateOn;
     private ComboBox? listenMicBox;
@@ -252,11 +267,9 @@ public sealed partial class SettingsWindow : Window
     private TextBlock? fontText;
     private TextBlock? opacityText;
 
-    private Control BuildSubtitles()
+    private Control BuildSpeechAndGlossary()
     {
         var s = model.Settings;
-
-        // 收听
         listenMicBox = Combo([("", L.T("自动（系统麦克风）"))], s.ListenMicId ?? "", tag => { s.ListenMicId = tag.Length > 0 ? tag : null; Save(); }, 220);
         listenMicBox.MaxWidth = 300;
         listenMicRow = Row(L.T("用哪个麦克风"), listenMicBox);
@@ -266,7 +279,24 @@ public sealed partial class SettingsWindow : Window
             listenMicRow, fromHelp);
         RenderFrom();
 
-        // 翻译
+        glossaryHelp = Helper();
+        RenderGlossaryHelp();
+        var openGlossary = Btn(L.T("打开词库"), null, App.Instance.OpenGlossary);
+        openGlossary.HorizontalAlignment = HorizontalAlignment.Left;
+        openGlossary.Margin = new Thickness(0, 10, 0, 0);
+        var glossary = Panel(Overline(L.T("词库")),
+            Switch(L.T("识别后按词库纠正"), s.GlossaryOn, on => { s.GlossaryOn = on; Save(); }),
+            glossaryHelp,
+            Switch(L.T("疑似认错时让 AI 核对"), s.GlossaryAiCheck, on => { s.GlossaryAiCheck = on; Save(); }, 10),
+            Helper(L.T("一句话里有读音接近词条、但没到自动替换程度的字时，让大模型判断要不要改。只采纳改成词库写法的改动；会消耗你的大模型额度，默认关闭。")),
+            openGlossary);
+
+        return Pages(BuildRecognition(), listen, glossary);
+    }
+
+    private Control BuildSubtitlesAndTranslation()
+    {
+        var s = model.Settings;
         translateOn = Switch(L.T("翻译字幕"), s.TranslationOn, on => model.SetTranslation(on));
         var translate = Panel(Overline(L.T("翻译")), translateOn,
             Helper(L.T("默认关闭，只显示原文。开会时也可以在实时面板右上角或菜单栏菜单里随时打开。")),
@@ -276,7 +306,6 @@ public sealed partial class SettingsWindow : Window
                 s.MachineTranslator, tag => { s.MachineTranslator = tag.Length > 0 ? tag : MachineTranslators.Auto; Save(); }), 10),
             Helper(L.T("正在说的话用它即时翻译。免费翻译不用注册，选「自动」时哪个能连上用哪个；选「AI 大模型」更准但更耗额度，没接入时改用免费翻译。说完的整句，接入了大模型就由大模型翻译。")));
 
-        // 显示
         var display = SegBar(
             Seg(L.T("实时面板"), "display", s.Display == DisplayMode.Notes, () => { if (!loading) App.Instance.SetDisplay(DisplayMode.Notes); }),
             Seg(L.T("悬浮字幕"), "display", s.Display == DisplayMode.Subtitles, () => { if (!loading) App.Instance.SetDisplay(DisplayMode.Subtitles); }));
@@ -289,7 +318,6 @@ public sealed partial class SettingsWindow : Window
             s.SubtitleFontSize = font.Value;
             Save();
         };
-        // The transcript and notes text, in the live panel and the records window.
         var readScale = new Slider
         {
             Classes = { "light" }, Width = 190, Minimum = 80, Maximum = 200, TickFrequency = 10, IsSnapToTickEnabled = true,
@@ -330,7 +358,12 @@ public sealed partial class SettingsWindow : Window
             Switch(L.T("共享屏幕时，对对方隐藏实时面板和字幕"), s.HideFromCaptures, on => { s.HideFromCaptures = on; Save(); App.Instance.ApplyCapturable(); }, 10),
             Helper("默认开启：" + L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）") + " · " + L.T("共享中可见")));
 
-        // 发言人
+        return Pages(translate, show, BuildInterpreting());
+    }
+
+    private Control BuildSpeakersSection()
+    {
+        var s = model.Settings;
         speakerKeywordsCount = new TextBlock { Foreground = Palette.Grey, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         voiceLibraryCount = new TextBlock { Foreground = Palette.Grey, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         RenderSpeakerKeywordsCount();
@@ -354,21 +387,7 @@ public sealed partial class SettingsWindow : Window
             Helper(L.T("对话中出现这些词时，会更快触发 AI 识别发言人姓名，并将其作为提取线索。")),
             Row(L.T("跨会议全局声纹库"), library, 10),
             Helper(L.T("仅存声纹特征向量，不保留录音；跨会议自动认出老面孔")));
-
-        // 词库
-        glossaryHelp = Helper();
-        RenderGlossaryHelp();
-        var openGlossary = Btn(L.T("打开词库"), null, App.Instance.OpenGlossary);
-        openGlossary.HorizontalAlignment = HorizontalAlignment.Left;
-        openGlossary.Margin = new Thickness(0, 10, 0, 0);
-        var glossary = Panel(Overline(L.T("词库")),
-            Switch(L.T("识别后按词库纠正"), s.GlossaryOn, on => { s.GlossaryOn = on; Save(); }),
-            glossaryHelp,
-            Switch(L.T("疑似认错时让 AI 核对"), s.GlossaryAiCheck, on => { s.GlossaryAiCheck = on; Save(); }, 10),
-            Helper(L.T("一句话里有读音接近词条、但没到自动替换程度的字时，让大模型判断要不要改。只采纳改成词库写法的改动；会消耗你的大模型额度，默认关闭。")),
-            openGlossary);
-
-        return Pages(listen, BuildRecognition(), translate, show, speakers, glossary);
+        return Pages(speakers);
     }
 
     private void RenderFrom()
@@ -876,6 +895,10 @@ public sealed partial class SettingsWindow : Window
     private AutoCompleteBox? modelBox;
     private Button? keyLink, fetchBtn, saveProviderBtn;
 
+    private Border? notesSection;
+
+    private Control BuildIntegrationAndSync() => Pages(BuildAi(), BuildSync(), BuildMcpSection());
+
     private Control BuildAi()
     {
         var s = model.Settings;
@@ -920,25 +943,9 @@ public sealed partial class SettingsWindow : Window
             new DockPanel { Margin = new Thickness(0, 14, 0, 0), Children = { saveProviderBtn, delete } },
             Helper(L.T("key 加密保存在这台电脑上，不会出现在日志和导出文件里。")));
 
-        templateDefaultBox = Combo([], "", tid => { s.DefaultTemplateId = tid; Save(); }, 220);
-        templateDefaultBox.MaxDropDownHeight = 420;
-        FillTemplates();
-        var openTemplates = Btn(L.T("打开模板中心"), "ghost", () => App.Instance.OpenTemplates());
-        DockPanel.SetDock(openTemplates, Dock.Right);
-        var notes = Panel(Overline(L.T("纪要")),
-            Row(L.T("默认模板"), templateDefaultBox, 0),
-            new DockPanel
-            {
-                Margin = new Thickness(0, 2, 0, 6),
-                Children = { openTemplates, new TextBlock { Classes = { "helper" }, Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, Text = L.T("15 个内置模板：项目周会、站会、需求评审、复盘、客户拜访、面试……也可以自己做。") } },
-            },
-            Row(L.T("纪要用的语言"), Combo([("auto", L.T("跟字幕一致")), .. Languages.Target.Select(l => (l.Code, l.Name))], s.NotesLanguage, tag => { s.NotesLanguage = tag; Save(); })),
-            Switch(L.T("开会时实时整理纪要"), s.LiveNotes, on => { s.LiveNotes = on; Save(); }, 10),
-            Helper(L.T("打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。")));
-
         RenderProviders();
         RenderKey();
-        return Pages(current, editorCard, notes);
+        return Pages(current, editorCard);
     }
 
     private void FillTemplates()
@@ -1145,6 +1152,21 @@ public sealed partial class SettingsWindow : Window
     private Control BuildMeetings()
     {
         var s = model.Settings;
+        templateDefaultBox = Combo([], "", tid => { s.DefaultTemplateId = tid; Save(); }, 220);
+        templateDefaultBox.MaxDropDownHeight = 420;
+        FillTemplates();
+        var openTemplates = Btn(L.T("打开模板中心"), "ghost", () => App.Instance.OpenTemplates());
+        DockPanel.SetDock(openTemplates, Dock.Right);
+        notesSection = Panel(Overline(L.T("纪要")),
+            Row(L.T("默认模板"), templateDefaultBox, 0),
+            new DockPanel
+            {
+                Margin = new Thickness(0, 2, 0, 6),
+                Children = { openTemplates, new TextBlock { Classes = { "helper" }, Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, Text = L.T("15 个内置模板：项目周会、站会、需求评审、复盘、客户拜访、面试……也可以自己做。") } },
+            },
+            Row(L.T("纪要用的语言"), Combo([("auto", L.T("跟字幕一致")), .. Languages.Target.Select(l => (l.Code, l.Name))], s.NotesLanguage, tag => { s.NotesLanguage = tag; Save(); })),
+            Switch(L.T("开会时实时整理纪要"), s.LiveNotes, on => { s.LiveNotes = on; Save(); }, 10),
+            Helper(L.T("打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。")));
         var minutes = Combo(new[] { 5, 10, 15, 30 }.Select(m => (m.ToString(), L.F("{0} 分钟", m))), s.SilenceMinutes.ToString(),
             tag => { s.SilenceMinutes = int.TryParse(tag, out var m) ? m : 10; Save(); }, 90);
         var action = Combo([("Prompt", L.T("先提醒再结束")), ("End", L.T("直接结束")), ("Off", L.T("不处理"))], s.SilenceEnd.ToString(),
@@ -1161,7 +1183,7 @@ public sealed partial class SettingsWindow : Window
             Helper(L.T("录音只保存在本机，从不同步。压缩录音每小时约 20 MB，默认保留 30 天，可在下方调整。")),
             Row(L.T("录音自动清理"), Combo([("7", L.T("7 天后自动清理")), ("30", L.T("30 天后自动清理")), ("90", L.T("90 天后自动清理")), ("0", L.T("不自动清理"))],
                 s.AudioRetentionDays.ToString(), tag => { s.AudioRetentionDays = int.TryParse(tag, out var d) ? d : 30; Save(); }, 160), 10));
-        return Pages(end, detect, audio);
+        return Pages(notesSection, audio, end, detect);
     }
 
     // MARK: 云同步
@@ -1457,98 +1479,5 @@ public sealed partial class SettingsWindow : Window
         syncFeedback!.IsVisible = false;
         RenderSyncFields();
         RenderSyncStatus();
-    }
-
-    // MARK: 通用
-
-    private TextBlock? modelState;
-
-    private Control BuildGeneral()
-    {
-        var s = model.Settings;
-        var language = Panel(
-            Row(L.T("界面语言"), Combo([("auto", L.T("跟随系统")), ("zh-CN", "简体中文"), ("zh-TW", "繁體中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어")],
-                s.UiLanguage, tag =>
-                {
-                    s.UiLanguage = tag;
-                    s.Save();
-                    // After this event: the pages are built again, this box with them.
-                    Dispatcher.UIThread.Post(() => L.SetLanguage(tag));
-                }, 210), 0),
-            Helper(L.T("切换后立即生效。字幕和纪要语言可分别设置。")),
-            Row(L.T("外观主题"), Combo([("System", L.T("跟随系统")), ("Light", L.T("浅色")), ("Dark", L.T("深色"))],
-                s.Theme.ToString(), tag =>
-                {
-                    if (Enum.TryParse<ThemeMode>(tag, out var mode))
-                    {
-                        s.Theme = mode;
-                        s.Save();
-                        Dispatcher.UIThread.Post(() => Palette.Apply(mode));
-                    }
-                }, 210), 8),
-            Helper(L.T("切换后立即生效，作用于主窗口、实时面板与悬浮字幕。")));
-        // The switch reads the launch agent itself: it can be removed in System Settings › Login Items too.
-        var inBundle = MacLoginItem.AppPath() != null;
-        var login = Switch(L.T("登录 Mac 后自动启动"), MacLoginItem.Enabled, on =>
-        {
-            s.LaunchAtLogin = MacLoginItem.Set(on) && on;
-            Save();
-        });
-        login.IsEnabled = inBundle;
-        var startup = Panel(Overline(L.T("启动")), login,
-            Helper(inBundle ? L.T("登录后在菜单栏待命，不打开窗口。") : L.T("当前不是安装版（开发版），不能开机自启。")));
-        modelState = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        RenderModelState();
-        var data = Panel(Overline(L.T("本机模型与数据")), modelState,
-            new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 10, 0, 0),
-                Children = { Btn(L.T("打开数据文件夹"), null, () => MacWindows.Open(Paths.Roaming)), Btn(L.T("查看运行日志"), "ghost", () => MacWindows.Open(Paths.DebugLog)) },
-            });
-        var github = Btn(L.T("GitHub 项目仓库 ↗"), "ghost", () => MacWindows.Open(ReleaseCheck.RepoUrl));
-        github.HorizontalAlignment = HorizontalAlignment.Left;
-        github.Margin = new Thickness(-6, 4, 0, 0);
-        versionText = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        updateText = Helper();
-        updateBtn = new Button();
-        updateBtn.Click += async (_, _) =>
-        {
-            // A newer version opens the 发现新版本 box, where the user decides.
-            updateBtn.IsEnabled = false;
-            var found = App.Updates.AvailableVersion != null || await App.Updates.Check();
-            updateBtn.IsEnabled = true;
-            if (found) UpdateWindow.ShowFor(model, App.Updates);
-        };
-        DockPanel.SetDock(updateBtn, Dock.Right);
-        RenderUpdates();
-        var about = Panel(Overline(L.T("版本与更新")), new DockPanel { Children = { updateBtn, versionText } }, updateText, github);
-        return Pages(language, startup, data, about,
-            new TextBlock { Classes = { "helper" }, Margin = new Thickness(2, 0, 0, 0), Text = L.T("语音识别与发言人区分都在本机完成。开源组件与许可见安装目录里的 THIRD_PARTY_NOTICES.md。") });
-    }
-
-    private TextBlock? versionText, updateText;
-    private Button? updateBtn;
-
-    private void RenderUpdates()
-    {
-        if (versionText == null || updateText == null || updateBtn == null) return;
-        var u = App.Updates;
-        versionText.Text = $"{Brand.Name} {u.Version}";
-        var found = u.AvailableVersion;
-        updateBtn.Content = found != null ? L.F("查看新版本 {0}", found) : L.T("检查更新");
-        updateBtn.Classes.Set("primary", found != null);
-        updateText.Text = u.Status.Length > 0 ? u.Status
-            : u.Installed ? L.T("每 6 小时自动检查一次新版本，发现后会问你要不要更新。") : L.T("个人版未启用在线更新");
-    }
-
-    private void OnUpdates() => Dispatcher.UIThread.Post(RenderUpdates);
-
-    private void RenderModelState()
-    {
-        if (modelState == null) return;
-        var s = model.Settings;
-        modelState.Text = s.UseRemoteAsr ? L.F("当前模型：远程 · {0}", L.T(RemoteAsrPresets.Find(s.RemoteAsr.Provider).NameKey))
-            : model.ModelsReady ? L.F("当前模型：{0}", L.T(AsrModels.InfoOf(model.ActiveAsrModel).NameKey))
-            : L.T("识别模型未下载，首次收听前会自动下载");
     }
 }

@@ -45,7 +45,7 @@ public sealed class Wave1AndroidMacTests
     [Fact]
     public void Android_SettingsGeneralLayout_ValidXmlWithPrivacySwitch()
     {
-        var path = Path.Combine(RepoRoot(), "src", "Flora.Android", "Resources", "layout", "settings_general.xml");
+        var path = Path.Combine(RepoRoot(), "src", "Flora.Android", "Resources", "layout", "settings_subtitles.xml");
         var doc = XDocument.Load(path);
         var ids = doc.Descendants()
             .Select(e => e.Attributes().FirstOrDefault(a => a.Name.LocalName == "id")?.Value)
@@ -214,7 +214,9 @@ public sealed class Wave1AndroidMacTests
         Assert.Contains("Shared.IsVisible = false;", liveCs);
 
         var scratchpad = ReadRepoFile("src", "Flora.Mac", "ScratchpadWindow.cs");
-        Assert.Contains("MacWindows.SetCapturable", scratchpad);
+        Assert.Contains("class ScratchpadWindow : FloatingWindow", scratchpad);
+        var floating = ReadRepoFile("src", "Flora.Mac", "FloatingWindow.cs");
+        Assert.Contains("MacWindows.SetCapturable", floating);
 
         var records = ReadRepoFile("src", "Flora.Mac", "RecordsWindow.axaml.cs");
         Assert.DoesNotContain("JsonSerializer.Serialize(s.Notes)", records);

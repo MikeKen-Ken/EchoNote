@@ -65,9 +65,35 @@ public sealed class Wave4CParityFeaturesTests
         Assert.Contains("while (model.IsListening)", inbox);
 
         var main = File.ReadAllText(Path.Combine(root, "src", "Flora", "MainWindow.xaml.cs"));
+        var recAudio = File.ReadAllText(Path.Combine(root, "src", "Flora", "Workspaces", "RecordsLiveWorkspace.Audio.cs"));
         Assert.Contains("\"md-bundle\"", main);
-        Assert.Contains("TranscriptExport.WriteMarkdown(fs, s, model.Store.SessionFolder(s.Id), model.Settings.SpeakerDisplay, model.Store.Videos(s.Id), bundle: true)", main);
+        Assert.Contains("TranscriptExport.WriteMarkdown(fs, s, sessionFolder, speakerDisplay, videos, bundle: true)", main);
+        Assert.Contains("MainWindow.ExportSessionFileAsync(format, dlg.FileName, s, model.Store.SessionFolder(s.Id), model.Settings.SpeakerDisplay, model.Store.Videos(s.Id))", recAudio);
         Assert.Contains("InvalidDataException", main);
         Assert.Contains("MeetingPanel?.OpenLiveSearch()", main);
+    }
+
+    [Fact]
+    public void Wave3_MacParity_Shortcuts_CoachDrawer_And_InlineEdit()
+    {
+        var root = RepoRoot();
+        var shortcuts = File.ReadAllText(Path.Combine(root, "src", "Flora.Mac", "RecordsWindow.Shortcuts.cs"));
+        Assert.Contains("Key.F", shortcuts);
+        Assert.Contains("Key.B", shortcuts);
+        Assert.Contains("Key.K", shortcuts);
+        Assert.Contains("Key.Space", shortcuts);
+        Assert.Contains("Key.Left", shortcuts);
+        Assert.Contains("Key.Right", shortcuts);
+        Assert.Contains("CopyMarkdownSummaryAsync", shortcuts);
+
+        var liveAxaml = File.ReadAllText(Path.Combine(root, "src", "Flora.Mac", "LivePanel.axaml"));
+        Assert.Contains("x:Name=\"CoachDrawer\"", liveAxaml);
+        Assert.Contains("x:Name=\"CoachToggleBtn\"", liveAxaml);
+        Assert.Contains("x:Name=\"CoachUnreadDot\"", liveAxaml);
+
+        var liveCoach = File.ReadAllText(Path.Combine(root, "src", "Flora.Mac", "LivePanel.Coach.cs"));
+        Assert.Contains("Model.CoachChanged", liveCoach);
+        Assert.Contains("Model.EnableCoach", liveCoach);
+        Assert.Contains("CommandPaletteWindow.OpenPalette", liveCoach);
     }
 }

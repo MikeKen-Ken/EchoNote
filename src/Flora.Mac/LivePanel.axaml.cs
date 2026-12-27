@@ -88,6 +88,7 @@ public partial class LivePanel : FloatingWindow
             model.NotesChanged -= RenderNotes;
             model.StateChanged -= OnModelStateChanged;
             model.SpeakChanged -= RenderSpeak;
+            UnwireCoach();
         };
         // The panel never takes the keyboard, except while the user types something to say.
         SpeakInput.GotFocus += (_, _) => AllowKey(true);
@@ -111,6 +112,8 @@ public partial class LivePanel : FloatingWindow
         RenderPauseState();
         RenderSpeak();
         ApplyOpacityValue();
+        WireCoachAndShortcuts();
+        RenderCoach(Model.CoachView);
     }
 
     private void OnStoreChanged() => Dispatcher.UIThread.Post(() =>
@@ -410,6 +413,7 @@ public partial class LivePanel : FloatingWindow
         StartBtn.IsVisible = false;
         ModeBtn.IsVisible = false;
         EndBanner.IsVisible = false;
+        SyncCoachDrawerVisibility();
         if (!show) return;
         Place();
         ShowNoFocusWindow();
@@ -474,6 +478,7 @@ public partial class LivePanel : FloatingWindow
         clock.Start();
         ApplyOpacity();
         RenderNotes();
+        RenderCoach(Model.CoachView);
         Place();
         ShowNoFocusWindow();
     }
@@ -545,6 +550,7 @@ public partial class LivePanel : FloatingWindow
         StartBtn.IsVisible = true;
         LiveBox.IsVisible = false;
         EndBanner.IsVisible = false;
+        SyncCoachDrawerVisibility();
         // The notes are being rewritten over the whole meeting: show them.
         if (IsVisible && Model.Ai.HasKey) TabNotes.IsChecked = true;
     }

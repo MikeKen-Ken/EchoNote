@@ -16,6 +16,7 @@ using AndroidX.Activity.Result.Contract;
 using AndroidX.AppCompat.App;
 using AndroidX.Core.View;
 using AndroidX.RecyclerView.Widget;
+using Google.Android.Material.BottomSheet;
 using Google.Android.Material.Button;
 using Google.Android.Material.Card;
 using Google.Android.Material.CheckBox;
@@ -175,6 +176,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private int notesRenderGeneration;
 
     private AndroidX.AppCompat.App.AlertDialog? activeDialog;
+    private BottomSheetDialog? activeBottomSheet;
     private PopupMenu? activePopup;
 
     private string sessionId = "";
@@ -325,6 +327,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
         activePopup = null;
         activeDialog?.Dismiss();
         activeDialog = null;
+        activeBottomSheet?.Dismiss();
+        activeBottomSheet = null;
         base.OnDestroy();
     }
 
@@ -838,129 +842,17 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void ShowSpeakersManagerDialog()
     {
         if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
-        var voices = SpeakerLabels.VoiceNumbers(session);
-        var ordered = voices.OrderBy(kv => kv.Value).ToList();
-        if (ordered.Count == 0) return;
+        if (!SpeakerLabels.VoiceNumbers(session).Any()) return;
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowSpeakersManagerSheet(
+            this, Model, session,
+            (voice, number) => ShowRenameSpeakerDialog(voice, number, reopenManager: true));
+    }
 
-        var names = SpeakerLabels.Names(session);
-        var dp = Resources!.DisplayMetrics!.Density;
-        var lineCounts = session.Lines
-            .Where(l => l.Voice != null && l.Speaker != "me")
-            .GroupBy(l => l.Voice!.Value)
-            .ToDictionary(g => g.Key, g => g.Count());
-
-        var scroll = new ScrollView(this);
-        var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        list.SetPadding((int)(16 * dp), (int)(10 * dp), (int)(16 * dp), (int)(4 * dp));
-        scroll.AddView(list);
-
-        foreach (var (voice, number) in ordered)
-        {
-            var capturedVoice = voice;
-            var capturedNumber = number;
-            var fgInt = AndroidTokenHelpers.SpeakerColor(this, number);
-            var customName = names.TryGetValue(number, out var nm) ? nm : null;
-            var hasCustom = !string.IsNullOrWhiteSpace(customName);
-            var isEnrolled = hasCustom && Model.Voices.HasName(customName!);
-            var count = lineCounts.GetValueOrDefault(voice, 0);
-
-            var row = new LinearLayout(this)
-            {
-                Orientation = Orientation.Horizontal,
-                Clickable = true,
-                Focusable = true,
-                LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-                {
-                    BottomMargin = (int)(8 * dp),
-                },
-            };
-            row.SetGravity(GravityFlags.CenterVertical);
-            var rowBg = LiveNotesViewBuilder.MakeRounded(ColorGround, 12 * dp);
-            rowBg.SetStroke((int)Math.Max(1, dp), new Color(ColorLine));
-            row.Background = rowBg;
-            row.SetPadding((int)(12 * dp), (int)(10 * dp), (int)(12 * dp), (int)(10 * dp));
-
-            var badge = new TextView(this)
-            {
-                Text = number.ToString(CultureInfo.InvariantCulture),
-                TextSize = 12f,
-                Gravity = GravityFlags.Center,
-                Background = LiveNotesViewBuilder.MakeCircle(fgInt),
-                LayoutParameters = new LinearLayout.LayoutParams((int)(28 * dp), (int)(28 * dp))
-                {
-                    RightMargin = (int)(10 * dp),
-                },
-            };
-            badge.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-            badge.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_speaker_badge_fg));
-            row.AddView(badge);
-
-            var textCol = new LinearLayout(this)
-            {
-                Orientation = Orientation.Vertical,
-                LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
-                {
-                    RightMargin = (int)(8 * dp),
-                },
-            };
-
-            var nameTv = new TextView(this)
-            {
-                Text = hasCustom ? customName! : L.F("发言人 {0}", number),
-                TextSize = 14f,
-                Ellipsize = TextUtils.TruncateAt.End,
-            };
-            nameTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-            nameTv.SetTextColor(new Color(ColorInk));
-            nameTv.SetSingleLine(true);
-            textCol.AddView(nameTv);
-
-            var metaRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            metaRow.SetGravity(GravityFlags.CenterVertical);
-            var countTv = new TextView(this)
-            {
-                Text = hasCustom
-                    ? $"{L.F("发言人 {0}", number)} · {L.F("{0} 句", count)}"
-                    : L.F("{0} 句", count),
-                TextSize = 11.5f,
-            };
-            countTv.SetTextColor(new Color(ColorMuted));
-            metaRow.AddView(countTv);
-
-            if (isEnrolled)
-            {
-                var voiceTag = new TextView(this)
-                {
-                    Text = $" · {L.T("✓ 已记声纹")}",
-                    TextSize = 11.5f,
-                };
-                voiceTag.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-                voiceTag.SetTextColor(new Color(ColorOnAir));
-                metaRow.AddView(voiceTag);
-            }
-            textCol.AddView(metaRow);
-            row.AddView(textCol);
-
-            var editBtn = new TextView(this)
-            {
-                Text = "✎",
-                TextSize = 13f,
-                Gravity = GravityFlags.Center,
-            };
-            editBtn.SetTextColor(new Color(ColorPrimary));
-            editBtn.SetPadding((int)(8 * dp), (int)(4 * dp), (int)(4 * dp), (int)(4 * dp));
-            row.AddView(editBtn);
-
-            row.Click += (_, _) => ShowRenameSpeakerDialog(capturedVoice, capturedNumber, reopenManager: true);
-            list.AddView(row);
-        }
-
+    private void DismissActiveOverlays()
+    {
         activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.F("发言人 · {0} 人", ordered.Count))!
-            .SetView(scroll)!
-            .SetNegativeButton(L.T("关闭"), (_, _) => { })!
-            .Show();
+        activeBottomSheet?.Dismiss();
     }
 
     private static string SpeakerDisplayShortLabel(SpeakerDisplayMode mode) => mode switch
@@ -972,9 +864,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void ShowSpeakerDisplayPicker(Session session)
     {
-        if (IsDestroyed || IsFinishing) return;
-        activeDialog?.Dismiss();
-
+        if (!IsAlive()) return;
         var options = new (SpeakerDisplayMode? Mode, string Label)[]
         {
             (null, L.F("跟随默认（{0}）", SpeakerDisplayShortLabel(Model.Settings.SpeakerDisplay))),
@@ -982,26 +872,17 @@ public sealed class SessionDetailActivity : AppCompatActivity
             (SpeakerDisplayMode.NameWithNumber, L.T("姓名（编号）")),
             (SpeakerDisplayMode.NumberOnly, L.T("仅编号（匿名）")),
         };
-
-        var labels = options.Select(o => o.Label).ToArray();
-        var checkedIndex = Array.FindIndex(options, o => o.Mode == session.SpeakerDisplay);
-        if (checkedIndex < 0) checkedIndex = 0;
-
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("发言人显示"))!
-            .SetSingleChoiceItems(labels, checkedIndex, (sender, args) =>
+        var checkedIndex = Math.Max(0, Array.FindIndex(options, o => o.Mode == session.SpeakerDisplay));
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowSingleChoiceSheet(
+            this, L.T("发言人显示"), options.Select(o => o.Label).ToArray(), checkedIndex,
+            idx =>
             {
-                if (args.Which >= 0 && args.Which < options.Length)
-                {
-                    Model.Store.SetSpeakerDisplay(sessionId, options[args.Which].Mode);
-                    notesRenderKey = null;
-                    RefreshAll(allowSearchJump: false);
-                }
-                (sender as IDialogInterface)?.Dismiss();
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Create();
-        activeDialog.Show();
+                if (idx < 0 || idx >= options.Length) return;
+                Model.Store.SetSpeakerDisplay(sessionId, options[idx].Mode);
+                notesRenderKey = null;
+                RefreshAll(allowSearchJump: false);
+            });
     }
 
     private void RenderNotesToolsAndProgress(Session session)
@@ -1262,7 +1143,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void Locate(double seconds)
     {
-        activeDialog?.Dismiss();
+        DismissActiveOverlays();
         if (currentLineItems.Count > 0)
         {
             SelectTab(notes: false, byUser: true);
@@ -1280,20 +1161,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void ShowVideo(PocketMedia video)
     {
+        if (!IsAlive()) return;
         PauseAudioPlayback();
-        var player = new VideoView(this);
-        player.SetVideoPath(video.Path);
-        player.SetMediaController(new MediaController(this));
-        activeDialog?.Dismiss();
-        var dialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(video.Time)!
-            .SetView(player)!
-            .SetPositiveButton(L.T("定位逐字稿并回听"), (_, _) => Locate(video.Second))!
-            .SetNegativeButton(L.T("关闭"), (_, _) => { })!
-            .Show()!;
-        activeDialog = dialog;
-        dialog.DismissEvent += (_, _) => player.StopPlayback();
-        player.Start();
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowVideoSheet(this, video, Locate);
     }
 
     private View CreateSnapshotsCard(Session session)
@@ -1511,123 +1382,25 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void ShowSnapshotDetailDialog(Session session, MeetingSnapshot snap)
     {
         if (!IsAlive()) return;
-        var dp = Resources!.DisplayMetrics!.Density;
-        var filePath = System.IO.Path.Combine(Model.Store.SessionFolder(session.Id), "snapshots", snap.FileName);
-
-        var scroll = new ScrollView(this);
-        var wrap = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        wrap.SetPadding((int)(18 * dp), (int)(12 * dp), (int)(18 * dp), (int)(4 * dp));
-        scroll.AddView(wrap);
-
-        var img = new ImageView(this)
-        {
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, (int)(220 * dp)),
-        };
-        img.SetScaleType(ImageView.ScaleType.FitCenter);
-        img.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 10 * dp);
-        LoadSnapshotBitmapAsync(img, filePath, (int)(720 * dp), expectedNotesGeneration: null);
-        wrap.AddView(img);
-
-        var toolsRow = new LinearLayout(this)
-        {
-            Orientation = Orientation.Horizontal,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowSnapshotPreviewSheet(
+            this, Model, session, snap,
+            (img, path, maxDim) => LoadSnapshotBitmapAsync(img, path, maxDim, expectedNotesGeneration: null),
+            Locate,
+            caption =>
             {
-                TopMargin = (int)(10 * dp),
-            },
-        };
-        toolsRow.SetGravity(GravityFlags.CenterVertical);
-
-        var timeLabel = new TextView(this)
-        {
-            Text = TranscriptExport.Clock(snap.T),
-            TextSize = 12f,
-            LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f),
-        };
-        timeLabel.Text += " · " + L.T("定位逐字稿并回听");
-        timeLabel.SetTextColor(new Color(ColorPrimary));
-        timeLabel.SetMinHeight((int)(48 * dp));
-        timeLabel.Gravity = GravityFlags.CenterVertical;
-        timeLabel.Click += (_, _) => Locate(snap.T);
-        toolsRow.AddView(timeLabel);
-
-        var captionInput = new EditText(this)
-        {
-            Text = snap.Caption ?? "",
-            Hint = L.T("截取会议画面（PPT / 流程图），可选 AI 识图融合进纪要"),
-            TextSize = 13.5f,
-            Gravity = GravityFlags.Top | GravityFlags.Start,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                TopMargin = (int)(8 * dp),
-            },
-        };
-        captionInput.SetMinLines(3);
-        captionInput.SetMaxLines(7);
-        captionInput.SetTextColor(new Color(ColorInk));
-        captionInput.SetPadding((int)(12 * dp), (int)(10 * dp), (int)(12 * dp), (int)(10 * dp));
-        captionInput.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 10 * dp);
-
-        if (Model.Ai.HasKey)
-        {
-            var aiBtn = new MaterialButton(this)
-            {
-                Text = L.T("AI 识图"),
-                TextSize = 12f,
-                InsetTop = 0,
-                InsetBottom = 0,
-            };
-            aiBtn.SetMinHeight((int)(32 * dp));
-            aiBtn.SetMinimumHeight((int)(32 * dp));
-            aiBtn.CornerRadius = (int)(8 * dp);
-            aiBtn.BackgroundTintList = ColorStateList.ValueOf(new Color(ColorPrimarySoft));
-            aiBtn.SetTextColor(new Color(ColorPrimary));
-            aiBtn.Click += async (_, _) =>
-            {
-                aiBtn.Enabled = false;
-                aiBtn.Text = L.T("识图中…");
-                var ok = await Model.DescribeSnapshotAsync(session.Id, snap.Id);
-                if (!IsAlive()) return;
-                aiBtn.Enabled = true;
-                aiBtn.Text = L.T("AI 识图");
-                if (ok)
-                {
-                    var fresh = Model.Store.Snapshot(session.Id)?.Snapshots?.FirstOrDefault(x => x.Id == snap.Id);
-                    if (fresh?.Caption != null) captionInput.Text = fresh.Caption;
-                    notesRenderKey = null;
-                    RefreshAll(allowSearchJump: false);
-                }
-                else
-                {
-                    ShowToast(L.T("当前模型暂不支持识图，请换用支持视觉的模型"));
-                }
-            };
-            toolsRow.AddView(aiBtn);
-        }
-
-        wrap.AddView(toolsRow);
-        wrap.AddView(captionInput);
-
-        activeDialog?.Dismiss();
-        var previewDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("会议截图"))!
-            .SetView(scroll)!
-            .SetPositiveButton(L.T("保存"), (_, _) =>
-            {
-                Model.Store.SetSnapshotCaption(session.Id, snap.Id, captionInput.Text?.Trim() ?? "");
+                Model.Store.SetSnapshotCaption(session.Id, snap.Id, caption);
                 notesRenderKey = null;
                 RefreshAll(allowSearchJump: false);
-            })!
-            .SetNeutralButton(L.T("删除截图"), (_, _) =>
+            },
+            () =>
             {
                 Model.Store.RemoveSnapshot(session.Id, snap.Id);
                 notesRenderKey = null;
                 RefreshAll(allowSearchJump: false);
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Show()!;
-        previewDialog.DismissEvent += (_, _) => img.Tag = null;
-        activeDialog = previewDialog;
+            },
+            ShowToast,
+            IsAlive);
     }
 
     private void LoadSnapshotBitmapAsync(ImageView img, string filePath, int maxDim, int? expectedNotesGeneration)
@@ -1675,48 +1448,15 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void ShowUserNotesDialog()
     {
-        var dp = Resources!.DisplayMetrics!.Density;
+        if (!IsAlive()) return;
         var snap = Model.Store.Snapshot(sessionId);
-        var wrap = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
-        wrap.SetPadding((int)(20 * dp), (int)(12 * dp), (int)(20 * dp), (int)(4 * dp));
-        var hint = new TextView(this)
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowUserNotesSheet(this, snap?.UserNotes, text =>
         {
-            Text = L.T("记下你的重点或待确认问题，AI 整理纪要时会优先纳入。"),
-            TextSize = 12.5f,
-        };
-        hint.SetTextColor(new Color(ColorMuted));
-        wrap.AddView(hint);
-
-        var input = new EditText(this)
-        {
-            Text = snap?.UserNotes ?? "",
-            Hint = L.T("输入随手记…"),
-            TextSize = 14f,
-            Gravity = GravityFlags.Top | GravityFlags.Start,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                TopMargin = (int)(10 * dp),
-            },
-        };
-        input.SetMinLines(4);
-        input.SetMaxLines(8);
-        input.SetTextColor(new Color(ColorInk));
-        input.SetPadding((int)(12 * dp), (int)(10 * dp), (int)(12 * dp), (int)(10 * dp));
-        input.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 10 * dp);
-        wrap.AddView(input);
-
-        activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("我的笔记"))!
-            .SetView(wrap)!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .SetPositiveButton(L.T("保存"), (_, _) =>
-            {
-                Model.Store.SetUserNotes(sessionId, input.Text);
-                notesRenderKey = null;
-                RefreshAll(allowSearchJump: false);
-            })!
-            .Show();
+            Model.Store.SetUserNotes(sessionId, text);
+            notesRenderKey = null;
+            RefreshAll(allowSearchJump: false);
+        });
     }
 
     private void OnDetailStarClicked(DetailLineItem item)
@@ -2833,46 +2573,16 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void ShowRenameTitleDialog()
     {
-        if (Model.Store.Snapshot(sessionId) is not { } session) return;
-
-        var dp = Resources!.DisplayMetrics!.Density;
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.SetPadding((int)(20 * dp), (int)(10 * dp), (int)(20 * dp), (int)(4 * dp));
-
-        var inputLayout = new TextInputLayout(this)
-        {
-            Hint = L.T("会议标题"),
-            BoxBackgroundMode = TextInputLayout.BoxBackgroundOutline,
-        };
-        inputLayout.SetBoxCornerRadii(10 * dp, 10 * dp, 10 * dp, 10 * dp);
-
-        var input = new TextInputEditText(inputLayout.Context!)
-        {
-            Text = LocalizedDisplayTitle(session),
-            InputType = InputTypes.ClassText,
-        };
-        input.SetSingleLine(true);
-        input.SetSelectAllOnFocus(true);
-        inputLayout.AddView(input);
-        body.AddView(inputLayout);
-
-        activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("修改会议标题"))!
-            .SetView(body)!
-            .SetPositiveButton(L.T("保存"), (_, _) =>
-            {
-                var nextTitle = input.Text?.Trim() ?? "";
-                if (nextTitle.Length > 0)
-                    Model.Store.Rename(sessionId, nextTitle);
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Show();
+        if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowSingleLineInputSheet(
+            this, L.T("修改会议标题"), L.T("会议标题"), LocalizedDisplayTitle(session), null, personName: false,
+            nextTitle => { if (nextTitle.Length > 0) Model.Store.Rename(sessionId, nextTitle); });
     }
 
     private void OnSpeakerPillClicked(DetailLineItem item)
     {
-        if (Model.Store.Snapshot(sessionId) is not { } session) return;
+        if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
         var voices = SpeakerLabels.VoiceNumbers(session);
         var names = SpeakerLabels.Names(session);
         var mode = Model.SpeakerDisplayFor(session);
@@ -2885,218 +2595,65 @@ public sealed class SessionDetailActivity : AppCompatActivity
             if (!item.IsMe && item.Voice == voiceId) checkedIdx = options.Count;
             options.Add((label, "them", voiceId, false));
         }
-
         if (item.IsMe) checkedIdx = options.Count;
         options.Add((L.T("我"), "me", null, false));
         options.Add((L.T("＋ 设为新发言人…"), "them", null, true));
 
-        var labels = options.Select(o => o.Label).ToArray();
-        activeDialog?.Dismiss();
-        var builder = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("调整这句的发言人"))!
-            .SetSingleChoiceItems(labels, checkedIdx, (s, e) =>
+        DismissActiveOverlays();
+        string? neutral = item.Renamable && item.Voice is int && item.SpeakerNumber is int ? L.T("重命名整组发言人") : null;
+        Action? onNeutral = item.Renamable && item.Voice is int curVoice && item.SpeakerNumber is int curNumber
+            ? () => ShowRenameSpeakerDialog(curVoice, curNumber) : null;
+        activeBottomSheet = SessionDetailSheets.ShowSingleChoiceSheet(
+            this, L.T("调整这句的发言人"), options.Select(o => o.Label).ToArray(), checkedIdx,
+            idx =>
             {
-                (s as AndroidX.AppCompat.App.AlertDialog)?.Dismiss();
-                if (e.Which < 0 || e.Which >= options.Count) return;
-                var picked = options[e.Which];
-                if (picked.IsNew)
-                {
-                    ShowNewSpeakerForLineDialog(item.Id);
-                    return;
-                }
+                if (idx < 0 || idx >= options.Count) return;
+                var picked = options[idx];
+                if (picked.IsNew) { ShowNewSpeakerForLineDialog(item.Id); return; }
                 if (Model.ReassignLineSpeaker(sessionId, item.Id, picked.Speaker, picked.Voice))
                 {
                     ShowToast(L.T("已修正这句的发言人"));
                     RefreshAll(allowSearchJump: false);
                 }
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!;
-
-        if (item.Renamable && item.Voice is int curVoice && item.SpeakerNumber is int curNumber)
-        {
-            builder.SetNeutralButton(L.T("重命名整组发言人"), (_, _) => ShowRenameSpeakerDialog(curVoice, curNumber));
-        }
-
-        activeDialog = builder.Show();
+            },
+            neutral, onNeutral);
     }
 
     private void ShowNewSpeakerForLineDialog(string lineId)
     {
-        var dp = Resources!.DisplayMetrics!.Density;
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.SetPadding((int)(20 * dp), (int)(8 * dp), (int)(20 * dp), (int)(4 * dp));
-
-        var inputLayout = new TextInputLayout(this)
-        {
-            Hint = L.T("例如：张三、Daniel"),
-            BoxBackgroundMode = TextInputLayout.BoxBackgroundOutline,
-        };
-        inputLayout.SetBoxCornerRadii(10 * dp, 10 * dp, 10 * dp, 10 * dp);
-
-        var input = new TextInputEditText(inputLayout.Context!)
-        {
-            InputType = InputTypes.ClassText | InputTypes.TextVariationPersonName,
-        };
-        input.SetSingleLine(true);
-        inputLayout.AddView(input);
-        body.AddView(inputLayout);
-
-        var helper = new TextView(this)
-        {
-            Text = L.T("输入新发言人的名字，这句会归到 TA 名下。"),
-            TextSize = 12f,
-        };
-        helper.SetTextColor(new Color(ColorMuted));
-        var hp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        hp.SetMargins((int)(2 * dp), (int)(8 * dp), (int)(2 * dp), 0);
-        helper.LayoutParameters = hp;
-        body.AddView(helper);
-
-        activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("新建发言人"))!
-            .SetView(body)!
-            .SetPositiveButton(L.T("保存"), (_, _) =>
+        if (!IsAlive()) return;
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowSingleLineInputSheet(
+            this, L.T("新建发言人"), L.T("例如：张三、Daniel"), "", L.T("输入新发言人的名字，这句会归到 TA 名下。"), personName: true,
+            name =>
             {
-                var name = input.Text?.Trim() ?? "";
-                if (name.Length == 0) return;
-                if (Model.ReassignLineSpeaker(sessionId, lineId, "them", null, name))
+                if (name.Length > 0 && Model.ReassignLineSpeaker(sessionId, lineId, "them", null, name))
                 {
                     ShowToast(L.T("已修正这句的发言人"));
                     RefreshAll(allowSearchJump: false);
                 }
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Show();
+            });
     }
 
     private void ShowRenameSpeakerDialog(int voice, int number, bool reopenManager = false)
     {
-        if (Model.Store.Snapshot(sessionId) is not { } session) return;
-
-        var names = SpeakerLabels.Names(session);
-        var currentName = names.GetValueOrDefault(number, "");
-        var isAiGuess = session.VoiceNames?.ContainsKey(voice.ToString()) != true
-            && session.VoiceGuesses?.TryGetValue(voice.ToString(), out var guess) == true
-            ? guess
-            : null;
-
-        var dp = Resources!.DisplayMetrics!.Density;
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.SetPadding((int)(20 * dp), (int)(8 * dp), (int)(20 * dp), (int)(4 * dp));
-
-        var inputLayout = new TextInputLayout(this)
-        {
-            Hint = L.T("例如：张三、Daniel"),
-            BoxBackgroundMode = TextInputLayout.BoxBackgroundOutline,
-        };
-        inputLayout.SetBoxCornerRadii(10 * dp, 10 * dp, 10 * dp, 10 * dp);
-
-        var input = new TextInputEditText(inputLayout.Context!)
-        {
-            Text = currentName,
-            InputType = InputTypes.ClassText | InputTypes.TextVariationPersonName,
-        };
-        input.SetSingleLine(true);
-        input.SetSelectAllOnFocus(true);
-        inputLayout.AddView(input);
-        body.AddView(inputLayout);
-
-        if (isAiGuess != null)
-        {
-            var guessNote = new TextView(this)
+        if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowRenameSpeakerSheet(
+            this, Model, session, voice, number,
+            (name, enroll) =>
             {
-                Text = L.F("AI 根据「{0}」猜的名字，可以改", isAiGuess.Evidence),
-                TextSize = 12f,
-            };
-            guessNote.SetTextColor(new Color(ColorPrimary));
-            guessNote.SetLineSpacing(0f, 1.25f);
-            guessNote.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                TopMargin = (int)(8 * dp),
-            };
-            body.AddView(guessNote);
-        }
-
-        var helper = new TextView(this)
-        {
-            Text = L.T("这场会议里这个人说的话都会显示这个名字，纪要里也会用它。")
-                + " " + L.T("输入与已有发言人相同的名字会自动合并。"),
-            TextSize = 12.5f,
-        };
-        helper.SetTextColor(new Color(ColorMuted));
-        helper.SetLineSpacing(0f, 1.3f);
-        helper.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = (int)(8 * dp),
-        };
-        body.AddView(helper);
-
-        var canEnroll = Model.CanEnrollVoice(sessionId, voice);
-        var rememberCheck = new CheckBox(this)
-        {
-            Text = L.T("记住 TA 的声音（下次开会自动识别）"),
-            Checked = canEnroll && !string.IsNullOrEmpty(currentName) && Model.Voices.HasName(currentName),
-            Enabled = canEnroll,
-            TextSize = 13f,
-            Alpha = canEnroll ? 1f : 0.55f,
-        };
-        rememberCheck.SetTextColor(new Color(ColorInk));
-        rememberCheck.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = (int)(10 * dp),
-        };
-        body.AddView(rememberCheck);
-
-        if (!canEnroll)
-        {
-            var enrollHint = new TextView(this)
-            {
-                Text = L.T("历史会议未保存声纹特征，新版录制的会议可一键记住声纹"),
-                TextSize = 11.5f,
-            };
-            enrollHint.SetTextColor(new Color(ColorSpeakerFallback));
-            enrollHint.SetLineSpacing(0f, 1.25f);
-            enrollHint.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                TopMargin = (int)(2 * dp),
-            };
-            body.AddView(enrollHint);
-        }
-
-        activeDialog?.Dismiss();
-        var builder = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.F("给「发言人 {0}」起个名字", number))!
-            .SetView(body)!
-            .SetPositiveButton(L.T("保存"), (_, _) =>
-            {
-                var name = input.Text?.Trim() ?? "";
                 Model.RenameVoice(sessionId, voice, name);
-                if (canEnroll && rememberCheck.Checked && name.Length > 0 && Model.EnrollVoice(sessionId, voice, name))
+                if (enroll && name.Length > 0 && Model.EnrollVoice(sessionId, voice, name))
                     ShowToast(L.F("已记住「{0}」的声纹", name));
                 if (reopenManager) ShowSpeakersManagerDialog();
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) =>
-            {
-                if (reopenManager) ShowSpeakersManagerDialog();
-            });
-
-        if (!string.IsNullOrEmpty(currentName))
-        {
-            builder.SetNeutralButton(L.F("恢复为发言人 {0}", number), (_, _) =>
-            {
-                Model.RenameVoice(sessionId, voice, "");
-                if (reopenManager) ShowSpeakersManagerDialog();
-            });
-        }
-
-        activeDialog = builder.Show();
+            },
+            () => { if (reopenManager) ShowSpeakersManagerDialog(); });
     }
 
     private void ShowTemplatePicker()
     {
-        if (Model.Store.Snapshot(sessionId) is not { } session) return;
-
+        if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
         var templates = Model.Templates;
         if (templates.Count == 0) return;
 
@@ -3105,57 +2662,36 @@ public sealed class SessionDetailActivity : AppCompatActivity
             var label = t.BuiltIn ? L.T(t.Name) : t.Name;
             return t.Id == Model.Settings.DefaultTemplateId ? L.F("{0}（默认）", label) : label;
         }).ToArray();
-
         var currentId = Model.TemplateFor(session).Id;
-        var checkedIdx = -1;
-        for (var i = 0; i < templates.Count; i++)
-        {
-            if (templates[i].Id == currentId)
-            {
-                checkedIdx = i;
-                break;
-            }
-        }
-        if (checkedIdx < 0) checkedIdx = 0;
+        var checkedIdx = Math.Max(0, templates.ToList().FindIndex(t => t.Id == currentId));
 
-        activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("选择纪要模板"))!
-            .SetSingleChoiceItems(labels, checkedIdx, (sender, args) =>
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowSingleChoiceSheet(
+            this, L.T("选择纪要模板"), labels, checkedIdx,
+            idx =>
             {
-                if (args.Which >= 0 && args.Which < templates.Count)
+                if (idx < 0 || idx >= templates.Count) return;
+                var chosen = templates[idx];
+                if (chosen.Id == currentId) return;
+                var overrideId = chosen.Id == Model.Settings.DefaultTemplateId ? null : chosen.Id;
+                Model.Store.SetTemplate(sessionId, overrideId);
+
+                if (session.AutomaticNotesDisabled || (sessionId == Model.LiveSessionId && !Model.LiveNotes))
+                    ShowToast(L.T("已保存"));
+                else if (sessionId == Model.LiveSessionId)
                 {
-                    var chosen = templates[args.Which];
-                    if (chosen.Id != currentId)
-                    {
-                        var overrideId = chosen.Id == Model.Settings.DefaultTemplateId ? null : chosen.Id;
-                        Model.Store.SetTemplate(sessionId, overrideId);
-
-                        if (session.AutomaticNotesDisabled || (sessionId == Model.LiveSessionId && !Model.LiveNotes))
-                        {
-                            ShowToast(L.T("已保存"));
-                        }
-                        else if (sessionId == Model.LiveSessionId)
-                        {
-                            ShowToast(L.T("下一次更新起按新模板整理"));
-                            Model.Notes.UpdateNow();
-                        }
-                        else if (Model.Ai.Usable && session.Lines.Count > 0)
-                        {
-                            waitingNotesResult = true;
-                            Model.Notes.Generate(sessionId);
-                            SelectTab(notes: true, byUser: true);
-                        }
-                        else if (!Model.Ai.Usable && session.Lines.Count > 0)
-                        {
-                            ShowToast(L.T("在「设置 › AI 服务」里接入一个大模型后可以生成纪要。"));
-                        }
-                    }
+                    ShowToast(L.T("下一次更新起按新模板整理"));
+                    Model.Notes.UpdateNow();
                 }
-                (sender as AndroidX.AppCompat.App.AlertDialog)?.Dismiss();
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Show();
+                else if (Model.Ai.Usable && session.Lines.Count > 0)
+                {
+                    waitingNotesResult = true;
+                    Model.Notes.Generate(sessionId);
+                    SelectTab(notes: true, byUser: true);
+                }
+                else if (!Model.Ai.Usable && session.Lines.Count > 0)
+                    ShowToast(L.T("在「设置 › AI 服务」里接入一个大模型后可以生成纪要。"));
+            });
     }
 
     private void OnGenerateNotesClicked()
@@ -3188,45 +2724,39 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void ShowExportMenu()
     {
-        if (exportBtn == null || isExporting) return;
-        activePopup?.Dismiss();
-        var menu = new PopupMenu(this, exportBtn);
-        menu.Menu.Add(0, 1, 0, L.T("Word 文档 (.docx)"));
-        var hasVideo = Model.Store.Videos(sessionId).Length != 0;
-        if (!hasVideo) menu.Menu.Add(0, 2, 1, L.T("Markdown (.md)"));
-        if (hasVideo || Model.Store.Get(sessionId)?.Snapshots is { Count: > 0 })
-            menu.Menu.Add(0, 8, 1, L.T("Markdown 与附件 (.zip)"));
-        if (Model.Store.Get(sessionId) is { HasAudio: true, EndedAt: not null } && loadedAudioPath != null)
-            menu.Menu.Add(0, 9, 7, L.T("录音与电脑转写"));
-        menu.Menu.Add(0, 3, 2, L.T("纯文本 (.txt)"));
-        menu.Menu.Add(0, 5, 3, L.T("双语字幕 (.srt)"));
-        menu.Menu.Add(0, 6, 4, L.T("原文字幕 (.srt)"));
-        menu.Menu.Add(0, 7, 5, L.T("双语字幕 (.vtt)"));
-        menu.Menu.Add(0, 4, 6, L.T("会话包 (.zip)"));
-        menu.MenuItemClick += (_, args) =>
+        if (isExporting || !IsAlive()) return;
+        var snapshot = Model.Store.Snapshot(sessionId);
+        if (snapshot == null) return;
+
+        var actions = new List<(string Label, bool Danger, Action Run)>
         {
-            if (args.Item?.ItemId == 9)
+            (GetString(Resource.String.session_export_copy_md)!, false, () =>
             {
-                StartActivity(new Intent(this, typeof(PocketActivity)).PutExtra("meeting", sessionId));
-                return;
-            }
-            var format = args.Item?.ItemId switch
-            {
-                1 => ExportFormat.Docx,
-                2 => ExportFormat.Markdown,
-                8 => ExportFormat.MarkdownBundle,
-                3 => ExportFormat.Text,
-                4 => ExportFormat.Zip,
-                5 => ExportFormat.SrtBilingual,
-                6 => ExportFormat.SrtSource,
-                7 => ExportFormat.VttBilingual,
-                _ => ExportFormat.None,
-            };
-            if (format != ExportFormat.None)
-                _ = ExportAndShareAsync(format);
+                var md = TranscriptExport.Markdown(snapshot, Model.Settings.SpeakerDisplay);
+                var clipboard = GetSystemService(ClipboardService) as ClipboardManager;
+                if (clipboard != null)
+                {
+                    clipboard.PrimaryClip = ClipData.NewPlainText("EchoNote", md);
+                    ShowToast(GetString(Resource.String.session_export_copied_md)!);
+                }
+            }),
+            (L.T("Word 文档 (.docx)"), false, () => _ = ExportAndShareAsync(ExportFormat.Docx)),
         };
-        activePopup = menu;
-        menu.Show();
+
+        var hasVideo = Model.Store.Videos(sessionId).Length != 0;
+        if (!hasVideo) actions.Add((L.T("Markdown (.md)"), false, () => _ = ExportAndShareAsync(ExportFormat.Markdown)));
+        if (hasVideo || snapshot.Snapshots is { Count: > 0 })
+            actions.Add((L.T("Markdown 与附件 (.zip)"), false, () => _ = ExportAndShareAsync(ExportFormat.MarkdownBundle)));
+        if (snapshot is { HasAudio: true, EndedAt: not null } && loadedAudioPath != null)
+            actions.Add((L.T("录音与电脑转写"), false, () => StartActivity(new Intent(this, typeof(PocketActivity)).PutExtra("meeting", sessionId))));
+        actions.Add((L.T("纯文本 (.txt)"), false, () => _ = ExportAndShareAsync(ExportFormat.Text)));
+        actions.Add((L.T("双语字幕 (.srt)"), false, () => _ = ExportAndShareAsync(ExportFormat.SrtBilingual)));
+        actions.Add((L.T("原文字幕 (.srt)"), false, () => _ = ExportAndShareAsync(ExportFormat.SrtSource)));
+        actions.Add((L.T("双语字幕 (.vtt)"), false, () => _ = ExportAndShareAsync(ExportFormat.VttBilingual)));
+        actions.Add((L.T("会话包 (.zip)"), false, () => _ = ExportAndShareAsync(ExportFormat.Zip)));
+
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowActionListSheet(this, L.T("导出 ▾").TrimEnd(' ', '▾'), actions);
     }
 
     private async Task ExportAndShareAsync(ExportFormat format)
@@ -3301,24 +2831,19 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void OnLineLongClicked(DetailLineItem item)
     {
-        var actions = new List<(string Label, Action Run)>
+        if (!IsAlive()) return;
+        var actions = new List<(string Label, bool Danger, Action Run)>
         {
-            (L.T("编辑此句…"), () => ShowEditLineDialog(item)),
-            (L.T("复制原文"), () => CopyToClipboard(item.Src)),
+            (L.T("编辑此句…"), false, () => ShowEditLineDialog(item)),
+            (L.T("复制原文"), false, () => CopyToClipboard(item.Src)),
         };
         if (!string.IsNullOrEmpty(item.Dst))
-            actions.Add((L.T("复制译文"), () => CopyToClipboard(item.Dst!)));
-        actions.Add((L.T("改正并加入词库"), () => ShowCorrectTermDialog(item)));
-        actions.Add((L.T("删除此句"), () => ConfirmDeleteLine(item)));
+            actions.Add((L.T("复制译文"), false, () => CopyToClipboard(item.Dst!)));
+        actions.Add((L.T("改正并加入词库"), false, () => ShowCorrectTermDialog(item)));
+        actions.Add((L.T("删除此句"), true, () => ConfirmDeleteLine(item)));
 
-        activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetItems(actions.Select(a => a.Label).ToArray(), (_, args) =>
-            {
-                if (args.Which >= 0 && args.Which < actions.Count)
-                    actions[args.Which].Run();
-            })!
-            .Show();
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailSheets.ShowActionListSheet(this, null, actions);
     }
 
     private void OnResumeMeetingClicked()
@@ -3336,260 +2861,43 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (!IsAlive()) return;
         var session = Model.Store.Snapshot(sessionId);
         if (session == null || session.Id == (Model.Store.LiveId ?? Model.LiveSessionId)) return;
-
-        var dp = Resources!.DisplayMetrics!.Density;
-        int Dp(float v) => (int)Math.Round(v * dp);
-
-        var fallbackSeconds = session.Lines.Count > 0
-            ? Math.Round((session.Lines[^1].End ?? session.Lines[^1].T) + 1.0, 0)
-            : 0;
-
-        var scroll = new ScrollView(this);
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.SetPadding(Dp(20), Dp(12), Dp(20), Dp(4));
-        scroll.AddView(body);
-
-        var hint = new TextView(this)
-        {
-            Text = L.T("可手工补录中断期间遗漏的发言，支持按「发言人: 内容」每行一句批量插入，随后可重新生成 AI 纪要。"),
-            TextSize = 12f,
-        };
-        hint.SetTextColor(new Color(ColorMuted));
-        body.AddView(hint);
-
-        var timeLabel = new TextView(this) { Text = L.T("插入时间点"), TextSize = 12f };
-        timeLabel.SetTextColor(new Color(ColorMuted));
-        timeLabel.SetTypeface(null, TypefaceStyle.Bold);
-        timeLabel.SetPadding(0, Dp(10), 0, Dp(4));
-        body.AddView(timeLabel);
-
-        var timeInput = new EditText(this)
-        {
-            Text = TranscriptExport.Clock(fallbackSeconds),
-            Hint = "05:20",
-            TextSize = 14f,
-        };
-        timeInput.SetSingleLine(true);
-        body.AddView(timeInput);
-
-        var spLabel = new TextView(this) { Text = L.T("默认发言人"), TextSize = 12f };
-        spLabel.SetTextColor(new Color(ColorMuted));
-        spLabel.SetTypeface(null, TypefaceStyle.Bold);
-        spLabel.SetPadding(0, Dp(8), 0, Dp(4));
-        body.AddView(spLabel);
-
-        var speakerOptions = new List<(string Speaker, int? Voice, string Label)>
-        {
-            ("them", null, L.T("发言人（默认）")),
-            ("me", null, L.T("我")),
-        };
-        var mode = Model.SpeakerDisplayFor(session);
-        var names = SpeakerLabels.Names(session);
-        foreach (var (voice, num) in SpeakerLabels.VoiceNumbers(session).OrderBy(kv => kv.Value))
-        {
-            var label = SpeakerLabels.Format(num, names.GetValueOrDefault(num), mode, n => L.F("发言人 {0}", n));
-            speakerOptions.Add(("them", voice, label));
-        }
-        var spSpinner = new Spinner(this, SpinnerMode.Dropdown);
-        var spAdapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, speakerOptions.Select(o => o.Label).ToList());
-        spAdapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
-        spSpinner.Adapter = spAdapter;
-        body.AddView(spSpinner);
-
-        var templateCheck = new CheckBox(this)
-        {
-            Text = L.T("自动识别每行「发言人: 内容」及行首时间"),
-            Checked = true,
-            TextSize = 12.5f,
-        };
-        templateCheck.SetTextColor(new Color(ColorInk));
-        body.AddView(templateCheck);
-
-        var contentLabel = new TextView(this) { Text = L.T("补录文本"), TextSize = 12f };
-        contentLabel.SetTextColor(new Color(ColorMuted));
-        contentLabel.SetTypeface(null, TypefaceStyle.Bold);
-        contentLabel.SetPadding(0, Dp(6), 0, Dp(4));
-        body.AddView(contentLabel);
-
-        var contentInput = new EditText(this)
-        {
-            Hint = L.T("例如：\n张三: 刚才断电期间确定下周三发布\n李四: 我这边负责联调测试"),
-            TextSize = 14f,
-            InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine,
-        };
-        contentInput.SetMinLines(5);
-        contentInput.SetMaxLines(10);
-        contentInput.Gravity = GravityFlags.Top | GravityFlags.Start;
-        body.AddView(contentInput);
-
-        activeDialog?.Dismiss();
-        activeDialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("补录逐字稿内容"))!
-            .SetView(scroll)!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .SetPositiveButton(L.T("插入逐字稿"), (_, _) =>
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowInsertLinesSheet(
+            this, Model, session,
+            entries =>
             {
-                var idx = spSpinner.SelectedItemPosition;
-                var picked = idx >= 0 && idx < speakerOptions.Count ? speakerOptions[idx] : ("them", (int?)null, "");
-                var startT = TranscriptInsert.ParseTimestamp(timeInput.Text, fallbackSeconds);
-                var entries = TranscriptInsert.Parse(
-                    contentInput.Text,
-                    startT,
-                    defaultSpeaker: picked.Item1,
-                    defaultVoice: picked.Item2,
-                    parseSpeakerPrefix: templateCheck.Checked);
-                if (entries.Count == 0)
-                {
-                    ShowToast(L.T("请输入要补录的内容"));
-                    return;
-                }
                 var added = Model.Store.InsertLines(sessionId, entries);
                 if (added > 0)
                 {
                     RefreshAll(allowSearchJump: false);
                     ShowToast(L.F("已补录 {0} 句内容，可点击「生成纪要」更新纪要", added));
                 }
-            })!
-            .Create();
-        activeDialog.Show();
+            },
+            ShowToast);
     }
 
     private void ShowEditLineDialog(DetailLineItem item)
     {
         if (!IsAlive()) return;
-        var dp = Resources!.DisplayMetrics!.Density;
-
-        var scroll = new ScrollView(this);
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.SetPadding((int)(20 * dp), (int)(8 * dp), (int)(20 * dp), (int)(4 * dp));
-        scroll.AddView(body);
-
-        var meta = string.IsNullOrWhiteSpace(item.Who)
-            ? item.Time
-            : string.IsNullOrWhiteSpace(item.Time)
-                ? item.Who
-                : $"{item.Who} · {item.Time}";
-        if (!string.IsNullOrWhiteSpace(meta))
-        {
-            var metaLabel = new TextView(this)
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowEditLineSheet(
+            this, item.Who, item.Time, item.Src, item.Dst,
+            (cleanSrc, cleanDst) =>
             {
-                Text = meta,
-                TextSize = 12.5f,
-                LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-                {
-                    BottomMargin = (int)(10 * dp),
-                },
-            };
-            metaLabel.SetTextColor(new Color(ColorMuted));
-            body.AddView(metaLabel);
-        }
-
-        var srcLabel = new TextView(this)
-        {
-            Text = L.T("原文"),
-            TextSize = 12f,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                BottomMargin = (int)(4 * dp),
-            },
-        };
-        srcLabel.SetTypeface(null, TypefaceStyle.Bold);
-        srcLabel.SetTextColor(new Color(ColorMuted));
-        body.AddView(srcLabel);
-
-        var srcInput = new EditText(this)
-        {
-            Text = item.Src,
-            Hint = L.T("输入原文内容"),
-            TextSize = 14f,
-            Gravity = GravityFlags.Top | GravityFlags.Start,
-            InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent),
-        };
-        srcInput.SetSingleLine(false);
-        srcInput.SetMinLines(3);
-        srcInput.SetMaxLines(7);
-        srcInput.SetTextColor(new Color(ColorInk));
-        srcInput.SetPadding((int)(12 * dp), (int)(10 * dp), (int)(12 * dp), (int)(10 * dp));
-        srcInput.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 10 * dp);
-        body.AddView(srcInput);
-
-        EditText? dstInput = null;
-        if (!string.IsNullOrEmpty(item.Dst))
-        {
-            var dstLabel = new TextView(this)
-            {
-                Text = L.T("译文"),
-                TextSize = 12f,
-                LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-                {
-                    TopMargin = (int)(12 * dp),
-                    BottomMargin = (int)(4 * dp),
-                },
-            };
-            dstLabel.SetTypeface(null, TypefaceStyle.Bold);
-            dstLabel.SetTextColor(new Color(ColorMuted));
-            body.AddView(dstLabel);
-
-            dstInput = new EditText(this)
-            {
-                Text = item.Dst,
-                Hint = L.T("留空可清除译文"),
-                TextSize = 13.5f,
-                Gravity = GravityFlags.Top | GravityFlags.Start,
-                InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine,
-                LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent),
-            };
-            dstInput.SetSingleLine(false);
-            dstInput.SetMinLines(2);
-            dstInput.SetMaxLines(6);
-            dstInput.SetTextColor(new Color(ColorInk));
-            dstInput.SetPadding((int)(12 * dp), (int)(10 * dp), (int)(12 * dp), (int)(10 * dp));
-            dstInput.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 10 * dp);
-            body.AddView(dstInput);
-        }
-
-        activeDialog?.Dismiss();
-        var dialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("编辑逐字稿"))!
-            .SetView(scroll)!
-            .SetPositiveButton(L.T("保存"), (_, _) => { })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .SetNeutralButton(L.T("删除此句"), (_, _) => ConfirmDeleteLine(item))!
-            .Show()!;
-        activeDialog = dialog;
-
-        // Override the positive button click after Show() so blank original text keeps the dialog open.
-        var saveBtn = dialog.GetButton((int)DialogButtonType.Positive);
-        if (saveBtn != null)
-        {
-            saveBtn.Click += (_, _) =>
-            {
-                var cleanSrc = srcInput.Text?.Trim() ?? "";
-                if (cleanSrc.Length == 0)
-                {
-                    ShowToast(L.T("原文不能为空"));
-                    srcInput.RequestFocus();
-                    return;
-                }
-                var cleanDst = dstInput != null ? (dstInput.Text?.Trim() ?? "") : null;
-                var changed = Model.UpdateLineText(sessionId, item.Id, cleanSrc, cleanDst);
-                dialog.Dismiss();
-                if (changed)
+                if (Model.UpdateLineText(sessionId, item.Id, cleanSrc, cleanDst))
                 {
                     ShowToast(L.T("已保存修改"));
                     RefreshAll(allowSearchJump: false);
                 }
-            };
-        }
-
-        dialog.GetButton((int)DialogButtonType.Neutral)?.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_danger));
+            },
+            () => ConfirmDeleteLine(item),
+            ShowToast);
     }
 
     private void ConfirmDeleteLine(DetailLineItem item)
     {
         if (!IsAlive()) return;
-        activeDialog?.Dismiss();
+        DismissActiveOverlays();
         var dialog = new MaterialAlertDialogBuilder(this)
             .SetTitle(L.T("删除此句？"))!
             .SetMessage(L.T("这句逐字稿将从本场会议中删除，删除后无法恢复。"))!
@@ -3619,130 +2927,24 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void ShowCorrectTermDialog(DetailLineItem item)
     {
-        if (Model.Store.Snapshot(sessionId) is not { } session) return;
-
-        var dp = Resources!.DisplayMetrics!.Density;
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.SetPadding((int)(20 * dp), (int)(8 * dp), (int)(20 * dp), (int)(4 * dp));
-
-        var quote = new TextView(this)
-        {
-            Text = L.F("原文：{0}", item.Src),
-            TextSize = 12.5f,
-        };
-        quote.SetTextColor(new Color(ColorMuted));
-        quote.SetLineSpacing(0f, 1.3f);
-        quote.SetTextIsSelectable(true);
-        quote.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, 8 * dp);
-        quote.SetPadding((int)(10 * dp), (int)(8 * dp), (int)(10 * dp), (int)(8 * dp));
-        quote.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            BottomMargin = (int)(12 * dp),
-        };
-        body.AddView(quote);
-
-        var heardLayout = new TextInputLayout(this)
-        {
-            Hint = L.T("误识别词"),
-            HelperText = L.T("输入这句里认错的词"),
-            BoxBackgroundMode = TextInputLayout.BoxBackgroundOutline,
-        };
-        heardLayout.SetBoxCornerRadii(10 * dp, 10 * dp, 10 * dp, 10 * dp);
-
-        var heardInput = new TextInputEditText(heardLayout.Context!)
-        {
-            InputType = InputTypes.ClassText,
-        };
-        heardInput.SetSingleLine(true);
-        heardLayout.AddView(heardInput);
-        body.AddView(heardLayout);
-
-        var rightLayout = new TextInputLayout(this)
-        {
-            Hint = L.T("正确写法"),
-            BoxBackgroundMode = TextInputLayout.BoxBackgroundOutline,
-        };
-        rightLayout.SetBoxCornerRadii(10 * dp, 10 * dp, 10 * dp, 10 * dp);
-        rightLayout.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = (int)(10 * dp),
-        };
-
-        var rightInput = new TextInputEditText(rightLayout.Context!)
-        {
-            InputType = InputTypes.ClassText,
-        };
-        rightInput.SetSingleLine(true);
-        rightLayout.AddView(rightInput);
-        body.AddView(rightLayout);
-
-        var replaceCheck = new MaterialCheckBox(this)
-        {
-            Text = L.F("同时改正这场会议里的 {0} 处「{1}」", 0, ""),
-            Checked = false,
-            Enabled = false,
-            Visibility = ViewStates.Gone,
-        };
-        replaceCheck.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = (int)(10 * dp),
-        };
-        body.AddView(replaceCheck);
-
-        activeDialog?.Dismiss();
-        var dialog = new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("改正并加入词库"))!
-            .SetView(body)!
-            .SetPositiveButton(L.T("加入词库"), (_, _) =>
+        if (!IsAlive() || Model.Store.Snapshot(sessionId) is not { } session) return;
+        DismissActiveOverlays();
+        activeBottomSheet = SessionDetailEditSheets.ShowCorrectTermSheet(
+            this, Model, session, item.Src,
+            (heard, right, replaceAll) =>
             {
-                var heard = heardInput.Text?.Trim() ?? "";
-                var right = rightInput.Text?.Trim() ?? "";
-                if (right.Length == 0) return;
-
                 if (heard.Length == 0 || heard == right)
                 {
                     Model.Glossary.Learn(right, []);
                     ShowToast(L.F("「{0}」已加入词库", right));
                     return;
                 }
-
                 Model.Glossary.Learn(right, [heard]);
-                var changed = replaceCheck.Checked ? Model.CorrectMeeting(sessionId, heard, right) : 0;
+                var changed = replaceAll ? Model.CorrectMeeting(sessionId, heard, right) : 0;
                 ShowToast(changed > 0
                     ? L.F("已加入词库，这场会议改正了 {0} 处", changed)
                     : L.F("「{0}」已加入词库", right));
-            })!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .Show()!;
-
-        activeDialog = dialog;
-        var saveButton = dialog.GetButton((int)DialogButtonType.Positive);
-        if (saveButton != null) saveButton.Enabled = false;
-
-        void UpdateDialogState()
-        {
-            var heard = heardInput.Text?.Trim() ?? "";
-            var right = rightInput.Text?.Trim() ?? "";
-            if (saveButton != null) saveButton.Enabled = right.Length > 0;
-
-            if (heard.Length == 0 || heard == right)
-            {
-                replaceCheck.Visibility = ViewStates.Gone;
-                replaceCheck.Checked = false;
-                replaceCheck.Enabled = false;
-                return;
-            }
-
-            var latest = Model.Store.Snapshot(sessionId) ?? session;
-            var count = latest.Lines.Sum(l => Glossary.CountOf(l.Src, heard));
-            replaceCheck.Visibility = ViewStates.Visible;
-            replaceCheck.Text = L.F("同时改正这场会议里的 {0} 处「{1}」", count, heard);
-            replaceCheck.Enabled = count > 0;
-            replaceCheck.Checked = count > 0;
-        }
-
-        heardInput.TextChanged += (_, _) => UpdateDialogState();
-        rightInput.TextChanged += (_, _) => UpdateDialogState();
+            });
     }
 
     private static string LocalizedDisplayTitle(Session session)
