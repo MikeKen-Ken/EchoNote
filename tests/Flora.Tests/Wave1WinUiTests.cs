@@ -148,17 +148,20 @@ public class Wave1WinUiTests
     [Fact]
     public void DisplaySlidersUseDebouncedSaveAndDedicatedEventInsteadOfStateChanged()
     {
+        var coreDir = Path.Combine(Path.GetDirectoryName(FloraDir())!, "Flora.Core");
+        var baseModel = File.ReadAllText(Path.Combine(coreDir, "AppModelBase.cs"));
+        var baseSettings = File.ReadAllText(Path.Combine(coreDir, "AppModelBase.Settings.cs"));
+        var baseCoach = File.ReadAllText(Path.Combine(coreDir, "AppModelBase.Coach.cs"));
         var model = Read("AppModel.cs");
-        var coachModel = Read("AppModel.Coach.cs");
-        Assert.Contains("public event Action? DisplaySettingsChanged;", model);
-        Assert.Contains("public void SaveSettingsDebounced(int delayMs = 250)", model);
-        Assert.Contains("public void FlushPendingSettingsSave()", model);
-        Assert.Contains("private readonly object settingsIoGate = new();", model);
-        Assert.Contains("private bool shuttingDown;", model);
+        Assert.Contains("public event Action? DisplaySettingsChanged;", baseModel);
+        Assert.Contains("public void SaveSettingsDebounced(int delayMs = 250)", baseSettings);
+        Assert.Contains("public void FlushPendingSettingsSave()", baseSettings);
+        Assert.Contains("protected readonly object settingsIoGate = new();", baseSettings);
+        Assert.Contains("protected bool shuttingDown;", baseSettings);
+        Assert.Contains("shuttingDown = true;", baseSettings);
+        Assert.Contains("timerToDispose?.Dispose();", baseSettings);
         Assert.Contains("ui.BeginInvoke(FlushPendingSettingsSave);", model);
-        Assert.Contains("shuttingDown = true;", model);
-        Assert.Contains("timerToDispose?.Dispose();", model);
-        Assert.DoesNotContain("Settings.TrySave()", coachModel);
+        Assert.DoesNotContain("Settings.TrySave()", baseCoach);
 
         var setScaleMatch = Regex.Match(model, @"(?s)public void SetReadingScale\(double value\)\s*\{(?<body>.*?)\r?\n    \}");
         Assert.True(setScaleMatch.Success);

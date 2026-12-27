@@ -5,7 +5,6 @@ using Flora.App.Platform;
 using Flora.Audio;
 using Flora.Localization;
 using Flora.Speech;
-using Flora.Sync;
 
 namespace Flora.App.Core;
 
@@ -19,33 +18,10 @@ public static class Brand
 internal sealed record MeetingStart(string? ResumeId, MeetingUpdates Updates);
 
 /// Coordinates Flora.Core engines on Android and marshals worker-thread events onto the main Looper.
-public sealed partial class AndroidAppModel
+public sealed partial class AndroidAppModel : AppModelBase
 {
-    public AppSettings Settings { get; }
-    public SessionStore Store { get; }
-    public AiClient Ai { get; }
-    public ModelStore Models { get; }
-    public TranslationService Translator { get; }
-    public NotesEngine Notes { get; }
-    public Glossary Glossary { get; }
-    public VoiceLibrary Voices { get; }
-    public List<NoteTemplate> MyTemplates { get; }
-    public SyncEngine Sync { get; }
     public AndroidUpdater Updates { get; }
-    public MeetingController? Meeting { get; private set; }
-    public ISpeechRecognizer? Recognizer { get; private set; }
 
-    public IReadOnlyList<NoteTemplate> Templates => NoteTemplates.All(MyTemplates);
-
-    public NoteTemplate TemplateFor(Session? s) =>
-        NoteTemplates.Find(s?.TemplateId ?? Settings.DefaultTemplateId, MyTemplates);
-
-    public SpeakerDisplayMode SpeakerDisplayFor(Session? s) =>
-        SpeakerLabels.DisplayModeOf(s, Settings.SpeakerDisplay);
-
-    public bool IsListening => Meeting?.IsListening == true;
-    public bool IsPaused => Meeting?.IsPaused == true;
-    public string? LiveSessionId => Meeting?.SessionId;
     public bool IsMicMuted { get; private set; }
     public bool IsMicSilenced { get; private set; }
     public MeetingController.Subtitle? CurrentSubtitle { get; private set; }
@@ -56,17 +32,11 @@ public sealed partial class AndroidAppModel
     internal Func<Context, MeetingStart, Task>? OnStartMeetingRequested { get; set; }
     public Action<Context>? OnStopMeetingRequested { get; set; }
 
-    public event Action? StateChanged;
     public event Action<string>? MeetingEnded;
-    public event Action<MeetingController.Subtitle>? Subtitle;
-    public event Action<string>? LineChanged;
-    public event Action<MeetingEndWatch.Pending?>? EndPending;
-    public event Action? NotesChanged;
-    public event Action<string>? Toast;
     public event Action<bool>? MicSilencedChanged;
 
     private readonly Handler mainHandler = new(Looper.MainLooper!);
-    private readonly object engineGate = new();
+    private readonly object engineLock = new();
     private readonly object speakerCacheGate = new();
     private readonly SemaphoreSlim listenGate = new(1, 1);
     private SpeakerLookupCache? speakerCache;
@@ -77,8 +47,6 @@ public sealed partial class AndroidAppModel
         (LiveSessionId is not { } id || Store.Get(id)?.AutomaticNotesDisabled == false);
     public int NotesInterval => activeUpdates.NotesInterval(Settings);
     public int FocusInterval => activeUpdates.FocusInterval(Settings);
-    private Task<bool>? loading;
-    private bool isLoading;
     private int startingCount;
     private long stopEpoch;
     private ListenEngine? listenEngine;
@@ -101,7 +69,7 @@ public sealed partial class AndroidAppModel
         {
             var prefs = global::Android.App.Application.Context.GetSharedPreferences(PrivacyPrefsName, FileCreationMode.Private);
             prefs?.Edit()?.PutBoolean(KeyBlockScreenCapture, value)?.Apply();
-            Ui(() => StateChanged?.Invoke());
+            Ui(RaiseStateChanged);
         }
     }
 
@@ -115,86 +83,45 @@ public sealed partial class AndroidAppModel
 
     public AndroidAppModel()
     {
-        Settings = AppSettings.Load();
         // Android always records locally and separates speakers, including existing installations.
         Settings.KeepAudio = true;
         Settings.SpeakerVoices = true;
         L.SetLanguage(L.Resolve(Settings.UiLanguage, SystemLanguages().FirstOrDefault()));
 
-        Store = new SessionStore();
-        Models = new ModelStore { PreferChinaMirror = Settings.ChinaMirror };
+        Models.PreferChinaMirror = Settings.ChinaMirror;
         if (Settings.UseRemoteAsr && Models.IsVadReady) PrepareSpeakerModel();
-        Ai = new AiClient { Provider = Settings.ActiveProvider };
-        Ai.Settings = () => Settings;
-        Ai.Refresh();
-
-        Translator = new TranslationService(Ai);
-        MyTemplates = NoteTemplates.LoadMine();
-        Glossary = new Glossary();
-        Voices = new VoiceLibrary();
         Updates = new AndroidUpdater(global::Android.App.Application.Context, Ui, () => Settings.ChinaMirror);
-        Notes = new NotesEngine(Ai, Store)
-        {
-            Template = TemplateFor,
-            SpeakerDisplay = SpeakerDisplayFor,
-            Terms = Glossary,
-            Live = () => LiveNotes,
-            LiveIntervalSeconds = () => NotesInterval,
-            Language = () => Languages.EnglishName(Settings.NotesLanguage != "auto"
-                ? Settings.NotesLanguage
-                : Settings.Target != "auto" ? Settings.Target : Languages.MyLanguage(SystemLanguages())),
-        };
-
-        coach = new LiveCoach(Ai, () => Notes.Language())
-        {
-            AutomaticIntervalSeconds = () => FocusInterval
-        };
-        coach.BriefReady += Store.RecordCoach;
-        coach.Changed += OnCoachChanged;
-        StateChanged += SyncCoach;
-        LineChanged += _ => ObserveCoach();
-
-        Translator.Terms = Glossary;
-        Translator.Machine = () => Settings.MachineTranslator;
-        Glossary.CurrentTemplate = () => LiveSessionId is { } live
-            ? TemplateFor(Store.Get(live)).Id
-            : Settings.DefaultTemplateId;
-
-        Ai.Changed += () => Ui(() => StateChanged?.Invoke());
-        Sync = new SyncEngine(() => Settings.Sync, Store, Glossary, () => MyTemplates.ToList(), ApplySyncedTemplates, voices: Voices);
-        Sync.Changed += () => Ui(() => StateChanged?.Invoke());
-        Notes.Changed += () => Ui(() =>
-        {
-            NotesChanged?.Invoke();
-            if (!IsListening) Sync.RequestAutoSync(6000);
-        });
-        Store.Changed += () =>
-        {
-            if (!IsListening) Sync.RequestAutoSync(6000);
-        };
-        Glossary.Changed += () =>
-        {
-            if (!IsListening) Sync.RequestAutoSync(6000);
-        };
-        Voices.Changed += () =>
-        {
-            if (!IsListening) Sync.RequestAutoSync(6000);
-        };
-        Translator.MachineLimited += id => Ui(() =>
-        {
-            var who = MachineTranslators.ById(id) is { } e ? L.T(e.Name) : L.T("免费翻译");
-            Toast?.Invoke(Ai.Usable
-                ? L.F("{0}暂时连不上，正在说的话先不翻译，整句译文由 {1} 提供", who, Ai.Current?.Name)
-                : L.F("{0}暂时连不上，字幕先只显示原文。可在「{1}」切换翻译源。", who,
-                    $"{L.T("设置")} › {L.T("字幕与翻译")} › {L.T("翻译源")}"));
-        });
 
         CleanupOrphanedRecordings();
         if (Ai.State == AiClient.KeyState.Unchecked) _ = Ai.Check();
         Sync.RequestAutoSync(2500);
     }
 
-    public void Ui(Action action)
+    protected override IReadOnlyList<string> GetPlatformLanguages() => SystemLanguages();
+    protected override bool IsLiveNotesActive() => LiveNotes;
+    protected override int GetNotesIntervalSeconds() => NotesInterval;
+    protected override int GetFocusIntervalSeconds() => FocusInterval;
+    protected override bool ShouldEmitLineChangedOnRenameVoice => true;
+
+    protected override MeetingController? ActiveMeeting
+    {
+        get { lock (engineLock) return Meeting; }
+    }
+
+    protected override string MachineLimitedNoAiMessage(string who) =>
+        L.F("{0}暂时连不上，字幕先只显示原文。可在「{1}」切换翻译源。", who,
+            $"{L.T("设置")} › {L.T("字幕与翻译")} › {L.T("翻译源")}");
+
+    protected override void OnSnapshotAttached(double secondsIn)
+    {
+        Ui(RaiseNotesChanged);
+        Say(L.T("已保存会议截图") + " · " + TranscriptExport.Clock(secondsIn));
+    }
+
+    protected override bool CanAutoDescribeSnapshot(string sessionId) =>
+        base.CanAutoDescribeSnapshot(sessionId) && Store.Get(sessionId)?.AutomaticNotesDisabled == false;
+
+    public override void Ui(Action action)
     {
         if (Looper.MainLooper?.IsCurrentThread == true) action();
         else mainHandler.Post(action);
@@ -223,16 +150,11 @@ public sealed partial class AndroidAppModel
         return [CultureInfo.CurrentUICulture.Name];
     }
 
-    public AsrModel ActiveAsrModel => AsrModels.Parse(Settings.AsrModel);
-    public bool ModelsReady => Settings.UseRemoteAsr
-        ? (Models.IsVadReady && Settings.RemoteAsr.IsConfigured())
-        : Models.IsReady(ActiveAsrModel);
-
     // Remote-only installations may have downloaded only VAD. Keep recording available while
     // the shared speaker model downloads, and allow retry after a failed download.
     private void PrepareSpeakerModel()
     {
-        lock (engineGate)
+        lock (engineLock)
         {
             if (speakerDownload is { IsCompleted: false } ||
                 (File.Exists(Models.Speaker) && File.Exists(Models.Speaker + ".ok"))) return;
@@ -242,7 +164,7 @@ public sealed partial class AndroidAppModel
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
                     await Models.EnsureSpeakerAsync(timeout.Token);
-                    lock (engineGate) printsFailed = false;
+                    lock (engineLock) printsFailed = false;
                 }
                 catch (Exception e)
                 {
@@ -257,40 +179,13 @@ public sealed partial class AndroidAppModel
     public async Task<bool> EnsureEnginesAsync()
     {
         if (Settings.UseRemoteAsr) PrepareSpeakerModel();
-        Task<bool> task;
-        lock (engineGate)
+        if (Meeting != null) return true;
+        if (!ModelsReady) return false;
+        return await RunModelLoadingAsync(_ => LoadCore(), e =>
         {
-            if (Meeting != null) return true;
-            if (!ModelsReady) return false;
-            if (loading == null)
-            {
-                isLoading = true;
-                loading = Task.Run(LoadCore);
-            }
-            task = loading;
-        }
-        try
-        {
-            var ok = await task;
-            if (!ok)
-            {
-                lock (engineGate)
-                {
-                    if (ReferenceEquals(loading, task)) loading = null;
-                }
-            }
-            return ok;
-        }
-        catch (Exception e)
-        {
-            lock (engineGate)
-            {
-                if (ReferenceEquals(loading, task)) loading = null;
-            }
             Log.Debug($"app: recognizer failed {e.Message}");
-            Ui(() => Toast?.Invoke(L.T("识别模型加载失败：") + e.Message));
-            return false;
-        }
+            Say(L.T("识别模型加载失败：") + e.Message);
+        });
     }
 
     private bool LoadCore()
@@ -304,44 +199,21 @@ public sealed partial class AndroidAppModel
             var asrModel = ActiveAsrModel;
             var asrLang = Settings.AsrLanguage;
             var useRemote = Settings.UseRemoteAsr && Settings.RemoteAsr.IsConfigured();
-            TimeSpan partialInterval;
-            float maxSpeech;
-            if (useRemote)
-            {
-                rec = new RemoteAsrRecognizer(
-                    Settings.RemoteAsr,
-                    localFallbackFactory: () => Models.IsReady(asrModel)
-                        ? new Recognizer(Models, threads: threads, model: asrModel, language: asrLang)
-                        : null,
-                    onRemoteFailure: Say)
-                {
-                    Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, [])
-                };
-                partialInterval = TimeSpan.Zero;
-                maxSpeech = 10f;
-            }
-            else
-            {
-                rec = new Recognizer(Models, threads: threads, model: asrModel, language: asrLang)
-                {
-                    Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, [])
-                };
-                // Whisper decodes autoregressively over a 30 s window: use 10 s max segments (cut at acoustic
-                // energy valleys) for full-sentence context without mid-word chops; Base keeps paced live drafts
-                // (1.4 s) while heavier Small decodes finished segments only.
-                partialInterval = asrModel switch
+            rec = CreateSpeechRecognizer(asrModel, asrLang, threads, useRemote);
+            TimeSpan partialInterval = useRemote
+                ? TimeSpan.Zero
+                : asrModel switch
                 {
                     AsrModel.WhisperBase => TimeSpan.FromMilliseconds(1400),
                     AsrModel.WhisperSmall => TimeSpan.Zero,
                     _ => TimeSpan.FromMilliseconds(600),
                 };
-                maxSpeech = AsrModels.IsWhisper(asrModel) ? 10f : 12f;
-            }
+            var maxSpeech = useRemote ? 10f : (AsrModels.IsWhisper(asrModel) ? 10f : 12f);
             listen = new ListenEngine(rec, Models, partialInterval, maxSpeech: maxSpeech);
             // Voiceprints load lazily on first use; without the model, lines stay unlabelled.
             Voiceprints? Prints()
             {
-                lock (engineGate)
+                lock (engineLock)
                 {
                     if (voiceprints != null || printsFailed || speakerDownload is { IsCompleted: false }) return voiceprints;
                     try { voiceprints = new Voiceprints(Models, threads: threads); }
@@ -363,40 +235,12 @@ public sealed partial class AndroidAppModel
             };
             var meeting = new MeetingController(Settings, Store, Translator, Notes, listen, SystemLanguages,
                 tagger, new SpeakerNamer(Ai, Store), Voices) { KeepLocalWav = true };
-            meeting.SubtitleChanged += s => Ui(() =>
-            {
-                CurrentSubtitle = s.Live ? s : null;
-                Subtitle?.Invoke(s);
-            });
-            meeting.LineChanged += id => Ui(() => LineChanged?.Invoke(id));
-            meeting.StateChanged += () => Ui(() =>
-            {
-                if (!IsListening)
-                {
-                    CurrentSubtitle = null;
-                    CurrentEndPending = null;
-                    lock (speakerCacheGate) speakerCache = null;
-                }
-                StateChanged?.Invoke();
-            });
-            meeting.MeetingEnded += id => Ui(() => MeetingEnded?.Invoke(id));
-            meeting.Error += m => Ui(() => Toast?.Invoke(m));
-            meeting.EndPending += p => Ui(() =>
-            {
-                CurrentEndPending = p;
-                EndPending?.Invoke(p);
-            });
+            WireMeetingEvents(meeting);
             meeting.Redo = (slice, lines, step) => Prints() is { } vp
                 ? MeetingRedo.Run(slice, lines, vp.Embed, rec.Recognize, step)
                 : null;
-            meeting.CheckLine = CheckLine;
-            meeting.RefineLine = RefineLineAsync;
-            meeting.Redone += (_, relabelled, split) => Ui(() => Toast?.Invoke(
-                L.F("已用整场录音重新校对了发言人：{0} 句有调整{1}，纪要会随之更新。",
-                    relabelled + split,
-                    split > 0 ? $"（其中 {split} 句拆成了两个人）" : "")));
 
-            lock (engineGate)
+            lock (engineLock)
             {
                 Recognizer = rec;
                 listenEngine = listen;
@@ -413,11 +257,32 @@ public sealed partial class AndroidAppModel
             try { rec?.Dispose(); } catch { }
             throw;
         }
-        finally
-        {
-            lock (engineGate) isLoading = false;
-        }
     }
+
+    protected override void OnMeetingSubtitle(MeetingController.Subtitle s)
+    {
+        CurrentSubtitle = s.Live ? s : null;
+        RaiseSubtitle(s);
+    }
+
+    protected override void OnMeetingStateChanged()
+    {
+        if (!IsListening)
+        {
+            CurrentSubtitle = null;
+            CurrentEndPending = null;
+            lock (speakerCacheGate) speakerCache = null;
+        }
+        RaiseStateChanged();
+    }
+
+    protected override void OnMeetingEndPending(MeetingEndWatch.Pending? p)
+    {
+        CurrentEndPending = p;
+        RaiseEndPending(p);
+    }
+
+    protected override void OnMeetingEnded(string sessionId) => MeetingEnded?.Invoke(sessionId);
 
     /// Switches between local ASR and remote ASR, saving the encrypted API key when touched and reloading engines.
     public async Task<bool> ApplyRemoteAsrSettingsAsync(bool useRemote, RemoteAsrSettings config, string? newApiKey = null, bool apiKeyTouched = false)
@@ -430,14 +295,11 @@ public sealed partial class AndroidAppModel
         }
         Settings.UseRemoteAsr = useRemote;
         Settings.RemoteAsr = config.Clone();
-        Settings.Save();
+        SaveSettingsNowCore();
 
         if (useRemote && !Models.IsVadReady)
         {
-            try
-            {
-                await Models.EnsureVadAsync();
-            }
+            try { await Models.EnsureVadAsync(); }
             catch (Exception ex)
             {
                 Log.Debug($"remote-asr: vad download failed ({ex.GetType().Name})");
@@ -446,18 +308,13 @@ public sealed partial class AndroidAppModel
             }
         }
 
-        Task<bool>? pending;
-        lock (engineGate) pending = loading;
-        if (pending != null)
-        {
-            try { await pending; } catch { }
-        }
+        await WaitPendingModelLoadingAsync();
         DisposeCachedEngines();
-        Ui(() => StateChanged?.Invoke());
+        Ui(RaiseStateChanged);
         if (ModelsReady)
         {
             var ok = await EnsureEnginesAsync();
-            Ui(() => StateChanged?.Invoke());
+            Ui(RaiseStateChanged);
             return ok;
         }
         return true;
@@ -470,19 +327,14 @@ public sealed partial class AndroidAppModel
         Settings.UseRemoteAsr = false;
         Settings.AsrModel = AsrModels.IdOf(nextModel);
         if (language != null) Settings.AsrLanguage = language;
-        Settings.Save();
-        Task<bool>? pending;
-        lock (engineGate) pending = loading;
-        if (pending != null)
-        {
-            try { await pending; } catch { }
-        }
+        SaveSettingsNowCore();
+        await WaitPendingModelLoadingAsync();
         DisposeCachedEngines();
-        Ui(() => StateChanged?.Invoke());
+        Ui(RaiseStateChanged);
         if (Models.IsReady(nextModel))
         {
             var ok = await EnsureEnginesAsync();
-            Ui(() => StateChanged?.Invoke());
+            Ui(RaiseStateChanged);
             return ok;
         }
         return true;
@@ -493,7 +345,7 @@ public sealed partial class AndroidAppModel
         ISpeechRecognizer? rec;
         Voiceprints? prints;
         ListenEngine? listen;
-        lock (engineGate)
+        lock (engineLock)
         {
             rec = Recognizer;
             prints = voiceprints;
@@ -503,20 +355,11 @@ public sealed partial class AndroidAppModel
             printsFailed = false;
             listenEngine = null;
             Meeting = null;
-            loading = null;
         }
+        ClearModelLoadingTask();
         try { listen?.Dispose(); } catch { }
         try { prints?.Dispose(); } catch { }
         try { rec?.Dispose(); } catch { }
-    }
-
-    /// Deletes a non-active ASR model's files to free device storage.
-    public bool DeleteAsrModel(AsrModel target)
-    {
-        if (IsListening || target == ActiveAsrModel) return false;
-        Models.DeleteAsr(target);
-        Ui(() => StateChanged?.Invoke());
-        return true;
     }
 
     public Task StartMeeting(Context context, bool quick = false)
@@ -540,22 +383,12 @@ public sealed partial class AndroidAppModel
         OnStopMeetingRequested?.Invoke(context);
     }
 
-    public void SetPaused(bool paused)
-    {
-        Meeting?.SetPaused(paused);
-    }
-
-    public void TogglePaused()
-    {
-        Meeting?.TogglePaused();
-    }
-
     public void SetMicMuted(bool muted)
     {
         if (IsMicMuted == muted) return;
         IsMicMuted = muted;
         Log.Debug($"mic: user mute {(muted ? "on" : "off")}");
-        Ui(() => StateChanged?.Invoke());
+        Ui(RaiseStateChanged);
     }
 
     public void ToggleMicMuted() => SetMicMuted(!IsMicMuted);
@@ -565,7 +398,7 @@ public sealed partial class AndroidAppModel
     {
         ArgumentNullException.ThrowIfNull(source);
         long myEpoch;
-        lock (engineGate)
+        lock (engineLock)
         {
             myEpoch = stopEpoch;
             startingCount++;
@@ -577,7 +410,7 @@ public sealed partial class AndroidAppModel
             gateAcquired = true;
 
             var aborted = false;
-            lock (engineGate)
+            lock (engineLock)
             {
                 if (stopEpoch != myEpoch || IsListening) aborted = true;
             }
@@ -594,7 +427,7 @@ public sealed partial class AndroidAppModel
             }
 
             MeetingController? meeting = null;
-            lock (engineGate)
+            lock (engineLock)
             {
                 if (stopEpoch != myEpoch)
                 {
@@ -616,20 +449,21 @@ public sealed partial class AndroidAppModel
             ReportMicSilenced(false);
             var resumeId = request.ResumeId;
             if (!string.IsNullOrWhiteSpace(resumeId) && Store.Get(resumeId) == null) resumeId = null;
-            previousSpeech = resumeId == null ? null : Store.LinesOf(resumeId).Select(l => l.Id).ToHashSet();
+            BeginCoach(resumeId, allowAutoCoach: false);
             activeUpdates = request.Updates;
             meeting.Start(source, resumeId, activeUpdates.AutomaticNotes(Settings));
 
             var stoppedDuringStart = false;
-            lock (engineGate)
+            lock (engineLock)
             {
                 if (stopEpoch != myEpoch) stoppedDuringStart = true;
             }
             if (stoppedDuringStart)
             {
+                EndCoach();
                 meeting.Stop();
                 ReportMicSilenced(false);
-                Ui(() => StateChanged?.Invoke());
+                Ui(RaiseStateChanged);
                 return false;
             }
 
@@ -638,7 +472,7 @@ public sealed partial class AndroidAppModel
             {
                 var approved = ReferenceEquals(Preparation, request.Updates) ? request.Updates.ApprovedTarget : null;
                 Preparation = MeetingUpdates.Defaults;
-                StateChanged?.Invoke();
+                RaiseStateChanged();
                 if (approved != null && startedId != null) EnableFocus(startedId, approved);
             });
             return true;
@@ -646,7 +480,7 @@ public sealed partial class AndroidAppModel
         finally
         {
             if (gateAcquired) listenGate.Release();
-            lock (engineGate) startingCount--;
+            lock (engineLock) startingCount--;
         }
     }
 
@@ -654,11 +488,12 @@ public sealed partial class AndroidAppModel
     public void StopListeningInternal()
     {
         MeetingController? meeting;
-        lock (engineGate)
+        lock (engineLock)
         {
             stopEpoch++;
             meeting = Meeting;
         }
+        EndCoach();
         meeting?.Stop();
         lock (speakerCacheGate) speakerCache = null;
         IsMicMuted = false;
@@ -667,7 +502,7 @@ public sealed partial class AndroidAppModel
         {
             CurrentSubtitle = null;
             CurrentEndPending = null;
-            StateChanged?.Invoke();
+            RaiseStateChanged();
         });
         Sync.RequestAutoSync(4000);
     }
@@ -682,7 +517,7 @@ public sealed partial class AndroidAppModel
             while (true)
             {
                 MeetingController? meeting;
-                lock (engineGate) meeting = Meeting;
+                lock (engineLock) meeting = Meeting;
                 var redoing = meeting?.IsRedoing == true;
                 var noting = Notes.IsBusy;
                 if (!redoing && !noting) return;
@@ -694,7 +529,7 @@ public sealed partial class AndroidAppModel
         }
         finally
         {
-            if (waited) Ui(() => StateChanged?.Invoke());
+            if (waited) Ui(RaiseStateChanged);
         }
     }
 
@@ -703,17 +538,6 @@ public sealed partial class AndroidAppModel
         if (IsMicSilenced == silenced) return;
         IsMicSilenced = silenced;
         Ui(() => MicSilencedChanged?.Invoke(silenced));
-    }
-
-    public void KeepGoing() => Meeting?.KeepGoing();
-
-    public void SetTranslation(bool on)
-    {
-        if (Settings.TranslationOn == on) return;
-        Settings.TranslationOn = on;
-        Settings.Save();
-        if (on) Meeting?.TranslationResumed();
-        Ui(() => StateChanged?.Invoke());
     }
 
     /// Returns the display speaker label and optional speaker number for a live transcript line.
@@ -823,111 +647,9 @@ public sealed partial class AndroidAppModel
         public Dictionary<string, (string Who, int? Number)> Resolved { get; } = new(StringComparer.Ordinal);
     }
 
-    private async Task<List<LineFix>?> CheckLine(string text)
-    {
-        if (!Settings.GlossaryAiCheck || !Settings.GlossaryOn || !Ai.Usable) return null;
-        var template = Glossary.CurrentTemplate();
-        var suspects = Glossary.Suspects(text, template);
-        if (suspects.Count == 0) return null;
-        var terms = Glossary.ActiveTerms(template);
-        var reply = await Ai.Chat(GlossaryAiCheck.Prompt(text, suspects, terms), "Judge each word.", AiClient.Priority.Notes,
-            json: true, maxTokens: null, timeout: TimeSpan.FromSeconds(20), temperature: 0);
-        var fixes = GlossaryAiCheck.Corrections(reply, suspects);
-        Log.Debug($"glossary: AI check on {suspects.Count} suspect(s), {(fixes == null ? "no change taken" : $"{fixes.Count} correction(s)")}");
-        return fixes;
-    }
-
-    private Task<Recognized?> RefineLineAsync(float[] samples, CancellationToken ct)
-    {
-        if (Settings.UseRemoteAsr || !Settings.RefineWithRemoteAsr || !Settings.RemoteAsr.IsConfigured())
-            return Task.FromResult<Recognized?>(null);
-        Func<string, (string Text, IReadOnlyList<TermFix>? Fixes)>? fix = Settings.GlossaryOn
-            ? text => Glossary.FixWithDetails(text)
-            : null;
-        return RemoteAsrRecognizer.TranscribeOnceAsync(Settings.RemoteAsr, samples, fix, ct: ct);
-    }
-
-    public void Say(string message) => Ui(() => Toast?.Invoke(message));
-
-    /// Replaces a misheard phrase across all lines in a meeting and re-translates affected lines.
-    public int CorrectMeeting(string sessionId, string heard, string right)
-    {
-        if (heard.Length == 0 || heard == right) return 0;
-        var changed = new List<TranscriptLine>();
-        var count = 0;
-        Store.Mutate(sessionId, s =>
-        {
-            foreach (var l in s.Lines)
-            {
-                if (!l.Src.Contains(heard)) continue;
-                count += Glossary.CountOf(l.Src, heard);
-                l.Src = l.Src.Replace(heard, right);
-                l.Fixes = LineFix.Merge(l.Fixes, [new LineFix { From = heard, To = right }]);
-                changed.Add(l);
-            }
-        });
-        if (changed.Count > 0) Ui(() => LineChanged?.Invoke(""));
-        foreach (var l in changed.Where(l => l.Dst != null && Settings.TranslationOn))
-        {
-            var line = l;
-            _ = Task.Run(async () =>
-            {
-                var dst = await Translator.Translate(line.Src, line.SrcLang, line.DstLang, TranslationService.Kind.Sentence);
-                if (dst != null)
-                {
-                    Store.Mutate(sessionId, _ => line.Dst = dst);
-                    Ui(() => LineChanged?.Invoke(line.Id));
-                }
-            });
-        }
-        return count;
-    }
-
-    /// Whether this speaker has a live or saved voiceprint centroid that can be enrolled in the global library.
-    public bool CanEnrollVoice(string sessionId, int voice) => VoiceVectorOf(sessionId, voice) != null;
-
     /// Attaches a photo/screenshot to a meeting and optionally runs AI vision extraction in the background.
-    public MeetingSnapshot? AttachSnapshot(string sessionId, double secondsIn, byte[] imageBytes, string ext = ".jpg")
-    {
-        var snap = Store.AddSnapshot(sessionId, secondsIn, imageBytes, ext);
-        if (snap == null) return null;
-        Ui(() => NotesChanged?.Invoke());
-        Say(L.T("已保存会议截图") + " · " + TranscriptExport.Clock(secondsIn));
-        if (Settings.SnapshotVisionOn && Ai.HasKey && Store.Get(sessionId)?.AutomaticNotesDisabled == false)
-        {
-            var mime = ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-            _ = DescribeSnapshotAsync(sessionId, snap.Id, imageBytes, mime);
-        }
-        return snap;
-    }
-
-    public async Task<bool> DescribeSnapshotAsync(string sessionId, string snapshotId, byte[]? imageBytes = null, string? mimeType = null)
-    {
-        if (!Ai.HasKey) return false;
-        try
-        {
-            var mime = mimeType ?? "image/jpeg";
-            if (imageBytes == null)
-            {
-                var snap = Store.Snapshot(sessionId)?.Snapshots?.FirstOrDefault(x => x.Id == snapshotId);
-                if (snap == null) return false;
-                var path = Path.Combine(Store.SessionFolder(sessionId), "snapshots", snap.FileName);
-                if (!File.Exists(path)) return false;
-                imageBytes = await File.ReadAllBytesAsync(path);
-                mime = snap.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-            }
-            var caption = await Ai.DescribeImageAsync(imageBytes, mime);
-            if (string.IsNullOrWhiteSpace(caption)) return false;
-            Store.SetSnapshotCaption(sessionId, snapshotId, caption);
-            Ui(() => NotesChanged?.Invoke());
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Debug($"snapshot: vision failed ({ex.GetType().Name})");
-            return false;
-        }
-    }
+    public new MeetingSnapshot? AttachSnapshot(string sessionId, double secondsIn, byte[] imageBytes, string ext = ".jpg") =>
+        base.AttachSnapshot(sessionId, secondsIn, imageBytes, ext);
 
     /// Downscales an Android content URI into a compact JPEG byte array suitable for local archival and AI vision.
     public static byte[]? CompressUriToJpeg(Context context, Android.Net.Uri uri, int maxDim = 1600)
@@ -1028,116 +750,11 @@ public sealed partial class AndroidAppModel
         }
     }
 
-    /// Enrolls a speaker's voiceprint centroid into the cross-meeting global voice library.
-    public bool EnrollVoice(string sessionId, int voice, string name)
-    {
-        var vec = VoiceVectorOf(sessionId, voice);
-        if (vec == null || string.IsNullOrWhiteSpace(name)) return false;
-        var ok = Voices.Enroll(name, vec) != null;
-        if (ok) Ui(() => StateChanged?.Invoke());
-        return ok;
-    }
-
-    private float[]? VoiceVectorOf(string sessionId, int voice)
-    {
-        MeetingController? meeting;
-        lock (engineGate) meeting = Meeting;
-        if (meeting?.SessionId == sessionId && meeting.VoiceCentroid(voice) is { Length: > 0 } live)
-            return live;
-        return Store.Snapshot(sessionId)?.VoiceVectors?.GetValueOrDefault(voice.ToString());
-    }
-
-    /// Names a voice in a session and merges voices automatically if another already shares that name.
-    public void RenameVoice(string sessionId, int voice, string name)
-    {
-        var twin = Store.Snapshot(sessionId) is { } s ? SpeakerLabels.NamedAlike(s, voice, name) : null;
-        Store.SetVoiceName(sessionId, voice, name);
-        if (twin is { } into)
-        {
-            MeetingController? meeting;
-            lock (engineGate) meeting = Meeting;
-            if (meeting != null) meeting.MergeVoices(sessionId, voice, into);
-            else Store.Mutate(sessionId, x => SpeakerLabels.MergeVoice(x, voice, into));
-        }
-        Ui(() =>
-        {
-            LineChanged?.Invoke("");
-            NotesChanged?.Invoke();
-        });
-    }
-
-    /// Reassigns a single transcript line to another speaker ("me", an existing voice, or a new named speaker).
-    public bool ReassignLineSpeaker(string sessionId, string lineId, string speaker, int? voice, string? newSpeakerName = null)
-    {
-        var changed = Store.ReassignLineSpeaker(sessionId, lineId, speaker, voice, newSpeakerName);
-        if (changed)
-        {
-            Ui(() =>
-            {
-                LineChanged?.Invoke(lineId);
-                NotesChanged?.Invoke();
-            });
-        }
-        return changed;
-    }
-
-    /// Updates a single transcript line's source text (and optionally translation), notifies UI, and schedules cloud sync.
-    public bool UpdateLineText(string sessionId, string lineId, string src, string? dst = null)
-    {
-        var changed = Store.UpdateLineText(sessionId, lineId, src, dst);
-        if (changed)
-        {
-            Ui(() => LineChanged?.Invoke(lineId));
-            Sync.RequestAutoSync(3000);
-        }
-        return changed;
-    }
-
-    /// Deletes a single transcript line, notifies UI, and schedules cloud sync.
-    public bool DeleteLine(string sessionId, string lineId)
-    {
-        var removed = Store.DeleteLine(sessionId, lineId);
-        if (removed)
-        {
-            Ui(() => LineChanged?.Invoke(lineId));
-            Sync.RequestAutoSync(3000);
-        }
-        return removed;
-    }
-
-    public void SaveTemplates()
-    {
-        NoteTemplates.SaveMine(MyTemplates);
-        if (Templates.All(t => t.Id != Settings.DefaultTemplateId))
-        {
-            Settings.DefaultTemplateId = NoteTemplates.DefaultId;
-            Settings.Save();
-        }
-        Ui(() => StateChanged?.Invoke());
-        Sync.RequestAutoSync(5000);
-    }
-
-    private void ApplySyncedTemplates(List<NoteTemplate> synced)
-    {
-        Ui(() =>
-        {
-            MyTemplates.Clear();
-            MyTemplates.AddRange(synced.Where(t => !t.BuiltIn));
-            NoteTemplates.SaveMine(MyTemplates);
-            if (Templates.All(t => t.Id != Settings.DefaultTemplateId))
-            {
-                Settings.DefaultTemplateId = NoteTemplates.DefaultId;
-                Settings.Save();
-            }
-            StateChanged?.Invoke();
-        });
-    }
-
-    public void SaveSettings()
+    public override void SaveSettings()
     {
         Models.PreferChinaMirror = Settings.ChinaMirror;
-        Settings.Save();
-        Ui(() => StateChanged?.Invoke());
+        SaveSettingsNowCore();
+        Ui(RaiseStateChanged);
     }
 
     /// Safely recovers orphaned crash recordings and deletes leftover temporary import WAV files when idle.
@@ -1146,7 +763,7 @@ public sealed partial class AndroidAppModel
         if (IsListening || IsBackgroundServiceBusy() || Meeting?.IsRedoing == true) return;
         try
         {
-            var result = Pcm16WavWriter.RecoverOrphanRecordings(Paths.Recordings, Store, keepAudio: true);
+            var result = RecoverOrphanRecordings(Paths.Recordings, keepAudio: true);
             if (result.RecoveredSessions > 0 || result.RepairedFiles > 0)
                 Log.Debug($"app: recovered {result.RecoveredSessions} session(s), repaired {result.RepairedFiles} orphaned wav file(s)");
         }
@@ -1180,11 +797,11 @@ public sealed partial class AndroidAppModel
         ISpeechRecognizer? rec;
         Voiceprints? prints;
         ListenEngine? listen;
-        lock (engineGate)
+        lock (engineLock)
         {
-            if (IsListening || IsBackgroundServiceBusy() || Meeting?.IsRedoing == true || Notes.IsBusy || isLoading || startingCount > 0)
+            if (IsListening || IsBackgroundServiceBusy() || Meeting?.IsRedoing == true || Notes.IsBusy || IsModelLoading || startingCount > 0)
                 return;
-            if (Recognizer == null && voiceprints == null && listenEngine == null && Meeting == null && loading == null)
+            if (Recognizer == null && voiceprints == null && listenEngine == null && Meeting == null && !IsModelLoading)
                 return;
 
             rec = Recognizer;
@@ -1196,8 +813,8 @@ public sealed partial class AndroidAppModel
             printsFailed = false;
             listenEngine = null;
             Meeting = null;
-            loading = null;
         }
+        ClearModelLoadingTask();
 
         try { listen?.Dispose(); } catch { }
         try { prints?.Dispose(); } catch { }
@@ -1207,9 +824,8 @@ public sealed partial class AndroidAppModel
 
     public void Shutdown()
     {
-        Sync.Dispose();
         StopListeningInternal();
-        Store.Flush();
+        ShutdownBase();
         ReleaseIdleModels();
     }
 }

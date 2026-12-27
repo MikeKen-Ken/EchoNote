@@ -227,10 +227,10 @@ public sealed class Wave2BWinUxTests
         Assert.Contains("EndedAt: not null", main);
         Assert.Contains("sid != model.LiveSessionId", main);
 
-        var appModel = Read("AppModel.cs");
-        Assert.Contains("SnapshotMimeType(snap?.FileName)", appModel);
-        Assert.Contains("\"image/jpeg\"", appModel);
-        Assert.Contains("Ai.DescribeImageAsync(pngBytes, mime)", appModel);
+        var baseModel = File.ReadAllText(Path.Combine(Path.GetDirectoryName(FloraDir())!, "Flora.Core", "AppModelBase.cs"));
+        Assert.Contains("SnapshotMimeType(snap?.FileName)", baseModel);
+        Assert.Contains("\"image/jpeg\"", baseModel);
+        Assert.Contains("Ai.DescribeImageAsync(imageBytes, mime)", baseModel);
     }
 
     [Fact]

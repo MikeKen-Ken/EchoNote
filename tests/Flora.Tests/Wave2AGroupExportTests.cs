@@ -255,18 +255,22 @@ public sealed class Wave2AGroupExportTests : IDisposable
     {
         var floraDir = LocateFloraDir();
 
+        var coreDir = Path.Combine(Path.GetDirectoryName(floraDir)!, "Flora.Core");
+        var baseModel = File.ReadAllText(Path.Combine(coreDir, "AppModelBase.cs"));
         var appModel = File.ReadAllText(Path.Combine(floraDir, "AppModel.cs"));
+        Assert.Contains("OnFinalNotes = OnFinalNotesAsync", baseModel);
         Assert.Contains("internal Task TryAutoExportAsync(string id, bool quiet = false)", appModel);
-        Assert.Contains("OnFinalNotes = id => TryAutoExportAsync(id)", appModel);
+        Assert.Contains("OnFinalNotesAsync(string sessionId) => TryAutoExportAsync(sessionId);", appModel);
         Assert.Contains("new ConversationShelf(Paths.Roaming)", appModel);
         Assert.Contains("new GroupExportOptions(IncludeFrontmatter: true, GroupName: groupName, Tags: tags)", appModel);
         Assert.Contains("TryAutoExportAsync(sessionId, quiet: true)", appModel);
         Assert.Contains("internal Task<(int Exported, int Failed)> ExportGroupAsync(string groupId)", appModel);
-        // Both RenameVoice and ReassignLineSpeaker trigger quiet auto-export.
-        var reassignIdx = appModel.IndexOf("public bool ReassignLineSpeaker(", StringComparison.Ordinal);
+        // Both RenameVoice and ReassignLineSpeaker trigger OnAfterVoiceOrLineMutation -> quiet auto-export.
+        var reassignIdx = baseModel.IndexOf("public bool ReassignLineSpeaker(", StringComparison.Ordinal);
         Assert.True(reassignIdx > 0);
-        var reassignSnippet = appModel.Substring(reassignIdx, Math.Min(900, appModel.Length - reassignIdx));
-        Assert.Contains("TryAutoExportAsync(sessionId, quiet: true)", reassignSnippet);
+        var reassignSnippet = baseModel.Substring(reassignIdx, Math.Min(900, baseModel.Length - reassignIdx));
+        Assert.Contains("OnAfterVoiceOrLineMutation(sessionId)", reassignSnippet);
+        Assert.Contains("OnAfterVoiceOrLineMutation(string sessionId)", appModel);
 
         var inbox = File.ReadAllText(Path.Combine(floraDir, "InboxController.cs"));
         Assert.Contains("model.TryAutoExportAsync(handledId, quiet: true)", inbox);

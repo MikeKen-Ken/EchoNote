@@ -174,13 +174,14 @@ public sealed class Wave1WinUxTests
     public void OrphanRecordingRecovery_NeverDeletesRecordings_AndPatchesCorruptedWavHeaders()
     {
         var modelCs = Read("AppModel.cs");
+        var baseCs = File.ReadAllText(Path.Combine(Path.GetDirectoryName(FloraDir())!, "Flora.Core", "AppModelBase.cs"));
         Assert.DoesNotContain("Directory.Delete(Paths.Recordings", modelCs);
         Assert.DoesNotContain("File.Move(wavPath, destPath);", modelCs);
-        Assert.Contains("RecoverOrphanRecordings()", modelCs);
-        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", modelCs);
+        Assert.Contains("RecoverOrphanRecordings(", modelCs);
         Assert.Contains("WindowsAudioArchive.CompressToLocalArchive", modelCs);
-        Assert.Contains("Settings.KeepAudio", modelCs);
         Assert.Contains("RecoveredRecordingCount = count;", modelCs);
+        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", baseCs);
+        Assert.Contains("Settings.KeepAudio", baseCs);
 
         // Create a real unfinalized PCM16 WAV (header RIFF=36, data=0) and verify Pcm16WavWriter.RecoverOrphanRecordings
         // repairs the header, archives into the session folder, and marks HasAudio = true.

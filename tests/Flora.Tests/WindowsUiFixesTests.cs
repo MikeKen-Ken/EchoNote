@@ -116,12 +116,12 @@ public class WindowsUiFixesTests
     [Fact]
     public void CorrectMeetingCopiesImmutableTargetsAndReverifiesOnCommit()
     {
-        var model = Read("AppModel.cs");
-        Assert.Contains("var toTranslate = new List<(string Id, string Src, string SrcLang, string DstLang)>();", model);
-        Assert.Contains("new SemaphoreSlim(4, 4)", model);
-        Assert.Contains("if (live != null && live.Src == item.Src)", model);
-        Assert.Contains("shutdownCts.Token", model);
-        Assert.Contains("shutdownCts.Cancel();", model);
+        var baseModel = File.ReadAllText(Path.Combine(Path.GetDirectoryName(FloraDir())!, "Flora.Core", "AppModelBase.cs"));
+        Assert.Contains("var toTranslate = new List<(string Id, string Src, string SrcLang, string DstLang)>();", baseModel);
+        Assert.Contains("new SemaphoreSlim(4, 4)", baseModel);
+        Assert.Contains("if (live != null && live.Src == item.Src)", baseModel);
+        Assert.Contains("shutdownCts.Token", baseModel);
+        Assert.Contains("shutdownCts.Cancel();", baseModel);
 
         // Behavioral verification on SessionStore.Mutate: deleted or edited lines reject stale writes.
         var tempDir = Path.Combine(Path.GetTempPath(), "flora-ui-fixes-" + Guid.NewGuid().ToString("N"));
@@ -173,8 +173,9 @@ public class WindowsUiFixesTests
     [Fact]
     public void AppModelSerializesEngineTransitionsWithSemaphore()
     {
+        var baseModel = File.ReadAllText(Path.Combine(Path.GetDirectoryName(FloraDir())!, "Flora.Core", "AppModelBase.cs"));
         var model = Read("AppModel.cs");
-        Assert.Contains("private readonly SemaphoreSlim engineGate = new(1, 1);", model);
+        Assert.Contains("protected readonly SemaphoreSlim engineGate = new(1, 1);", baseModel);
         foreach (var method in new[] { "ApplyRemoteAsrSettings", "SwitchAsrModel", "EnsureEngines", "StartListening" })
         {
             var match = Regex.Match(model, $@"(?s)public async Task<bool> {method}\([^)]*\)\s*\{{\s*await engineGate\.WaitAsync\(\);");

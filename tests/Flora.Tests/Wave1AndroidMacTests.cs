@@ -61,8 +61,11 @@ public sealed class Wave1AndroidMacTests
     [Fact]
     public void Android_AppModel_WiresAiSettingsAndOptInFlagSecure()
     {
+        var baseModel = ReadRepoFile("src", "Flora.Core", "AppModelBase.cs");
+        Assert.Contains("Ai.Settings = () => Settings;", baseModel);
+
         var model = ReadRepoFile("src", "Flora.Android", "Core", "AndroidAppModel.cs");
-        Assert.Contains("Ai.Settings = () => Settings;", model);
+        Assert.Contains(": AppModelBase", model);
         Assert.Contains("GetBoolean(KeyBlockScreenCapture, false)", model);
         Assert.Contains("WindowManagerFlags.Secure", model);
 
@@ -113,27 +116,33 @@ public sealed class Wave1AndroidMacTests
     public void Mac_AppModel_PreservesCrashRecordingsAndSerializesSettings()
     {
         var model = ReadRepoFile("src", "Flora.Mac", "MacAppModel.cs");
+        var baseModel = ReadRepoFile("src", "Flora.Core", "AppModelBase.cs");
+        var baseSettings = ReadRepoFile("src", "Flora.Core", "AppModelBase.Settings.cs");
         Assert.DoesNotContain("Directory.Delete(Paths.Recordings, true)", model);
         Assert.DoesNotContain("fs.SetLength(fs.Length - 1);", model);
         Assert.Contains("RecoverOrphanedRecordings", model);
-        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", model);
+        Assert.Contains("RecoverOrphanRecordings(", model);
         Assert.Contains("MacAudioArchive.CompressToLocalArchive", model);
-        Assert.Contains("Settings.KeepAudio", model);
         Assert.Contains("SaveSettingsDebounced", model);
-        Assert.Contains("settingsIoGate", model);
-        Assert.Contains("FlushPendingSettingsSave", model);
+        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", baseModel);
+        Assert.Contains("Settings.KeepAudio", baseModel);
+        Assert.Contains("SaveSettingsDebounced", baseSettings);
+        Assert.Contains("settingsIoGate", baseSettings);
+        Assert.Contains("FlushPendingSettingsSave", baseSettings);
     }
 
     [Fact]
     public void Android_CleanupOrphanedRecordings_DelegatesToCoreRecovery_AndRuntimeRecoveryPreservesAudio()
     {
         var model = ReadRepoFile("src", "Flora.Android", "Core", "AndroidAppModel.cs");
+        var baseModel = ReadRepoFile("src", "Flora.Core", "AppModelBase.cs");
         var cleanupIdx = model.IndexOf("public void CleanupOrphanedRecordings()", StringComparison.Ordinal);
         Assert.True(cleanupIdx > 0);
         var cleanupBlock = model.Substring(cleanupIdx, Math.Min(1200, model.Length - cleanupIdx));
-        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(Paths.Recordings, Store, keepAudio: true)", cleanupBlock);
+        Assert.Contains("RecoverOrphanRecordings(Paths.Recordings, keepAudio: true)", cleanupBlock);
         Assert.DoesNotContain("Directory.EnumerateFiles(Paths.Recordings", cleanupBlock);
         Assert.Contains("flora-import-*.wav", cleanupBlock);
+        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", baseModel);
 
         var rootDir = Path.Combine(Path.GetTempPath(), $"flora-android-recover-{Guid.NewGuid():N}");
         try

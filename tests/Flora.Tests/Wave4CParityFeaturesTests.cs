@@ -54,9 +54,9 @@ public sealed class Wave4CParityFeaturesTests
         Assert.Contains("model.SetPendingCoachBackground(bgNotes)", notesCs);
         Assert.Contains("ProjectContext.Limit", notesCs);
 
-        var coachCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "AppModel.Coach.cs"));
+        var coachCs = File.ReadAllText(Path.Combine(root, "src", "Flora.Core", "AppModelBase.Coach.cs"));
         Assert.Contains("pendingCoachBackground", coachCs);
-        Assert.Contains("Settings.AutoCoachTarget == shownTarget", coachCs);
+        Assert.Contains("Settings.AutoCoachTarget == CoachTarget", coachCs);
 
         var inbox = File.ReadAllText(Path.Combine(root, "src", "Flora", "InboxController.cs"));
         Assert.Contains("QwenImport.IsAvailable()", inbox);

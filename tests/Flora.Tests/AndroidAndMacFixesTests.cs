@@ -181,10 +181,12 @@ public class AndroidAndMacFixesTests
     [Fact]
     public void MacAppModelUsesEngineAndListenGatesAndDisposesSourceOnFailure()
     {
+        var baseModel = Read("src", "Flora.Core", "AppModelBase.cs");
+        var baseSettings = Read("src", "Flora.Core", "AppModelBase.Settings.cs");
         var mac = Read("src", "Flora.Mac", "MacAppModel.cs");
-        Assert.Contains("private readonly SemaphoreSlim engineGate = new(1, 1);", mac);
+        Assert.Contains("protected readonly SemaphoreSlim engineGate = new(1, 1);", baseModel);
+        Assert.Contains("private int modelLoadEpoch;", baseSettings);
         Assert.Contains("private readonly SemaphoreSlim listenGate = new(1, 1);", mac);
-        Assert.Contains("private int engineEpoch;", mac);
         Assert.True(Regex.Matches(mac, @"await listenGate\.WaitAsync\(\);").Count >= 3);
         Assert.Contains("await engineGate.WaitAsync();", mac);
         Assert.Contains("source.Dispose();", mac);
