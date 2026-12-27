@@ -68,7 +68,7 @@ public sealed class ReadingPanes : Grid
         grip.SetValue(FrameworkElement.WidthProperty, 2.0);
         grip.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
         grip.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 8, 0, 8));
-        grip.SetValue(Border.CornerRadiusProperty, new CornerRadius(1));
+        grip.SetValue(Border.CornerRadiusProperty, new CornerRadius(999));
         grip.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         root.AppendChild(grip);
         template.VisualTree = root;

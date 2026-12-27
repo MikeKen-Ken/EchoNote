@@ -393,7 +393,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
         if (audioPlayBtn != null)
         {
-            audioPlayBtn.Background = LiveNotesViewBuilder.MakeCircle(ColorPrimary);
+            audioPlayBtn.Background = LiveNotesViewBuilder.MakeCircle(AndroidTheme.ColorOf(this, Resource.Color.flora_primary_btn_bg));
+            audioPlayBtn.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
         }
         if (audioSpeedBtn != null)
         {
@@ -710,7 +711,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             var dotSize = (int)(11 * dp);
             for (var i = 0; i < dotCount; i++)
             {
-                var fgInt = LiveNotesViewBuilder.SpeakerColor(ordered[i].Value);
+                var fgInt = AndroidTokenHelpers.SpeakerColor(this, ordered[i].Value);
                 var dotBg = LiveNotesViewBuilder.MakeCircle(fgInt);
                 dotBg.SetStroke((int)Math.Max(1, Math.Round(1.5f * dp)), new Color(ColorSurface));
                 var dot = new View(this)
@@ -857,7 +858,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             var capturedVoice = voice;
             var capturedNumber = number;
-            var fgInt = LiveNotesViewBuilder.SpeakerColor(number);
+            var fgInt = AndroidTokenHelpers.SpeakerColor(this, number);
             var customName = names.TryGetValue(number, out var nm) ? nm : null;
             var hasCustom = !string.IsNullOrWhiteSpace(customName);
             var isEnrolled = hasCustom && Model.Voices.HasName(customName!);
@@ -891,7 +892,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 },
             };
             badge.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-            badge.SetTextColor(Color.White);
+            badge.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_speaker_badge_fg));
             row.AddView(badge);
 
             var textCol = new LinearLayout(this)
@@ -1411,9 +1412,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     Text = TranscriptExport.Clock(snap.T),
                     TextSize = 10f,
                 };
-                timeBadge.SetTextColor(Color.White);
+                timeBadge.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
                 timeBadge.SetPadding((int)(5 * dp), (int)(1 * dp), (int)(5 * dp), (int)(1 * dp));
-                timeBadge.Background = LiveNotesViewBuilder.MakeRounded(Color.Argb(0xB8, 0x1B, 0x1E, 0x2B), 6 * dp);
+                timeBadge.Background = LiveNotesViewBuilder.MakeRounded(AndroidTheme.ColorOf(this, Resource.Color.flora_time_badge_bg), 6 * dp);
                 badgeRow.AddView(timeBadge);
 
                 if (!string.IsNullOrWhiteSpace(snap.Caption))
@@ -1428,9 +1429,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
                         },
                     };
                     aiBadge.SetTypeface(null, TypefaceStyle.Bold);
-                    aiBadge.SetTextColor(Color.White);
+                    aiBadge.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
                     aiBadge.SetPadding((int)(5 * dp), (int)(1 * dp), (int)(5 * dp), (int)(1 * dp));
-                    aiBadge.Background = LiveNotesViewBuilder.MakeRounded(ColorOnAir, 6 * dp);
+                    aiBadge.Background = LiveNotesViewBuilder.MakeRounded(AndroidTheme.ColorOf(this, Resource.Color.flora_on_air_btn_bg), 6 * dp);
                     badgeRow.AddView(aiBadge);
                 }
 
@@ -2398,7 +2399,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             }
         }
 
-        audioPlayBtn.Text = playing ? "❚❚" : "▶";
+        AndroidIcons.SetIcon(audioPlayBtn, playing ? Resource.Drawable.ic_pause : Resource.Drawable.ic_play, 16, AndroidTheme.ColorOf(this, Resource.Color.flora_on_primary));
         audioPlayBtn.ContentDescription = L.T("播放 / 暂停本场录音");
         if (audioBackBtn != null) audioBackBtn.ContentDescription = L.T("快退 10 秒");
         if (audioFwdBtn != null) audioFwdBtn.ContentDescription = L.T("快进 10 秒");
@@ -2598,7 +2599,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             var color = isMe
                 ? ColorPrimary
                 : number is { } num
-                    ? LiveNotesViewBuilder.SpeakerColor(num)
+                    ? AndroidTokenHelpers.SpeakerColor(this, num)
                     : ColorSpeakerFallback;
             var renamable = !isMe && line.Voice != null && number != null;
             var fixes = line.Fixes;
@@ -3946,6 +3947,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             private readonly View accentBar;
             private readonly LinearLayout speakerPill;
+            private readonly TextView speakerBadge;
             private readonly TextView speakerText;
             private readonly TextView speakerEditMark;
             private readonly TextView timeText;
@@ -3956,6 +3958,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             private readonly TextView dstText;
             private readonly GradientDrawable accentBarBg;
             private readonly GradientDrawable speakerPillBg;
+            private readonly GradientDrawable speakerBadgeBg;
             private readonly GradientDrawable activePlayingBg;
             private readonly GradientDrawable locatedBg;
 
@@ -3971,6 +3974,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
             {
                 accentBar = itemView.FindViewById<View>(Resource.Id.detailLineAccentBar)!;
                 speakerPill = itemView.FindViewById<LinearLayout>(Resource.Id.detailLineSpeakerPill)!;
+                speakerBadge = itemView.FindViewById<TextView>(Resource.Id.detailLineSpeakerBadge)!;
                 speakerText = itemView.FindViewById<TextView>(Resource.Id.detailLineSpeakerText)!;
                 speakerEditMark = itemView.FindViewById<TextView>(Resource.Id.detailLineSpeakerEditMark)!;
                 timeText = itemView.FindViewById<TextView>(Resource.Id.detailLineTimeText)!;
@@ -3983,12 +3987,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 var dp = itemView.Resources!.DisplayMetrics!.Density;
                 var hPad = (int)(6 * dp);
                 itemView.SetPadding(hPad, itemView.PaddingTop, hPad, itemView.PaddingBottom);
-                accentBarBg = LiveNotesViewBuilder.MakeRounded(0, 2 * dp);
-                accentBar.Background = accentBarBg;
-                speakerPillBg = LiveNotesViewBuilder.MakeRounded(0, 9 * dp);
-                speakerPill.Background = speakerPillBg;
-                activePlayingBg = LiveNotesViewBuilder.MakeRounded(0, 10 * dp);
-                locatedBg = LiveNotesViewBuilder.MakeRounded(0, 10 * dp);
+                (accentBarBg, speakerPillBg, speakerBadgeBg) = AndroidTokenHelpers.InitSpeakerChrome(accentBar, speakerPill, speakerBadge, dp);
+                activePlayingBg = LiveNotesViewBuilder.MakeRounded(0, 8 * dp);
+                locatedBg = LiveNotesViewBuilder.MakeRounded(0, 8 * dp);
 
                 speakerPill.Click += (_, _) =>
                 {
@@ -4060,28 +4061,22 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     ItemView.Background = null;
                 }
 
-                var speakerColor = new Color(item.SpeakerColor);
-
-                accentBarBg.SetColor(item.SpeakerColor);
-
-                var pillWash = Color.Argb(0x1E, speakerColor.R, speakerColor.G, speakerColor.B);
-                speakerPillBg.SetColor(pillWash);
+                AndroidTokenHelpers.BindSpeakerChrome(
+                    ctx, accentBarBg, speakerPillBg, speakerBadgeBg, speakerBadge, speakerText, speakerEditMark,
+                    item.SpeakerColor, 0x1E, item.IsMe, item.SpeakerNumber, item.Voice, item.Who);
                 speakerPill.Clickable = true;
                 speakerPill.Focusable = true;
-
-                speakerText.Text = item.Who;
-                speakerText.SetTextColor(speakerColor);
-
                 speakerEditMark.Text = "▾";
                 speakerEditMark.Visibility = ViewStates.Visible;
-                speakerEditMark.SetTextColor(speakerColor);
 
                 timeText.Text = item.Time;
                 playBtn.Visibility = item.CanReplay ? ViewStates.Visible : ViewStates.Gone;
+                if (item.CanReplay) AndroidIcons.SetIcon(playBtn, Resource.Drawable.ic_play, 13, AndroidTheme.ColorOf(ctx, Resource.Color.flora_primary));
                 playBtn.ContentDescription = L.T("点击从此句原声回听");
+                AndroidIcons.SetIcon(editBtn, Resource.Drawable.ic_edit, 14, AndroidTheme.ColorOf(ctx, Resource.Color.flora_faint));
                 editBtn.ContentDescription = L.T("编辑逐字稿");
-                starBtn.Text = item.Starred ? "★" : "☆";
-                starBtn.SetTextColor(new Color(AndroidTheme.ColorOf(ctx, item.Starred ? Resource.Color.flora_warn : Resource.Color.flora_faint)));
+                AndroidIcons.SetIcon(starBtn, item.Starred ? Resource.Drawable.ic_star_filled : Resource.Drawable.ic_star, 16,
+                    AndroidTheme.ColorOf(ctx, item.Starred ? Resource.Color.flora_warn : Resource.Color.flora_faint));
 
                 srcText.SetTranscriptText(item.Src, item.Fixes, query, activeSrcOrdinal);
                 var hasFixes = !string.IsNullOrEmpty(srcText.FixesSummary);

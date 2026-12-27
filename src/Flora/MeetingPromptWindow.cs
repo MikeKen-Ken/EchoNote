@@ -35,7 +35,7 @@ public sealed class MeetingPromptWindow : Window
             Background = Theme.Surface,
             BorderBrush = Theme.LineStrong,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(12),
             Padding = new Thickness(16, 14, 16, 14),
             Margin = new Thickness(14),
             Effect = Theme.CreateCardShadow(20, 4, 0.16),
@@ -62,7 +62,7 @@ public sealed class MeetingPromptWindow : Window
         {
             Width = 34,
             Height = 34,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Background = Theme.PrimarySoft,
             Margin = new Thickness(0, 0, 11, 0),
             VerticalAlignment = VerticalAlignment.Center,

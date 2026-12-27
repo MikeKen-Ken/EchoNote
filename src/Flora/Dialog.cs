@@ -111,7 +111,7 @@ public sealed class Dialog : Window
         {
             Width = 40,
             Height = 40,
-            CornerRadius = new CornerRadius(20),
+            CornerRadius = new CornerRadius(999),
             VerticalAlignment = VerticalAlignment.Top,
             BorderThickness = new Thickness(1),
             Child = iconGlyph,

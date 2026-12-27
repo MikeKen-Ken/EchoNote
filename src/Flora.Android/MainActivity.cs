@@ -532,7 +532,13 @@ public sealed class MainActivity : AppCompatActivity
         if (toolbarTitle != null) toolbarTitle.Text = Brand.Name;
         if (themeQuickBtn != null)
         {
-            themeQuickBtn.Text = AndroidTheme.ThemeBadgeGlyph(Model.Settings.Theme);
+            var themeIconRes = Model.Settings.Theme switch
+            {
+                ThemeMode.Light => Resource.Drawable.ic_sun,
+                ThemeMode.Dark => Resource.Drawable.ic_moon,
+                _ => Resource.Drawable.ic_contrast,
+            };
+            AndroidIcons.SetIcon(themeQuickBtn, themeIconRes, 16, AndroidTheme.ColorOf(this, Resource.Color.flora_ink));
             themeQuickBtn.ContentDescription = L.F("外观：{0}（点击切换）", AndroidTheme.ThemeLabel(Model.Settings.Theme));
         }
         if (bottomNav?.Menu is { } menu)

@@ -94,7 +94,7 @@ public sealed class KeywordsWindow : CardWindow<List<string>>
             };
             chips.Children.Add(new Border
             {
-                Background = ChipBack, BorderBrush = ChipLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
+                Background = ChipBack, BorderBrush = ChipLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(999),
                 Padding = new Thickness(10, 3, 4, 3), Margin = new Thickness(0, 0, 8, 8),
                 Child = new StackPanel
                 {

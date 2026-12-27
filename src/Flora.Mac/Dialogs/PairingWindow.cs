@@ -75,7 +75,7 @@ public sealed class PairingWindow : Window
         };
         root.Children.Add(new Border
         {
-            Background = Brushes.White, BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Background = Palette.OnPrimaryText, BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 14),
             Child = new Grid { Width = 228, Height = 228, Children = { qr, emptyNote } },
         });
@@ -94,7 +94,7 @@ public sealed class PairingWindow : Window
         };
         root.Children.Add(new Border
         {
-            Background = Palette.PrimarySoft, CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 16),
+            Background = Palette.PrimarySoft, CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 16),
             Child = new DockPanel { Children = { regen, pinInfo } },
         });
         root.Children.Add(copyStatus);

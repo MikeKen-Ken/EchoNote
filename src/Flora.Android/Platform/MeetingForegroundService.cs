@@ -1362,7 +1362,7 @@ public sealed class MeetingForegroundService : Service
         var builder = CreateBaseNotificationBuilder(
                 title: Brand.Name + (paused ? L.T(" · 已暂停") : L.T(" · 正在记录")),
                 text: contentText,
-                accentColorHex: paused || silenced ? "#D9822B" : muted ? "#D5484D" : "#22B07D",
+                accentColorResId: paused || silenced ? Resource.Color.flora_warn : muted ? Resource.Color.flora_danger_btn_bg : Resource.Color.flora_on_air_btn_bg,
                 category: NotificationCompat.CategoryService)
             .AddAction(0, paused ? L.T("继续") : L.T("暂停"), BuildServicePendingIntent(ActionTogglePause, RequestCodeTogglePause))!
             .AddAction(0, L.T("结束会议"), BuildServicePendingIntent(ActionStopRecording, RequestCodeStop))!;
@@ -1387,7 +1387,7 @@ public sealed class MeetingForegroundService : Service
         return CreateBaseNotificationBuilder(
                 title: Brand.Name,
                 text: Model.Notes.IsBusy ? L.T("纪要整理中…") : L.T("正在处理本机录音…"),
-                accentColorHex: "#4F5BD5",
+                accentColorResId: Resource.Color.flora_primary_btn_bg,
                 category: NotificationCompat.CategoryProgress)
             .SetProgress(0, 0, true)!
             .Build()!;
@@ -1403,7 +1403,7 @@ public sealed class MeetingForegroundService : Service
         return CreateBaseNotificationBuilder(
                 title: title,
                 text: text,
-                accentColorHex: "#4F5BD5",
+                accentColorResId: Resource.Color.flora_primary_btn_bg,
                 category: NotificationCompat.CategoryProgress)
             .SetProgress(1000, permille, indeterminate)!
             .AddAction(0, L.T("取消"), BuildServicePendingIntent(ActionCancelBackgroundTask, RequestCodeCancelTask))!
@@ -1413,14 +1413,14 @@ public sealed class MeetingForegroundService : Service
     private NotificationCompat.Builder CreateBaseNotificationBuilder(
         string title,
         string text,
-        string accentColorHex,
+        int accentColorResId,
         string category)
     {
         return new NotificationCompat.Builder(this, ChannelId)
             .SetSmallIcon(Resource.Drawable.ic_notification_mic)!
             .SetContentTitle(title)!
             .SetContentText(text)!
-            .SetColor(Color.ParseColor(accentColorHex))!
+            .SetColor(UI.AndroidTheme.ColorOf(this, accentColorResId))!
             .SetOngoing(true)!
             .SetOnlyAlertOnce(true)!
             .SetShowWhen(false)!

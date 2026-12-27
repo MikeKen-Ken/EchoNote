@@ -125,7 +125,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/flora_line"
             app:strokeWidth="1dp">
@@ -229,7 +229,7 @@
             android:layout_marginTop="10dp"
             android:visibility="gone"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/flora_line"
             app:strokeWidth="1dp">
@@ -248,7 +248,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/flora_line"
             app:strokeWidth="1dp">
@@ -347,9 +347,9 @@
                   android:layout_width="wrap_content"
                   android:layout_height="wrap_content"
                   android:text="开始下载"
-                  android:textColor="@color/flora_surface"
-                  app:backgroundTint="@color/flora_primary"
-                  app:cornerRadius="10dp" />
+                  android:textColor="@color/flora_on_primary"
+                  app:backgroundTint="@color/flora_primary_btn_bg"
+                  app:cornerRadius="8dp" />
 
               <com.google.android.material.button.MaterialButton
                   android:id="@+id/modelsCancelBtn"
@@ -359,8 +359,8 @@
                   android:text="取消"
                   android:textColor="@color/flora_ink"
                   android:visibility="gone"
-                  app:cornerRadius="10dp"
-                  app:strokeColor="@color/flora_line" />
+                  app:cornerRadius="8dp"
+                  app:strokeColor="@color/flora_control_border" />
             </LinearLayout>
           </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -398,7 +398,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/flora_line"
             app:strokeWidth="1dp">
@@ -574,9 +574,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:text="保存并验证"
-                android:textColor="@color/flora_surface"
-                app:backgroundTint="@color/flora_primary"
-                app:cornerRadius="10dp" />
+                android:textColor="@color/flora_on_primary"
+                app:backgroundTint="@color/flora_primary_btn_bg"
+                app:cornerRadius="8dp" />
 
             <TextView
                 android:id="@+id/aiStatusText"
@@ -627,7 +627,7 @@
         android:text="稍后设置，立即开始"
         android:textColor="@color/flora_primary"
         android:visibility="gone"
-        app:cornerRadius="10dp"
+        app:cornerRadius="8dp"
         app:strokeColor="@color/flora_primary" />
 
     <com.google.android.material.button.MaterialButton
@@ -637,9 +637,9 @@
         android:minWidth="64dp"
         android:paddingHorizontal="12dp"
         android:text="下一步"
-        android:textColor="@color/flora_surface"
-        app:backgroundTint="@color/flora_primary"
-        app:cornerRadius="10dp" />
+        android:textColor="@color/flora_on_primary"
+        app:backgroundTint="@color/flora_primary_btn_bg"
+        app:cornerRadius="8dp" />
 
     <androidx.constraintlayout.helper.widget.Flow
         style="@style/FloraActionFlow"

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Flora.App"
         Visibility="Collapsed" Margin="0,0,0,10">
-    <Border Background="{DynamicResource PrimarySoft}" BorderBrush="{DynamicResource PrimarySoftBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+    <Border Background="{DynamicResource PrimarySoft}" BorderBrush="{DynamicResource PrimarySoftBorder}" BorderThickness="1" CornerRadius="8" Padding="10,8">
         <StackPanel>
             <DockPanel x:Name="SaveWarning" Visibility="Collapsed" Margin="0,0,0,5">
                 <Button x:Name="Retry" Content="{local:Loc Key='重试'}" Style="{StaticResource GhostBtn}" DockPanel.Dock="Right"

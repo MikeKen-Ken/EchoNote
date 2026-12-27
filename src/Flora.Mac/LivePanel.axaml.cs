@@ -18,6 +18,10 @@ public partial class LivePanel : FloatingWindow
 {
     private readonly ObservableCollection<LineVM> lines = [];
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer rmsPollTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private readonly DispatcherTimer pulseTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
+    private double pcLevel, micLevel;
+    private bool pulsePhase;
     private string? sessionId;
     private DateTime startedAt;
     private MeetingEndWatch.Pending? pending;
@@ -41,7 +45,7 @@ public partial class LivePanel : FloatingWindow
         LinesList.ItemsSource = lines;
         ModeIcon.Content = Glyphs.Icon(Glyphs.Subtitles);
         OpacityBtn.Content = Glyphs.Icon(Glyphs.Opacity, 13);
-        ReadyMic.Content = Glyphs.Icon(Glyphs.Mic, 24, 1.6);
+        ReadyMic.Content = Glyphs.Icon(Glyphs.Mic, 24, 1.5);
         ScratchpadIcon.Content = Glyphs.Icon(Glyphs.Pencil, 13);
         SnipIcon.Content = Glyphs.Icon(Glyphs.Snip, 13);
         // Not only the header: the margins, the tabs row and the strip at the bottom move the panel too.
@@ -68,12 +72,16 @@ public partial class LivePanel : FloatingWindow
         model.NotesChanged += RenderNotes;
         model.StateChanged += OnModelStateChanged;
         model.SpeakChanged += RenderSpeak;
+        ReadingScale.Instance.PropertyChanged += OnReadingScaleChanged;
         Closed += (_, _) =>
         {
             isClosed = true;
             clock.Stop();
+            rmsPollTimer.Stop();
+            pulseTimer.Stop();
             L.Changed -= LanguageChanged;
             Palette.ThemeChanged -= OnThemeChanged;
+            ReadingScale.Instance.PropertyChanged -= OnReadingScaleChanged;
             model.LineChanged -= OnLine;
             model.Store.Changed -= OnStoreChanged;
             model.Subtitle -= OnSubtitle;
@@ -91,6 +99,13 @@ public partial class LivePanel : FloatingWindow
             else if (e.Key == Key.Escape) { e.Handled = true; AllowKey(false); }
         };
         clock.Tick += (_, _) => Tick();
+        rmsPollTimer.Tick += (_, _) => PollAudioLevels();
+        pulseTimer.Tick += (_, _) =>
+        {
+            pulsePhase = !pulsePhase;
+            if (LiveBox.IsVisible) LiveCursor.Opacity = pulsePhase ? 1.0 : 0.25;
+            if (NotesShimmer.IsVisible) NotesShimmer.Opacity = pulsePhase ? 0.85 : 0.35;
+        };
         RenderTranslate();
         RenderMic();
         RenderPauseState();
@@ -182,6 +197,11 @@ public partial class LivePanel : FloatingWindow
         AllowKey(false);
     }
 
+    private void OnReadingScaleChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!isClosed) RenderNotes();
+    });
+
     private void OnThemeChanged() => Dispatcher.UIThread.Post(() =>
     {
         RenderMic();
@@ -250,8 +270,33 @@ public partial class LivePanel : FloatingWindow
         UiText.Set(PauseBtn, ToolTip.TipProperty, () => paused ? L.T("继续收听本场会议") : L.T("暂停收听（不结束本场会议）"));
         PauseBtn.Foreground = paused ? Palette.PauseText : Palette.NightText;
         if (paused) LiveBox.IsVisible = false;
+        if (paused) { rmsPollTimer.Stop(); pcLevel = micLevel = 0; LiveActivityBars.IsVisible = false; }
+        else { LiveActivityBars.IsVisible = true; if (!rmsPollTimer.IsEnabled) rmsPollTimer.Start(); UpdateRmsMeterBars(); }
         Tick();
         FitHeader();
+    }
+
+    private void PollAudioLevels()
+    {
+        if (!Model.IsListening || Model.IsPaused || isClosed) { rmsPollTimer.Stop(); return; }
+        var levels = Model.Meeting?.CurrentAudioLevels ?? Flora.Audio.AudioLevels.Zero;
+        var fresh = levels.TimestampTicks > 0 && Environment.TickCount64 - levels.TimestampTicks <= 350;
+        pcLevel = Flora.Audio.AudioLevels.StepDamped(pcLevel, levels.PcRms, active: fresh);
+        micLevel = Flora.Audio.AudioLevels.StepDamped(micLevel, levels.MicRms, active: fresh && Model.Settings.ListenMic);
+        UpdateRmsMeterBars();
+    }
+
+    private void UpdateRmsMeterBars()
+    {
+        var active = Model.IsListening && !Model.IsPaused;
+        var micOn = Model.Settings.ListenMic;
+        PcLevelBar.Height = 2.0 + pcLevel * 9.0;
+        MicLevelBar.Height = micOn ? 2.0 + micLevel * 9.0 : 2.0;
+        PcLevelBar.Background = pcLevel > 0.03 ? Palette.Primary : Palette.NightMuted;
+        PcLevelBar.Opacity = pcLevel > 0.03 ? 1.0 : 0.45;
+        MicLevelBar.Background = !micOn ? Palette.MicOff : micLevel > 0.03 ? Palette.OnAir : Palette.NightMuted;
+        MicLevelBar.Opacity = !micOn ? 0.8 : micLevel > 0.03 ? 1.0 : 0.45;
+        LiveDot.Opacity = active && (pcLevel > 0.03 || micLevel > 0.03) ? 1.0 : 0.72;
     }
 
     private void Mode_Click(object? sender, RoutedEventArgs e) => App.Instance.SetDisplay(DisplayMode.Subtitles);
@@ -352,6 +397,8 @@ public partial class LivePanel : FloatingWindow
         LinesPane.IsVisible = false;
         NotesScroll.IsVisible = false;
         LiveDot.IsVisible = false;
+        rmsPollTimer.Stop();
+        LiveActivityBars.IsVisible = false;
         UiText.Set(StateText, TextBlock.TextProperty, () => L.T("未开始"));
         StateText.Foreground = Palette.NightMuted;
         OnAirPill.Background = Palette.NightRaised;
@@ -485,7 +532,10 @@ public partial class LivePanel : FloatingWindow
     public void OnStopped()
     {
         clock.Stop();
+        rmsPollTimer.Stop();
+        pulseTimer.Stop();
         LiveDot.IsVisible = false;
+        LiveActivityBars.IsVisible = false;
         UiText.Set(StateText, TextBlock.TextProperty, () => Model.Ai.HasKey ? L.T("已结束 · 正在整理纪要") : L.T("已结束"));
         StateText.Foreground = Palette.NightMuted;
         OnAirPill.Background = Palette.NightRaised;
@@ -557,7 +607,8 @@ public partial class LivePanel : FloatingWindow
         if (s.Live)
         {
             var atBottom = AtBottom;
-            LiveBox.IsVisible = true;
+            if (!LiveBox.IsVisible) { LiveBox.Opacity = 0.55; LiveBox.IsVisible = true; LiveBox.Opacity = 1.0; }
+            if (!pulseTimer.IsEnabled) pulseTimer.Start();
             EmptyHint.IsVisible = false;
             LiveSrc.Text = s.Partial;
             LiveDst.Text = Model.Settings.TranslationOn ? s.PartialTranslation : "";
@@ -567,6 +618,7 @@ public partial class LivePanel : FloatingWindow
         else
         {
             LiveBox.IsVisible = false;
+            if (!NotesShimmer.IsVisible) pulseTimer.Stop();
         }
     }
 
@@ -598,7 +650,13 @@ public partial class LivePanel : FloatingWindow
             displayMode,
             Model.Ai.HasKey,
             Model.Settings.LiveNotes,
-            namesKey);
+            namesKey,
+            ReadingScale.BodyFontSize);
+
+        var showShimmer = n.Notes.IsEmpty && n.Status == NotesEngine.State.Updating;
+        NotesShimmer.IsVisible = showShimmer;
+        if (showShimmer && !pulseTimer.IsEnabled) pulseTimer.Start();
+        else if (!showShimmer && !LiveBox.IsVisible) pulseTimer.Stop();
 
         if (notesKey != lastNotesKey || NotesHost.Content == null)
         {
@@ -612,6 +670,7 @@ public partial class LivePanel : FloatingWindow
                         : L.T("开会时不实时整理纪要，会议结束后会整理一次（可以在「设置 › AI 服务」里打开）。"),
                 }
                 : NotesRenderer.Build(n.Notes, shownSession?.StartedAt ?? DateTime.Now,
+                    fontSize: ReadingScale.BodyFontSize,
                     names: names,
                     localizeHeadings: template.BuiltIn,
                     displayMode: displayMode);

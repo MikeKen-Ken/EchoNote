@@ -30,6 +30,8 @@ public sealed class LineVM : INotifyPropertyChanged
     private string? dst;
     private string who = L.T("发言人");
     private IBrush whoBrush = Palette.Grey2;
+    private string whoBadge = "?";
+    private IBrush whoBadgeForeground = Palette.SpeakerBadgeForeground;
 
     /// The voice behind the line and its speaker number, once it has one: then the name can be changed.
     public int? Voice { get; private set; }
@@ -68,11 +70,13 @@ public sealed class LineVM : INotifyPropertyChanged
         }
     }
     public string StarGlyph => starred ? "★" : "☆";
-    public IBrush StarBrush => starred ? Palette.StarGold : Palette.Grey2;
-    public IBrush StarBrushNight => starred ? Palette.StarGold : Palette.NightMuted;
-    public double StarOpacity => starred ? 1.0 : 0.45;
+    public IBrush StarBrush => starred ? Palette.StarGold : Palette.ControlBorder;
+    public IBrush StarBrushNight => starred ? Palette.StarGold : Palette.NightFaint;
+    public double StarOpacity => 1.0;
     public string Who { get => who; set => Set(ref who, value); }
     public IBrush WhoBrush { get => whoBrush; set => Set(ref whoBrush, value); }
+    public string WhoBadge { get => whoBadge; private set => Set(ref whoBadge, value); }
+    public IBrush WhoBadgeForeground { get => whoBadgeForeground; private set => Set(ref whoBadgeForeground, value); }
     public string? Dst
     {
         get => dst;
@@ -129,8 +133,21 @@ public sealed class LineVM : INotifyPropertyChanged
             : L.T("发言人");
         Voice = l.Voice;
         Number = number;
-        WhoBrush = IsMe ? Palette.Primary : number is { } n ? Palette.Speaker(n) : Palette.Grey2;
+        WhoBrush = IsMe ? Palette.Primary : number is { } n ? Palette.Speaker(n) : Voice is >= 0 and < int.MaxValue ? Palette.Speaker(Voice.Value + 1) : Palette.Grey2;
+        WhoBadge = IsMe ? L.T("我")[..1] : number is { } spk ? spk.ToString() : Voice is >= 0 and < int.MaxValue ? ClusterCode(Voice.Value) : "?";
+        WhoBadgeForeground = Palette.SpeakerBadgeForeground;
         CanReplay = canReplay;
+    }
+
+    private static string ClusterCode(int voice)
+    {
+        string code = "";
+        do
+        {
+            code = (char)('A' + voice % 26) + code;
+            voice = voice / 26 - 1;
+        } while (voice >= 0);
+        return code;
     }
 
     private static bool SameFixes(IReadOnlyList<LineFix>? a, IReadOnlyList<LineFix>? b) =>

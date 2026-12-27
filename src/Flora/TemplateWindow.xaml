@@ -39,7 +39,7 @@
                     <TextBox x:Name="NameBox" Style="{StaticResource TitleField}" Tag="{local:Loc Key='给模板起个名字'}" Visibility="Collapsed"
                              Margin="-6,0,24,0" MaxWidth="460" HorizontalAlignment="Left" MinWidth="240" ToolTip="{local:Loc Key='点击修改名称'}"/>
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                        <Border x:Name="CategoryChip" Background="{DynamicResource PrimarySoft}" CornerRadius="9" Padding="8,1" Margin="0,0,8,0">
+                        <Border x:Name="CategoryChip" Background="{DynamicResource PrimarySoft}" CornerRadius="999" Padding="8,1" Margin="0,0,8,0">
                             <TextBlock x:Name="CategoryText" FontSize="11" Foreground="{DynamicResource Primary}" FontWeight="SemiBold"/>
                         </Border>
                         <TextBlock x:Name="SavedText" FontSize="12" Foreground="{DynamicResource OnAir}" VerticalAlignment="Center"/>

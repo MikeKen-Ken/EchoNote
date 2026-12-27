@@ -265,8 +265,8 @@ public sealed class AskMeetingActivity : AppCompatActivity
         sendBtn.SetMinWidth(0);
         sendBtn.SetMinimumWidth(0);
         sendBtn.SetPadding(Dp(14), 0, Dp(14), 0);
-        sendBtn.BackgroundTintList = ColorStateList.ValueOf(new Color(ColorPrimary));
-        sendBtn.SetTextColor(Color.White);
+        sendBtn.BackgroundTintList = ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_primary_btn_bg));
+        sendBtn.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
         sendBtn.Click += (_, _) =>
         {
             if (busy)
@@ -332,12 +332,12 @@ public sealed class AskMeetingActivity : AppCompatActivity
         hero.AddView(desc);
 
         // 2x2 starter prompt cards
-        var starters = new (string Icon, string TitleKey, string DescKey, string PromptKey)[]
+        var starters = new (int IconRes, string TitleKey, string DescKey, string PromptKey)[]
         {
-            ("✉", "写跟进邮件", "整理核心结论与行动项", MeetingQa.QuickPrompts[0].PromptKey),
-            ("⚠", "提炼争议与风险", "梳理分歧点与潜在阻塞", MeetingQa.QuickPrompts[1].PromptKey),
-            ("◎", "按发言人总结", "归纳每位参与者观点承诺", MeetingQa.QuickPrompts[2].PromptKey),
-            ("#", "核对数字与时间", "列出日期金额与截止节点", MeetingQa.QuickPrompts[3].PromptKey),
+            (Resource.Drawable.ic_mail, "写跟进邮件", "整理核心结论与行动项", MeetingQa.QuickPrompts[0].PromptKey),
+            (Resource.Drawable.ic_alert, "提炼争议与风险", "梳理分歧点与潜在阻塞", MeetingQa.QuickPrompts[1].PromptKey),
+            (Resource.Drawable.ic_users, "按发言人总结", "归纳每位参与者观点承诺", MeetingQa.QuickPrompts[2].PromptKey),
+            (Resource.Drawable.ic_hash, "核对数字与时间", "列出日期金额与截止节点", MeetingQa.QuickPrompts[3].PromptKey),
         };
 
         for (var r = 0; r < 2; r++)
@@ -375,13 +375,11 @@ public sealed class AskMeetingActivity : AppCompatActivity
                 top.SetGravity(GravityFlags.CenterVertical);
                 var iconView = new TextView(this)
                 {
-                    Text = item.Icon,
-                    TextSize = 11.5f,
                     Gravity = GravityFlags.Center,
-                    LayoutParameters = new LinearLayout.LayoutParams(Dp(22), Dp(22)) { RightMargin = Dp(7) },
+                    LayoutParameters = new LinearLayout.LayoutParams(Dp(24), Dp(24)) { RightMargin = Dp(8) },
                 };
-                iconView.SetTextColor(new Color(ColorPrimary));
-                iconView.Background = LiveNotesViewBuilder.MakeRounded(ColorPrimarySoft, 6 * dp);
+                AndroidIcons.SetIcon(iconView, item.IconRes, 14, ColorPrimary);
+                iconView.Background = LiveNotesViewBuilder.MakeRounded(ColorPrimarySoft, 8 * dp);
                 var titleView = new TextView(this) { Text = L.T(item.TitleKey), TextSize = 13f };
                 titleView.SetTypeface(null, TypefaceStyle.Bold);
                 titleView.SetTextColor(new Color(ColorInk));
@@ -488,8 +486,8 @@ public sealed class AskMeetingActivity : AppCompatActivity
         if (sendBtn == null) return;
         sendBtn.Enabled = true;
         sendBtn.Text = streaming ? L.T("停止") : L.T("发送 ↑");
-        sendBtn.BackgroundTintList = ColorStateList.ValueOf(new Color(streaming ? ColorDanger : ColorPrimary));
-        sendBtn.SetTextColor(Color.White);
+        sendBtn.BackgroundTintList = ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, streaming ? Resource.Color.flora_danger_btn_bg : Resource.Color.flora_primary_btn_bg));
+        sendBtn.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
     }
 
     private async Task SendAsync(string raw)
@@ -765,9 +763,9 @@ public sealed class AskMeetingActivity : AppCompatActivity
                 BottomMargin = Dp(12),
             },
         };
-        tv.SetTextColor(Color.White);
+        tv.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
         tv.SetPadding(Dp(14), Dp(9), Dp(14), Dp(9));
-        tv.Background = LiveNotesViewBuilder.MakeRounded(ColorPrimary, 15 * dp);
+        tv.Background = LiveNotesViewBuilder.MakeRounded(AndroidTheme.ColorOf(this, Resource.Color.flora_primary_btn_bg), 15 * dp);
         chatList.AddView(tv);
         ScrollChatToBottom(smooth: false);
     }

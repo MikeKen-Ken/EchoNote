@@ -574,7 +574,7 @@ public partial class SettingsWindow : Window
                     Background = chipBg,
                     BorderBrush = chipBorder,
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(14),
+                    CornerRadius = new CornerRadius(999),
                     Padding = new Thickness(10, 4, 6, 4),
                     Margin = new Thickness(0, 0, 8, 8),
                     Child = row,
@@ -1106,16 +1106,19 @@ public partial class SettingsWindow : Window
         if (recording)
         {
             var sec = (int)Math.Floor(voiceRecorder!.ElapsedSeconds);
-            UiText.Set(CloneRecordBtn, "Content", () => L.F("⏹ 停止并复刻 ({0}:{1:00})", sec / 60, sec % 60));
+            CloneRecordIcon.Data = FloraIcons.StopGeometry;
+            UiText.Set(CloneRecordLabel, "Text", () => L.F("停止并复刻 ({0}:{1:00})", sec / 60, sec % 60));
             CloneRecordBtn.Style = (Style)FindResource("DangerBtn");
         }
         else
         {
-            UiText.Set(CloneRecordBtn, "Content", () => L.T("🎙 录制复刻"));
+            CloneRecordIcon.Data = FloraIcons.MicGeometry;
+            UiText.Set(CloneRecordLabel, "Text", () => L.T("录制复刻"));
             CloneRecordBtn.Style = (Style)FindResource("PrimaryBtn");
         }
 
-        UiText.Set(ClonePreviewBtn, "Content", () => clonePreviewing ? L.T("试听中…") : L.T("▶ 试听我的声音"));
+        ClonePreviewIcon.Visibility = clonePreviewing ? Visibility.Collapsed : Visibility.Visible;
+        UiText.Set(ClonePreviewLabel, "Text", () => clonePreviewing ? L.T("试听中…") : L.T("试听我的声音"));
     }
 
     private void SetCloneStatus(Func<string> message, Brush brush)
@@ -1125,10 +1128,7 @@ public partial class SettingsWindow : Window
         CloneStatusText.Visibility = Visibility.Visible;
     }
 
-    private void ClearCloneStatus()
-    {
-        CloneStatusText.Visibility = Visibility.Collapsed;
-    }
+    private void ClearCloneStatus() { CloneStatusText.Visibility = Visibility.Collapsed; }
 
     private CancellationTokenSource ReplaceCloneCts()
     {
@@ -1308,7 +1308,7 @@ public partial class SettingsWindow : Window
             {
                 if (closing || !ReferenceEquals(voiceRecorder, recorder) || !recorder.IsRecording) return;
                 var totalSec = (int)Math.Floor(sec);
-                UiText.Set(CloneRecordBtn, "Content", () => L.F("⏹ 停止并复刻 ({0}:{1:00})", totalSec / 60, totalSec % 60));
+                UiText.Set(CloneRecordLabel, "Text", () => L.F("停止并复刻 ({0}:{1:00})", totalSec / 60, totalSec % 60));
                 SetCloneStatus(() => L.F("正在录制参考音频… {0}:{1:00}（建议朗读 10~15 秒，最长 30 秒）", totalSec / 60, totalSec % 60), Theme.Primary);
             });
         };
@@ -1508,7 +1508,7 @@ public partial class SettingsWindow : Window
             if (CurrentCloneProvider() == provider)
                 CloneVoiceIdBox.Text = voiceId;
             loading = was;
-            SetCloneStatus(() => L.T("✓ 音色复刻成功，可点击「▶ 试听我的声音」确认效果"), Theme.OnAir);
+            SetCloneStatus(() => L.T("音色复刻成功，可点击「试听我的声音」确认效果"), Theme.OnAir);
         }
         catch (OperationCanceledException)
         {
@@ -1832,7 +1832,7 @@ public partial class SettingsWindow : Window
                 actions.Children.Add(new Border
                 {
                     Background = Theme.PrimarySoft,
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(999),
                     Padding = new Thickness(10, 3, 10, 3),
                     Child = new TextBlock { Text = L.T("使用中"), Foreground = Theme.Primary, FontSize = 12, FontWeight = FontWeights.SemiBold },
                 });

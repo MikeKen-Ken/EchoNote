@@ -435,8 +435,8 @@ public sealed class SetupActivity : AppCompatActivity
             Text = L.T("保存并启用"),
             TextSize = 13f,
         };
-        setupRemoteSaveBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_primary));
-        setupRemoteSaveBtn.SetTextColor(Color.White);
+        setupRemoteSaveBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_primary_btn_bg));
+        setupRemoteSaveBtn.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
         setupRemoteSaveBtn.CornerRadius = Dp(10);
         setupRemoteSaveBtn.Click += async (_, _) => await SaveSetupRemoteAsync();
         row.AddView(setupRemoteSaveBtn);

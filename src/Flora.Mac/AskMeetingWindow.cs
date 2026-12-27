@@ -83,7 +83,7 @@ public sealed class AskMeetingWindow : Window
             group.IsCheckedChanged += (_, _) => { if (group.IsChecked == true) { groupScope = true; RefreshMeta(); } };
             seg.Children.Add(single);
             seg.Children.Add(group);
-            right.Children.Add(new Border { Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(7), Padding = new Thickness(2), Child = seg });
+            right.Children.Add(new Border { Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = seg });
         }
         clearBtn = UiText.Bind(new Button { FontSize = 12, Padding = new Thickness(8, 4), Margin = new Thickness(8, 0, 0, 0), IsVisible = false },
             (ContentControl.ContentProperty, () => L.T("清空")));
@@ -131,7 +131,7 @@ public sealed class AskMeetingWindow : Window
         sendBtn.Click += (_, _) => _ = SendAsync(input.Text ?? "");
         DockPanel.SetDock(sendBtn, Dock.Right);
         util.Children.Add(sendBtn);
-        var chip = new Border { Background = Ground, CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 3, 9, 3), Cursor = new Cursor(StandardCursorType.Hand),
+        var chip = new Border { Background = Ground, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 9, 3), Cursor = new Cursor(StandardCursorType.Hand),
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { modelDot, modelLabel } } };
         chip.PointerReleased += (_, _) => App.Instance.OpenSettings(1);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -141,8 +141,8 @@ public sealed class AskMeetingWindow : Window
         util.Children.Add(left);
         composer = new Border
         {
-            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1.2), CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(14, 10, 12, 10), BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 2, Blur = 14, Color = Color.FromArgb(0x14, 0x00, 0x00, 0x00) }),
+            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1.2), CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 12, 10), BoxShadow = Palette.CreateCardShadow(14, 2, 0x14),
             Child = new StackPanel { Children = { input, util } },
         };
         bottom.Children.Add(composer);
@@ -162,10 +162,10 @@ public sealed class AskMeetingWindow : Window
         var starters = new UniformGrid { Columns = 2, Margin = new Thickness(-5, 0) };
         (string Icon, string Title, string Desc, string Prompt)[] items =
         [
-            ("✉", "写跟进邮件", "整理核心结论与行动项，生成可直接发送的邮件", MeetingQa.QuickPrompts[0].PromptKey),
-            ("⚠", "提炼争议与风险", "梳理分歧点、未决问题与潜在阻塞项", MeetingQa.QuickPrompts[1].PromptKey),
-            ("◎", "按发言人总结", "逐一归纳每位参与者的核心观点与承诺", MeetingQa.QuickPrompts[2].PromptKey),
-            ("#", "核对数字与时间", "列出所有日期、金额、比例与截止节点", MeetingQa.QuickPrompts[3].PromptKey),
+            (Glyphs.Mail, "写跟进邮件", "整理核心结论与行动项，生成可直接发送的邮件", MeetingQa.QuickPrompts[0].PromptKey),
+            (Glyphs.Alert, "提炼争议与风险", "梳理分歧点、未决问题与潜在阻塞项", MeetingQa.QuickPrompts[1].PromptKey),
+            (Glyphs.Users, "按发言人总结", "逐一归纳每位参与者的核心观点与承诺", MeetingQa.QuickPrompts[2].PromptKey),
+            (Glyphs.Hash, "核对数字与时间", "列出所有日期、金额、比例与截止节点", MeetingQa.QuickPrompts[3].PromptKey),
         ];
         foreach (var it in items) starters.Children.Add(Starter(it.Icon, it.Title, it.Desc, it.Prompt));
         hero.Children.Add(starters);
@@ -226,11 +226,19 @@ public sealed class AskMeetingWindow : Window
 
     private void UpdateInput() => sendBtn.IsEnabled = !busy && !string.IsNullOrWhiteSpace(input.Text);
 
-    private Border Starter(string glyph, string title, string desc, string prompt)
+    private Border Starter(string pathData, string title, string desc, string prompt)
     {
         var top = new StackPanel { Orientation = Orientation.Horizontal };
-        var g = Badges.Soft(glyph, 24, 12, 7);
-        g.Margin = new Thickness(0, 0, 8, 0);
+        var g = new Border
+        {
+            Width = 24, Height = 24, CornerRadius = new CornerRadius(8), Background = Palette.PrimarySoft,
+            Margin = new Thickness(0, 0, 8, 0),
+            Child = new Avalonia.Controls.Shapes.Path
+            {
+                Data = Geometry.Parse(pathData), Stroke = Palette.Primary, StrokeThickness = 1.5,
+                StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round, Width = 13, Height = 13, Stretch = Stretch.Uniform,
+            },
+        };
         top.Children.Add(g);
         top.Children.Add(new TextBlock { Text = L.T(title), FontSize = 13.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var card = new Border
@@ -399,7 +407,7 @@ public sealed class AskMeetingWindow : Window
         var body = new SelectableTextBlock { Text = initial, FontSize = 13.5, LineHeight = 22, TextWrapping = TextWrapping.Wrap };
         var card = new Border
         {
-            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14, 14, 14, 4),
+            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(15, 12, 15, 13), Margin = new Thickness(0, 0, 32, 14),
             Child = new StackPanel { Children = { head, body } },
         };
@@ -417,9 +425,9 @@ public sealed class AskMeetingWindow : Window
     {
         chatPanel.Children.Add(new Border
         {
-            Background = Palette.Primary, CornerRadius = new CornerRadius(16, 16, 4, 16), Padding = new Thickness(14, 9), Margin = new Thickness(72, 0, 0, 12),
+            Background = Palette.PrimaryBtnBg, CornerRadius = new CornerRadius(12, 12, 4, 12), Padding = new Thickness(14, 9), Margin = new Thickness(72, 0, 0, 12),
             HorizontalAlignment = HorizontalAlignment.Right,
-            Child = new SelectableTextBlock { Text = text, Foreground = Brushes.White, FontSize = 13.5, LineHeight = 20, TextWrapping = TextWrapping.Wrap, SelectionBrush = Palette.Solid(0x7E, 0x8B, 0xFF) },
+            Child = new SelectableTextBlock { Text = text, Foreground = Palette.OnPrimaryText, FontSize = 13.5, LineHeight = 20, TextWrapping = TextWrapping.Wrap, SelectionBrush = Palette.SelectionFill },
         });
         Dispatcher.UIThread.Post(chatScroll.ScrollToEnd, DispatcherPriority.Background);
     }
@@ -434,7 +442,7 @@ public sealed class AskMeetingWindow : Window
         top.Children.Add(new TextBlock { Text = L.T("AI 正在阅读会议内容并整理回答…"), FontSize = 12.5, Foreground = Palette.Grey, VerticalAlignment = VerticalAlignment.Center });
         thinking = new Border
         {
-            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14, 14, 14, 4),
+            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(14, 12), Margin = new Thickness(0, 0, 40, 12),
             Child = new StackPanel { Children = { top, new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new Thickness(0, 10, 0, 2) } } },
         };
@@ -473,7 +481,7 @@ public sealed class AskMeetingWindow : Window
         head.Children.Add(left);
         chatPanel.Children.Add(new Border
         {
-            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14, 14, 14, 4),
+            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(15, 12, 15, 13), Margin = new Thickness(0, 0, 32, 14),
             Child = new StackPanel { Children = { head, new SelectableTextBlock { Text = answer, FontSize = 13.5, LineHeight = 22, TextWrapping = TextWrapping.Wrap } } },
         });

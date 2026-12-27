@@ -1573,24 +1573,26 @@ public sealed partial class LiveFragment : Fragment
         if (liveMicBtn != null)
         {
             var muted = Model.IsMicMuted;
-            liveMicBtn.Text = muted ? "🔇 " + L.T("已闭麦") : "🎙 " + L.T("闭麦");
+            var micFg = muted ? ColorDanger : ColorNightText;
+            AndroidIcons.SetIconText(liveMicBtn, muted ? Resource.Drawable.ic_mic_off : Resource.Drawable.ic_mic, 15, micFg, muted ? L.T("已闭麦") : L.T("闭麦"));
             liveMicBtn.ContentDescription = muted ? L.T("已闭麦") : L.T("闭麦");
-            var bg = MakeRounded(muted ? ColorDangerSoft : ColorNightPill, 23 * dp);
+            var bg = MakeRounded(muted ? ColorDangerSoft : ColorNightPill, 999 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(muted ? ColorDangerBorder : ColorNightBorder));
             liveMicBtn.Background = bg;
-            liveMicBtn.SetTextColor(new Color(muted ? ColorDanger : ColorNightText));
+            liveMicBtn.SetTextColor(new Color(micFg));
         }
 
         if (liveOverlayBtn != null)
         {
             var showing = FloatingSubtitleOverlay.IsShowing;
             var label = showing ? L.T("悬浮字幕") + " · " + L.T("开") : L.T("悬浮字幕");
-            liveOverlayBtn.Text = "💬 " + label;
+            var ovFg = showing ? ColorPrimary : ColorNightMuted;
+            AndroidIcons.SetIconText(liveOverlayBtn, Resource.Drawable.ic_captions, 14, ovFg, label);
             liveOverlayBtn.ContentDescription = label;
-            var bg = MakeRounded(showing ? ColorPrimarySoft : ColorNightRaised, 16 * dp);
+            var bg = MakeRounded(showing ? ColorPrimarySoft : ColorNightRaised, 999 * dp);
             bg.SetStroke((int)Math.Max(1, dp), new Color(showing ? ColorPrimary : ColorNightBorder));
             liveOverlayBtn.Background = bg;
-            liveOverlayBtn.SetTextColor(new Color(showing ? ColorPrimary : ColorNightMuted));
+            liveOverlayBtn.SetTextColor(new Color(ovFg));
         }
     }
 
@@ -1807,7 +1809,7 @@ public sealed partial class LiveFragment : Fragment
             var color = isMe
                 ? primaryColor
                 : number is { } num
-                    ? LiveNotesViewBuilder.SpeakerColor(num)
+                    ? AndroidTokenHelpers.SpeakerColor(RequireContext(), num)
                     : fallbackColor;
             var renamable = !isMe && line.Voice != null && number != null;
             var dst = showDst ? (Model.Meeting?.Shown(line.Id) ?? line.Dst) : null;
@@ -2323,6 +2325,7 @@ public sealed partial class LiveFragment : Fragment
         {
             private readonly View accentBar;
             private readonly LinearLayout speakerPill;
+            private readonly TextView speakerBadge;
             private readonly TextView speakerText;
             private readonly TextView speakerEditMark;
             private readonly TextView timeText;
@@ -2331,12 +2334,14 @@ public sealed partial class LiveFragment : Fragment
             private readonly TextView dstText;
             private readonly GradientDrawable accentBarBg;
             private readonly GradientDrawable speakerPillBg;
+            private readonly GradientDrawable speakerBadgeBg;
 
             public LineViewHolder(View itemView, Action<int> onSpeakerPosClick, Action<string> onGlossaryClick, Action<int> onStarPosClick)
                 : base(itemView)
             {
                 accentBar = itemView.FindViewById<View>(Resource.Id.lineAccentBar)!;
                 speakerPill = itemView.FindViewById<LinearLayout>(Resource.Id.lineSpeakerPill)!;
+                speakerBadge = itemView.FindViewById<TextView>(Resource.Id.lineSpeakerBadge)!;
                 speakerText = itemView.FindViewById<TextView>(Resource.Id.lineSpeakerText)!;
                 speakerEditMark = itemView.FindViewById<TextView>(Resource.Id.lineSpeakerEditMark)!;
                 timeText = itemView.FindViewById<TextView>(Resource.Id.lineTimeText)!;
@@ -2345,10 +2350,7 @@ public sealed partial class LiveFragment : Fragment
                 dstText = itemView.FindViewById<TextView>(Resource.Id.lineDstText)!;
 
                 var dp = itemView.Resources!.DisplayMetrics!.Density;
-                accentBarBg = MakeRounded(0, 2 * dp);
-                accentBar.Background = accentBarBg;
-                speakerPillBg = MakeRounded(0, 9 * dp);
-                speakerPill.Background = speakerPillBg;
+                (accentBarBg, speakerPillBg, speakerBadgeBg) = AndroidTokenHelpers.InitSpeakerChrome(accentBar, speakerPill, speakerBadge, dp);
 
                 speakerPill.Click += (_, _) =>
                 {
@@ -2371,22 +2373,14 @@ public sealed partial class LiveFragment : Fragment
 
             public void Bind(LiveLineItem item)
             {
-                var speakerColor = new Color(item.SpeakerColor);
-
-                accentBarBg.SetColor(item.SpeakerColor);
-
-                var pillWash = Color.Argb(0x28, speakerColor.R, speakerColor.G, speakerColor.B);
-                speakerPillBg.SetColor(pillWash);
+                var ctx = ItemView.Context!;
+                AndroidTokenHelpers.BindSpeakerChrome(
+                    ctx, accentBarBg, speakerPillBg, speakerBadgeBg, speakerBadge, speakerText, speakerEditMark,
+                    item.SpeakerColor, 0x28, item.IsMe, item.SpeakerNumber, item.Voice, item.Who);
                 speakerPill.Clickable = item.Renamable;
                 speakerPill.Focusable = item.Renamable;
-
-                speakerText.Text = item.Who;
-                speakerText.SetTextColor(speakerColor);
-
                 speakerEditMark.Visibility = item.Renamable ? ViewStates.Visible : ViewStates.Gone;
-                speakerEditMark.SetTextColor(speakerColor);
 
-                var ctx = ItemView.Context!;
                 timeText.Text = item.Time;
                 starBtn.Text = item.Starred ? "★" : "☆";
                 starBtn.SetTextColor(new Color(AndroidTheme.ColorOf(ctx, item.Starred ? Resource.Color.flora_warn : Resource.Color.flora_night_faint)));

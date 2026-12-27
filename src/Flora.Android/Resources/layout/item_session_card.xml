@@ -9,7 +9,7 @@
     android:clickable="true"
     android:focusable="true"
     app:cardBackgroundColor="@color/flora_surface"
-    app:cardCornerRadius="14dp"
+    app:cardCornerRadius="12dp"
     app:cardElevation="0dp"
     app:strokeColor="@color/flora_line"
     app:strokeWidth="1dp">
@@ -64,6 +64,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
             android:maxLines="2"
             android:textColor="@color/flora_faint"
             android:textSize="12sp" />

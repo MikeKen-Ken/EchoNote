@@ -7338,4 +7338,16 @@
   <data name="（正在翻译…）" xml:space="preserve">
     <value>(번역 중…)</value>
   </data>
+  <data name="录制复刻" xml:space="preserve">
+    <value>녹음 및 복제</value>
+  </data>
+  <data name="试听我的声音" xml:space="preserve">
+    <value>내 목소리 미리 듣기</value>
+  </data>
+  <data name="停止并复刻 ({0}:{1:00})" xml:space="preserve">
+    <value>중지 및 복제 ({0}:{1:00})</value>
+  </data>
+  <data name="音色复刻成功，可点击「试听我的声音」确认效果" xml:space="preserve">
+    <value>음색 복제가 완료되었습니다. 「내 목소리 미리 듣기」를 눌러 확인하세요</value>
+  </data>
 </root>

@@ -209,21 +209,14 @@ public static class AndroidUpdateDialog
             Gravity = GravityFlags.Center,
             Clickable = true,
             Focusable = true,
-            Background = LiveNotesViewBuilder.MakeRounded(ColorPrimary, 12 * dp),
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(46))
-            {
-                TopMargin = Dp(16),
-            },
+            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(46)) { TopMargin = Dp(16) },
         };
         primaryBtn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        primaryBtn.SetTextColor(Color.White);
+        AndroidTokenHelpers.StylePrimaryCta(activity, primaryBtn, 12 * dp);
         root.AddView(primaryBtn);
 
-        void SetPrimaryEnabled(bool enabled)
-        {
-            primaryBtn.Enabled = enabled;
-            primaryBtn.Background = LiveNotesViewBuilder.MakeRounded(enabled ? ColorPrimary : ColorPrimaryDisabled, 12 * dp);
-        }
+        void SetPrimaryEnabled(bool enabled) =>
+            AndroidTokenHelpers.StylePrimaryCta(activity, primaryBtn, 12 * dp, enabled);
 
         // Balanced horizontal secondary row: "下次提醒" + optional "浏览器下载".
         var secondaryRow = new LinearLayout(activity)

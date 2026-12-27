@@ -52,7 +52,7 @@ public sealed class SelectableText : RichTextBox
         if (!autoSizeSingleLine || singleLineText == null) return;
         var formatted = new FormattedText(singleLineText, System.Globalization.CultureInfo.CurrentUICulture,
             FlowDirection, new Typeface(FontFamily, FontStyle, FontWeight, FontStretch),
-            FontSize, Foreground ?? Brushes.Black, ResolvePixelsPerDip(pixelsPerDip));
+            FontSize, Foreground ?? Theme.Ink, ResolvePixelsPerDip(pixelsPerDip));
         // WPF reserves a five-pixel document gutter on either side of RichTextBox.
         Width = Math.Ceiling(formatted.WidthIncludingTrailingWhitespace) + 16;
     }

@@ -137,8 +137,8 @@ public sealed class SpeakersWindow : Window
     private SpeakerRow CreateRow(int voice, string current)
     {
         var view = new Grid { ColumnDefinitions = new ColumnDefinitions("40,96,*,Auto"), Margin = new Thickness(0, 0, 0, 10) };
-        var number = new TextBlock { Foreground = Brushes.White, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var badge = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15), HorizontalAlignment = HorizontalAlignment.Left, Child = number };
+        var number = new TextBlock { Foreground = Palette.SpeakerBadgeForeground, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var badge = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(999), HorizontalAlignment = HorizontalAlignment.Left, Child = number };
         view.Children.Add(badge);
         var label = new TextBlock { FontSize = 12, Foreground = Palette.Grey, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(label, 1);

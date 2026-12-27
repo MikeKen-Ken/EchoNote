@@ -51,13 +51,13 @@ public sealed class ScreenSnipWindow : Window
 
         var root = new Grid();
         root.Children.Add(new Image { Source = capture, Stretch = Stretch.Fill });
-        root.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(0x55, 0x10, 0x13, 0x20)) });
+        root.Children.Add(new Border { Background = Theme.SnipScrim });
 
         selectionRect = new Rectangle
         {
             Stroke = Theme.Primary,
             StrokeThickness = 2,
-            Fill = new SolidColorBrush(Color.FromArgb(0x22, 0x4F, 0x5B, 0xD5)),
+            Fill = Theme.SnipSelection,
             Visibility = Visibility.Collapsed,
         };
         canvas.Children.Add(selectionRect);
@@ -66,8 +66,8 @@ public sealed class ScreenSnipWindow : Window
         // Top floating helper pill
         var hintBar = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x1B, 0x1E, 0x2B)),
-            CornerRadius = new CornerRadius(18),
+            Background = Theme.SnipHintBg,
+            CornerRadius = new CornerRadius(999),
             Padding = new Thickness(16, 8, 12, 8),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
@@ -77,7 +77,7 @@ public sealed class ScreenSnipWindow : Window
         barRow.Children.Add(new TextBlock
         {
             Text = L.T("拖动框选 PPT 或画面区域 · Enter 截取全屏 · Esc 取消"),
-            Foreground = Brushes.White,
+            Foreground = Theme.OnPrimaryText,
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 12, 0),

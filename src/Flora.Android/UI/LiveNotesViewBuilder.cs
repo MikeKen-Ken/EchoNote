@@ -86,9 +86,10 @@ internal sealed class NotesSearchSession
             var end = Math.Min(ssb.Length(), m.Start + m.Length);
             if (m.Start < 0 || end <= m.Start) continue;
 
+            var ctx = tv.Context!;
             var isActive = i == activeIndex;
-            var bg = new BackgroundColorSpan(isActive ? GlossaryTextView.SearchActiveBg : GlossaryTextView.SearchPassiveBg);
-            var fg = new ForegroundColorSpan(isActive ? GlossaryTextView.SearchActiveFg : GlossaryTextView.SearchPassiveFg);
+            var bg = new BackgroundColorSpan(isActive ? GlossaryTextView.SearchActiveBg(ctx) : GlossaryTextView.SearchPassiveBg(ctx));
+            var fg = new ForegroundColorSpan(isActive ? GlossaryTextView.SearchActiveFg(ctx) : GlossaryTextView.SearchPassiveFg(ctx));
             ssb.SetSpan(bg, m.Start, end, SpanTypes.ExclusiveExclusive);
             ssb.SetSpan(fg, m.Start, end, SpanTypes.ExclusiveExclusive);
             oldSpans.Add(bg);
@@ -116,22 +117,12 @@ internal static class LiveNotesViewBuilder
         public int Accent { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_primary);
         public int ChipBack { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_surface_alt);
         public int OverviewChipBack { get; } = AndroidTheme.ColorOf(ctx, cards ? Resource.Color.flora_surface : Resource.Color.flora_surface_alt);
-        public int OnAir { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_on_air);
-        public int Warn { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_warn);
+        public int OnAir { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_on_air_text);
+        public int OnAirBtnBg { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_on_air_btn_bg);
+        public int Warn { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_warn_text);
+        public int OnPrimaryText { get; } = AndroidTheme.ColorOf(ctx, Resource.Color.flora_on_primary);
+        public Context Ctx { get; } = ctx;
     }
-
-    private static readonly int[] SpeakerPalette =
-    [
-        Color.Rgb(0x5B, 0x8D, 0xEF),
-        Color.Rgb(0x2F, 0xB3, 0x8A),
-        Color.Rgb(0xB0, 0x7C, 0xE8),
-        Color.Rgb(0xE0, 0x9B, 0x3D),
-        Color.Rgb(0x3B, 0xB4, 0xC9),
-        Color.Rgb(0xE0, 0x6C, 0x9A),
-    ];
-
-    public static int SpeakerColor(int number) =>
-        SpeakerPalette[Math.Max(0, number - 1) % SpeakerPalette.Length];
 
     public static GradientDrawable MakeRounded(int color, float radiusPx)
     {
@@ -909,8 +900,8 @@ internal static class LiveNotesViewBuilder
     {
         return style switch
         {
-            "check" => MakeBadgeMark(ctx, p.OnAir, "✓", dp),
-            "warn" => MakeBadgeMark(ctx, p.Warn, "!", dp),
+            "check" => MakeBadgeMark(ctx, p.OnAirBtnBg, p.OnPrimaryText, "✓", dp),
+            "warn" => MakeBadgeMark(ctx, p.Warn, p.Surface, "!", dp),
             "todo" => MakeTodoBox(ctx, p, dp),
             _ => MakeDotMark(ctx, p, dp),
         };
@@ -945,7 +936,7 @@ internal static class LiveNotesViewBuilder
         return box;
     }
 
-    private static View MakeBadgeMark(Context ctx, int fillColor, string glyph, float dp)
+    private static View MakeBadgeMark(Context ctx, int fillColor, int textColor, string glyph, float dp)
     {
         var tv = new TextView(ctx)
         {
@@ -954,7 +945,7 @@ internal static class LiveNotesViewBuilder
             Gravity = GravityFlags.Center,
         };
         tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        tv.SetTextColor(Color.White);
+        tv.SetTextColor(new Color(textColor));
         var d = new GradientDrawable();
         d.SetShape(ShapeType.Oval);
         d.SetColor(fillColor);
@@ -1002,15 +993,14 @@ internal static class LiveNotesViewBuilder
 
     private static TextView MakeWashTag(Context ctx, string text, int fg, Palette p, float dp)
     {
-        var c = new Color(fg);
-        var wash = Color.Argb(p.IsDark ? (byte)0x2E : (byte)0x1F, c.R, c.G, c.B);
+        var wash = AndroidTheme.WithAlpha(fg, p.IsDark ? (byte)0x2E : (byte)0x1F);
         var tv = new TextView(ctx)
         {
             Text = text,
             TextSize = 11.5f,
         };
         tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        tv.SetTextColor(c);
+        tv.SetTextColor(new Color(fg));
         tv.Background = MakeRounded(wash, 5 * dp);
         tv.SetPadding((int)(7 * dp), (int)(2 * dp), (int)(7 * dp), (int)(2 * dp));
         return tv;
@@ -1058,10 +1048,10 @@ internal static class LiveNotesViewBuilder
     {
         var m = Regex.Match(owner, @"(?:发言人|發言人|说话人|Speaker|発言者|発言人|발언자)\s*(\d+)", RegexOptions.IgnoreCase);
         if (m.Success && int.TryParse(m.Groups[1].Value, out var parsed))
-            return SpeakerColor(parsed);
+            return AndroidTokenHelpers.SpeakerColor(p.Ctx, parsed);
         foreach (var (number, name) in names)
         {
-            if (name.Length > 0 && name == owner) return SpeakerColor(number);
+            if (name.Length > 0 && name == owner) return AndroidTokenHelpers.SpeakerColor(p.Ctx, number);
         }
         return owner is "你" or "我" ? p.OnAir : p.Accent;
     }

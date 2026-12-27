@@ -62,7 +62,7 @@
           android:textSize="12.5sp"
           android:textStyle="bold"
           app:backgroundTint="@color/flora_primary_soft"
-          app:cornerRadius="17dp" />
+          app:cornerRadius="999dp" />
 
       <com.google.android.material.button.MaterialButton
           android:id="@+id/recordsImportBtn"
@@ -79,7 +79,7 @@
           android:textSize="12.5sp"
           android:textStyle="bold"
           app:backgroundTint="@color/flora_primary_soft"
-          app:cornerRadius="17dp"
+          app:cornerRadius="999dp"
           app:icon="@drawable/ic_records_add"
           app:iconGravity="textStart"
           app:iconPadding="4dp"
@@ -295,11 +295,11 @@
         android:minHeight="34dp"
         android:paddingHorizontal="14dp"
         android:text="合并"
-        android:textColor="@android:color/white"
+        android:textColor="@color/flora_on_primary"
         android:textSize="12.5sp"
         android:textStyle="bold"
-        app:backgroundTint="@color/flora_primary"
-        app:cornerRadius="17dp" />
+        app:backgroundTint="@color/flora_primary_btn_bg"
+        app:cornerRadius="999dp" />
   </LinearLayout>
 
   <!-- Session List + Empty State -->

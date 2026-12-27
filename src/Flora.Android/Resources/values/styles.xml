@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <style name="Theme.Flora" parent="Theme.Material3.DayNight.NoActionBar">
-    <item name="colorPrimary">@color/flora_primary</item>
-    <item name="colorOnPrimary">@color/flora_surface</item>
+    <item name="colorPrimary">@color/flora_primary_btn_bg</item>
+    <item name="colorOnPrimary">@color/flora_on_primary</item>
     <item name="colorPrimaryContainer">@color/flora_primary_soft</item>
     <item name="colorOnPrimaryContainer">@color/flora_primary</item>
-    <item name="colorSecondary">@color/flora_on_air</item>
-    <item name="colorOnSecondary">@color/flora_surface</item>
+    <item name="colorSecondary">@color/flora_on_air_btn_bg</item>
+    <item name="colorOnSecondary">@color/flora_on_primary</item>
     <item name="colorSurface">@color/flora_surface</item>
     <item name="colorOnSurface">@color/flora_ink</item>
     <item name="colorOnSurfaceVariant">@color/flora_muted</item>
@@ -15,7 +15,7 @@
     <item name="colorSurfaceContainer">@color/flora_ground</item>
     <item name="colorSurfaceContainerHigh">@color/flora_surface</item>
     <item name="colorSurfaceContainerHighest">@color/flora_line</item>
-    <item name="colorOutline">@color/flora_line</item>
+    <item name="colorOutline">@color/flora_control_border</item>
     <item name="colorOutlineVariant">@color/flora_line</item>
     <item name="materialSwitchStyle">@style/Widget.Flora.Switch</item>
     <item name="android:colorBackground">@color/flora_ground</item>

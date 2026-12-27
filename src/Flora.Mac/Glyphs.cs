@@ -20,8 +20,13 @@ public static class Glyphs
     /// A dashed frame: snip part of the screen.
     public const string Snip = "M2.5,5 L2.5,2.5 L5,2.5 M11,2.5 L13.5,2.5 L13.5,5 M13.5,11 L13.5,13.5 L11,13.5 M5,13.5 L2.5,13.5 L2.5,11";
     public const string Pause = "M5.5,3.5 L5.5,12.5 M10.5,3.5 L10.5,12.5";
-    public const string Play = "M5,3 L12.5,8 L5,13 Z";
-    public const string Stop = "M4,4 L12,12 M12,4 L4,12";
+    public const string Play = "M5.2,3.4 L12.4,8 L5.2,12.6 Z";
+    public const string Stop = "M4.2,4.2 L11.8,4.2 L11.8,11.8 L4.2,11.8 Z";
+    public const string Alert = "M8,2.4 L14,13 L2,13 Z M8,6.5 L8,9.5 M8,11.4 L8,11.5";
+    public const string Mail = "M2.2,4 L13.8,4 L13.8,12 L2.2,12 Z M2.5,4.4 L8,8.8 L13.5,4.4";
+    public const string Users = "M6,7.5 A2.2,2.2 0 1 1 5.99,7.5 Z M2.4,13.2 C2.8,11 4.3,10 6,10 C7.7,10 9.2,11 9.6,13.2 M10.6,7.8 A1.8,1.8 0 1 0 10.59,4.2 M11.2,10.2 C12.4,10.5 13.3,11.5 13.6,13.2";
+    public const string Hash = "M6,2.5 L4.5,13.5 M11.5,2.5 L10,13.5 M2.5,6 L13.5,6 M2.5,10 L13.5,10";
+    public const string Sparkle = "M8,1.8 L9.4,6.6 L14.2,8 L9.4,9.4 L8,14.2 L6.6,9.4 L1.8,8 L6.6,6.6 Z";
 
     // The meeting records' tools.
     /// A tray with an arrow into it: import audio or video.
@@ -53,13 +58,13 @@ public static class Glyphs
         _ => Monitor,
     };
 
-    public static Avalonia.Controls.Shapes.Path Icon(string data, double size = 14, double thickness = 1.4) => new()
+    public static Avalonia.Controls.Shapes.Path Icon(string data, double size = 14, double thickness = 1.5) => new()
     {
         Data = Geometry.Parse(data),
         Width = size,
         Height = size,
         Stretch = Stretch.Uniform,
-        StrokeThickness = thickness,
+        StrokeThickness = 1.5,
         StrokeLineCap = PenLineCap.Round,
         StrokeJoin = PenLineJoin.Round,
         [!Shape.StrokeProperty] = new Avalonia.Data.Binding("Foreground")

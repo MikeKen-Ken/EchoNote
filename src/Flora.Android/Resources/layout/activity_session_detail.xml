@@ -126,7 +126,7 @@
         android:textSize="12.5sp"
         android:textStyle="bold"
         app:backgroundTint="@color/flora_primary_soft"
-        app:cornerRadius="10dp" />
+        app:cornerRadius="8dp" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/detailExportBtn"
@@ -143,8 +143,8 @@
         android:text="导出 ▾"
         android:textColor="@color/flora_ink"
         android:textSize="13sp"
-        app:cornerRadius="10dp"
-        app:strokeColor="@color/flora_line" />
+        app:cornerRadius="8dp"
+        app:strokeColor="@color/flora_control_border" />
   </LinearLayout>
 
   <!-- Header Controls: Speakers, Template + Generate Notes, Segmented Tabs -->
@@ -237,11 +237,11 @@
           android:minHeight="38dp"
           android:paddingHorizontal="14dp"
           android:text="生成纪要"
-          android:textColor="@color/flora_surface"
+          android:textColor="@color/flora_on_primary"
           android:textSize="13sp"
           android:textStyle="bold"
-          app:backgroundTint="@color/flora_primary"
-          app:cornerRadius="10dp" />
+          app:backgroundTint="@color/flora_primary_btn_bg"
+          app:cornerRadius="8dp" />
     </LinearLayout>
 
     <LinearLayout
@@ -451,7 +451,7 @@
             android:textSize="12sp"
             android:textStyle="bold"
             app:backgroundTint="@color/flora_on_air_soft"
-            app:cornerRadius="16dp" />
+            app:cornerRadius="999dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/detailInsertLinesBtn"
@@ -468,7 +468,7 @@
             android:textSize="12sp"
             android:textStyle="bold"
             app:backgroundTint="@color/flora_primary_soft"
-            app:cornerRadius="16dp" />
+            app:cornerRadius="999dp" />
       </LinearLayout>
 
       <FrameLayout
@@ -596,8 +596,8 @@
           android:clickable="true"
           android:focusable="true"
           android:gravity="center"
-          android:text="▶"
-          android:textColor="@color/flora_surface"
+          android:text=""
+          android:textColor="@color/flora_on_primary"
           android:textSize="14sp"
           android:textStyle="bold" />
 

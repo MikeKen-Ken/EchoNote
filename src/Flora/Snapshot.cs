@@ -379,8 +379,8 @@ public static class Snapshot
     private static async Task CheckWeChat(MainWindow main, WeChatWindow chat, string folder)
     {
         var styled = new System.Windows.Controls.TextBlock();
-        styled.Inlines.Add(new System.Windows.Documents.Run("net") { Foreground = Brushes.Red });
-        styled.Inlines.Add(new System.Windows.Documents.Run("work network") { Foreground = Brushes.Blue });
+        styled.Inlines.Add(new System.Windows.Documents.Run("net") { Foreground = Theme.Danger });
+        styled.Inlines.Add(new System.Windows.Documents.Run("work network") { Foreground = Theme.Primary });
         var box = (SelectableText)SelectableText.MakeSelectable(styled);
         var hits = box.Highlight("network");
         if (hits.Count != 2 || hits.Any(h => h.Text != "network") ||
@@ -389,7 +389,7 @@ public static class Snapshot
         box.Highlight("");
         var runs = box.Document.Blocks.OfType<System.Windows.Documents.Paragraph>()
             .SelectMany(p => p.Inlines).OfType<System.Windows.Documents.Run>().ToArray();
-        if (runs.Length < 2 || runs[0].Foreground != Brushes.Red || runs[^1].Foreground != Brushes.Blue)
+        if (runs.Length < 2 || runs[0].Foreground != Theme.Danger || runs[^1].Foreground != Theme.Primary)
             throw new InvalidOperationException("Search cleared inline colours");
         await chat.InitialLoad;
         await chat.ResultsReady;
@@ -1175,7 +1175,7 @@ public static class Snapshot
         Prepare(w);
         w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         // A transparent window shows on the desktop: give it a neutral backdrop.
-        var back = w.AllowsTransparency ? new SolidColorBrush(Color.FromRgb(0x6B, 0x70, 0x80)) : w.Background;
+        var back = w.AllowsTransparency ? Theme.Grey2 : w.Background;
         SaveElement((FrameworkElement)w.Content, folder, name, back);
         if (!keepOpen) w.Close();
     }

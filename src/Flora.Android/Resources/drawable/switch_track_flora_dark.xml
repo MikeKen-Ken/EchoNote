@@ -4,7 +4,7 @@
     <shape android:shape="rectangle">
       <size android:width="40dp" android:height="22dp" />
       <corners android:radius="11dp" />
-      <solid android:color="@color/flora_primary" />
+      <solid android:color="@color/flora_primary_btn_bg" />
     </shape>
   </item>
   <item>

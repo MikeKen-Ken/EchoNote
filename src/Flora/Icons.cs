@@ -23,13 +23,6 @@ public static class Icons
         return bmp;
     }
 
-    private static Brush Solid(string hex)
-    {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        b.Freeze();
-        return b;
-    }
-
     public static BitmapSource Mark(int size, bool live)
     {
         var visual = new DrawingVisual();
@@ -41,8 +34,8 @@ public static class Icons
             {
                 // On air: a red dot in the top right corner, ringed so it reads on any background.
                 var center = new Point(size * 0.82, size * 0.18);
-                dc.DrawEllipse(Brushes.White, null, center, size * 0.15, size * 0.15);
-                dc.DrawEllipse(Solid("#FF3B4E"), null, center, size * 0.11, size * 0.11);
+                dc.DrawEllipse(Theme.OnPrimaryText, null, center, size * 0.15, size * 0.15);
+                dc.DrawEllipse(Theme.LiveDot, null, center, size * 0.11, size * 0.11);
             }
         }
         var bmp = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);

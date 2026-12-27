@@ -216,6 +216,7 @@ public partial class LiveMeetingPanel
         // Do not move the viewport during a pending refresh or a manual-button cooldown.
         if ((brief?.Quote ?? "") != CoachQuote.Text || (brief?.Reply ?? "") != CoachReply.Text)
             CoachScroll.ScrollToTop();
+        SetShimmerState(CoachShimmer, state == CoachState.Thinking && !previous);
         CoachHeadline.Visibility = CoachResult.Visibility = brief != null ? Visibility.Visible : Visibility.Collapsed;
         FocusHistory.ShowLive(CurrentActions, brief);
         CoachFocus.Text = brief?.Focus ?? "";

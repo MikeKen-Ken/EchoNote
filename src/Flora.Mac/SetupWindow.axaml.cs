@@ -105,11 +105,11 @@ public partial class SetupWindow : Window
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
             row.Children.Add(new Border
             {
-                Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 10, 0),
-                Background = current ? Palette.Primary : done ? Palette.OnAir : Palette.NightRaised,
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(999), Margin = new Thickness(0, 0, 10, 0),
+                Background = current ? Palette.PrimaryBtnBg : done ? Palette.OnAirBtnBg : Palette.NightRaised,
                 Child = new TextBlock
                 {
-                    Text = done && !current ? "✓" : (i + 1).ToString(), Foreground = Brushes.White, FontSize = 11,
+                    Text = done && !current ? "✓" : (i + 1).ToString(), Foreground = current || done ? Palette.OnPrimaryText : Palette.Ink, FontSize = 11,
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                 },
             });

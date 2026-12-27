@@ -15,11 +15,15 @@ public sealed class Wave4CParityFeaturesTests
         var root = RepoRoot();
         var palette = File.ReadAllText(Path.Combine(root, "src", "Flora.Mac", "Palette.cs"));
         Assert.DoesNotContain("C(0x6E, 0x74, 0x88)", palette);
-        Assert.Contains("C(0x94, 0x9B, 0xB3)", palette);
+        Assert.Contains("C(0x8E, 0x95, 0xAC)", palette);
+        Assert.Contains("ControlBorder", palette);
+        Assert.Contains("OnPrimaryText", palette);
 
         var axaml = File.ReadAllText(Path.Combine(root, "src", "Flora.Mac", "App.axaml"));
         Assert.DoesNotContain("#6E7488", axaml);
         Assert.Contains("x:Key=\"OnAirBtnBg\"", axaml);
+        Assert.Contains("x:Key=\"ControlBorder\"", axaml);
+        Assert.Contains("x:Key=\"OnPrimaryText\"", axaml);
 
         var swift = File.ReadAllText(Path.Combine(root, "src", "Flora.Platform.Mac", "Native", "FloraMacPlayer.swift"));
         Assert.Contains("p.enableRate = true", swift);

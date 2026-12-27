@@ -1526,8 +1526,8 @@ public sealed class SettingsFragment : Fragment
                     TextSize = 12.5f,
                     Enabled = !busy && downloading == null,
                 };
-                toggleBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(new Color(remoteExpanded || useRemote ? ColorPrimarySoft : ColorPrimary));
-                toggleBtn.SetTextColor(remoteExpanded || useRemote ? new Color(ColorPrimary) : Color.White);
+                toggleBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(ctx, remoteExpanded || useRemote ? Resource.Color.flora_primary_soft : Resource.Color.flora_primary_btn_bg));
+                toggleBtn.SetTextColor(AndroidTheme.ArgbColorOf(ctx, remoteExpanded || useRemote ? Resource.Color.flora_primary : Resource.Color.flora_on_primary));
                 toggleBtn.CornerRadius = Dp(8);
                 toggleBtn.Click += (_, _) =>
                 {
@@ -1608,8 +1608,8 @@ public sealed class SettingsFragment : Fragment
                         TextSize = 12.5f,
                         Enabled = !busy && !remoteTesting,
                     };
-                    saveBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(new Color(ColorPrimary));
-                    saveBtn.SetTextColor(Color.White);
+                    saveBtn.BackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(ctx, Resource.Color.flora_primary_btn_bg));
+                    saveBtn.SetTextColor(AndroidTheme.ArgbColorOf(ctx, Resource.Color.flora_on_primary));
                     saveBtn.CornerRadius = Dp(8);
                     saveBtn.Click += async (_, _) =>
                     {
@@ -1918,7 +1918,7 @@ public sealed class SettingsFragment : Fragment
                 langCard.SetGravity(GravityFlags.CenterVertical);
                 var lBg = new Android.Graphics.Drawables.GradientDrawable();
                 lBg.SetColor(new Color(ColorGround));
-                lBg.SetCornerRadius(10f * dp);
+                lBg.SetCornerRadius(8f * dp);
                 langCard.Background = lBg;
                 langCard.SetPadding(Dp(14), Dp(11), Dp(14), Dp(11));
 

@@ -27,6 +27,7 @@ public partial class SubtitleWindow : Window
     {
         this.model = model;
         InitializeComponent();
+        Bar.Effect = Theme.CreateCardShadow(18, 4, 0.18);
         ApplyOpacity();
         SourceInitialized += (_, _) =>
         {
@@ -123,6 +124,7 @@ public partial class SubtitleWindow : Window
     {
         if (closed) return;
         lastBadgeKey = null;
+        Bar.Effect = Theme.CreateCardShadow(18, 4, 0.18);
         ApplyCapturable();
         RenderMic();
         RenderPause();

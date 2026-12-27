@@ -20,9 +20,9 @@ public partial class LiveMeetingPanel : UserControl
     private string? pendingReadyGroupId;
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer storeRefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
-    private readonly DispatcherTimer activityDecayTimer = new() { Interval = TimeSpan.FromMilliseconds(1600) };
-    private bool speechActive;
-    private int activityPhase;
+    private readonly DispatcherTimer rmsPollTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private double pcLevel, micLevel;
+    private bool cursorAnimating;
     private ScrollViewer? linesScroll;
     private ScrollViewer? TryGetLinesScroll()
     {
@@ -68,7 +68,7 @@ public partial class LiveMeetingPanel : UserControl
         {
             clock.Stop();
             storeRefreshTimer.Stop();
-            activityDecayTimer.Stop();
+            rmsPollTimer.Stop();
             LivePanes.SplitRatioChanged -= onLiveSplitChanged;
             Theme.Changed -= OnThemeChanged;
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
@@ -87,21 +87,10 @@ public partial class LiveMeetingPanel : UserControl
         Loaded += (_, _) => ApplyCapturable();
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible)
-            {
-                SetLiveActivityIdle();
-                return;
-            }
-            if (linesDirty)
-            {
-                linesDirty = false;
-                OnLine("");
-            }
-            if (notesDirty)
-            {
-                notesDirty = false;
-                RenderNotes();
-            }
+            if (!IsVisible) { rmsPollTimer.Stop(); SetLiveCursor(false); return; }
+            if (model.IsListening && !model.IsPaused) rmsPollTimer.Start();
+            if (linesDirty) { linesDirty = false; OnLine(""); }
+            if (notesDirty) { notesDirty = false; RenderNotes(); }
         };
         Header.SizeChanged += (_, _) => FitHeader();
         HeaderRight.SizeChanged += (_, _) => FitHeader();
@@ -120,7 +109,7 @@ public partial class LiveMeetingPanel : UserControl
         model.StateChanged += RenderNotes;
         model.DisplaySettingsChanged += OnDisplaySettingsChanged;
         clock.Tick += (_, _) => Tick();
-        activityDecayTimer.Tick += (_, _) => SetLiveActivityIdle();
+        rmsPollTimer.Tick += (_, _) => PollAudioLevels();
         storeRefreshTimer.Tick += (_, _) =>
         {
             storeRefreshTimer.Stop();
@@ -152,6 +141,7 @@ public partial class LiveMeetingPanel : UserControl
     {
         ApplyOpacity();
         SyncQuickTextSizeSlider();
+        RenderNotes();
     });
 
     internal void OpenLiveSearch()
@@ -258,7 +248,7 @@ public partial class LiveMeetingPanel : UserControl
         UiText.Set(MicBtn, "ToolTip", () => on
             ? L.T("麦克风开着：点一下闭麦，只听电脑里的声音")
             : L.T("麦克风已关闭：点一下开启，同时收听你和会议室里的声音"));
-        if (!on) SetLiveActivityIdle();
+        if (!on) UpdateRmsMeterBars();
         if (ReadyPanel.Visibility == Visibility.Visible) RenderFrom();
     }
 
@@ -286,68 +276,65 @@ public partial class LiveMeetingPanel : UserControl
         FitHeader();
     }
 
-    private void PulseLiveActivity()
+    private void PollAudioLevels()
     {
-        if (!model.IsListening || model.IsPaused || !IsVisible) return;
-        speechActive = true;
-        activityPhase = (activityPhase + 1) % 3;
-        RenderLiveActivity();
-        activityDecayTimer.Stop();
-        activityDecayTimer.Start();
-    }
-
-    private void SetLiveActivityIdle()
-    {
-        activityDecayTimer.Stop();
-        if (!speechActive) return;
-        speechActive = false;
-        if (model.IsListening && !model.IsPaused) RenderLiveActivity();
+        if (!model.IsListening || model.IsPaused || !IsVisible) { rmsPollTimer.Stop(); return; }
+        var levels = model.Meeting?.CurrentAudioLevels ?? Flora.Audio.AudioLevels.Zero;
+        var fresh = levels.TimestampTicks > 0 && Environment.TickCount64 - levels.TimestampTicks <= 350;
+        pcLevel = Flora.Audio.AudioLevels.StepDamped(pcLevel, levels.PcRms, active: fresh);
+        micLevel = Flora.Audio.AudioLevels.StepDamped(micLevel, levels.MicRms, active: fresh && model.Settings.ListenMic);
+        UpdateRmsMeterBars();
     }
 
     private void ResetLiveActivity(bool showBars)
     {
-        activityDecayTimer.Stop();
-        speechActive = false;
-        activityPhase = 0;
+        rmsPollTimer.Stop();
+        pcLevel = micLevel = 0.0;
         LiveActivityBars.Visibility = showBars ? Visibility.Visible : Visibility.Collapsed;
-        LiveBar1.Height = 3;
-        LiveBar2.Height = 4;
-        LiveBar3.Height = 3;
-        LiveBar1.Background = LiveBar2.Background = LiveBar3.Background = Theme.NightMuted;
-        LiveBar1.Opacity = LiveBar2.Opacity = LiveBar3.Opacity = 0.45;
-        LiveDot.Opacity = showBars ? 0.72 : 1.0;
+        UpdateRmsMeterBars();
     }
 
     private void RenderLiveActivity()
     {
-        if (!model.IsListening || model.IsPaused)
-        {
-            ResetLiveActivity(showBars: false);
-            return;
-        }
+        if (!model.IsListening || model.IsPaused) { ResetLiveActivity(showBars: false); return; }
         LiveActivityBars.Visibility = Visibility.Visible;
-        if (!speechActive)
+        if (IsVisible && !rmsPollTimer.IsEnabled) rmsPollTimer.Start();
+        UpdateRmsMeterBars();
+    }
+
+    private void UpdateRmsMeterBars()
+    {
+        var active = model.IsListening && !model.IsPaused;
+        var micOn = model.Settings.ListenMic;
+        PcLevelBar.Height = 2.0 + pcLevel * 9.0;
+        MicLevelBar.Height = micOn ? 2.0 + micLevel * 9.0 : 2.0;
+        PcLevelBar.Background = pcLevel > 0.03 ? Theme.Primary : Theme.NightMuted;
+        PcLevelBar.Opacity = pcLevel > 0.03 ? 1.0 : 0.45;
+        MicLevelBar.Background = !micOn ? Theme.Danger : micLevel > 0.03 ? Theme.OnAir : Theme.NightMuted;
+        MicLevelBar.Opacity = !micOn ? 0.8 : micLevel > 0.03 ? 1.0 : 0.45;
+        LiveDot.Opacity = active && (pcLevel > 0.03 || micLevel > 0.03) ? 1.0 : 0.72;
+    }
+
+    private void SetLiveCursor(bool active)
+    {
+        if (active == cursorAnimating) return;
+        cursorAnimating = active;
+        if (!active) { LiveCursor.BeginAnimation(OpacityProperty, null); return; }
+        var anim = new System.Windows.Media.Animation.DoubleAnimation(0.25, 1.0, TimeSpan.FromMilliseconds(550))
         {
-            LiveBar1.Height = 3;
-            LiveBar2.Height = 4;
-            LiveBar3.Height = 3;
-            LiveBar1.Background = LiveBar2.Background = LiveBar3.Background = Theme.NightMuted;
-            LiveBar1.Opacity = LiveBar2.Opacity = LiveBar3.Opacity = 0.45;
-            LiveDot.Opacity = 0.72;
-            return;
-        }
-        var (h1, h2, h3) = activityPhase switch
-        {
-            0 => (6.0, 10.0, 5.0),
-            1 => (9.0, 6.0, 10.0),
-            _ => (5.0, 11.0, 7.0),
+            AutoReverse = true,
+            RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
         };
-        LiveBar1.Height = h1;
-        LiveBar2.Height = h2;
-        LiveBar3.Height = h3;
-        LiveBar1.Background = LiveBar2.Background = LiveBar3.Background = Theme.OnAir;
-        LiveBar1.Opacity = LiveBar2.Opacity = LiveBar3.Opacity = 1.0;
-        LiveDot.Opacity = 1.0;
+        LiveCursor.BeginAnimation(OpacityProperty, anim);
+    }
+
+    private static void SetShimmerState(FrameworkElement shimmer, bool active)
+    {
+        shimmer.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        shimmer.BeginAnimation(OpacityProperty, active
+            ? new System.Windows.Media.Animation.DoubleAnimation(0.35, 0.85, TimeSpan.FromMilliseconds(700))
+              { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever }
+            : null);
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e) => ((App)Application.Current).SetDisplay(DisplayMode.Subtitles);
@@ -866,7 +853,6 @@ public partial class LiveMeetingPanel : UserControl
         var hasFilter = LiveStarFilterToggle?.IsChecked == true || !string.IsNullOrWhiteSpace(LiveSearchBox?.Text);
         if (hasFilter) linesView.Refresh();
         EmptyHint.Visibility = linesView.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-        if (model.IsListening && !model.IsPaused && !string.IsNullOrEmpty(id)) PulseLiveActivity();
         if (atBottom) scroll?.ScrollToEnd();
     }
 
@@ -876,12 +862,13 @@ public partial class LiveMeetingPanel : UserControl
         // Only the line being said shows here; finished lines are in the list.
         if (s.Live)
         {
-            if (model.IsListening && !model.IsPaused &&
-                (!string.IsNullOrWhiteSpace(s.Partial) || !string.IsNullOrWhiteSpace(s.Source)))
-                PulseLiveActivity();
             var scroll = TryGetLinesScroll();
             var atBottom = FollowLatest.Visibility != Visibility.Visible && (scroll == null || scroll.VerticalOffset >= scroll.ScrollableHeight - 30);
+            var wasHidden = LivePanel.Visibility != Visibility.Visible;
             LivePanel.Visibility = Visibility.Visible;
+            if (wasHidden)
+                LivePanel.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(180)));
+            SetLiveCursor(true);
             EmptyHint.Visibility = Visibility.Collapsed;
             LiveSrc.Text = s.Partial;
             LiveDst.Text = model.Settings.TranslationOn ? s.PartialTranslation : "";
@@ -891,8 +878,7 @@ public partial class LiveMeetingPanel : UserControl
         }
         else
         {
-            if (model.IsListening && !model.IsPaused && !string.IsNullOrWhiteSpace(s.Source))
-                PulseLiveActivity();
+            SetLiveCursor(false);
             LivePanel.Visibility = Visibility.Collapsed;
         }
     }
@@ -924,10 +910,12 @@ public partial class LiveMeetingPanel : UserControl
             L.Language,
             Theme.IsDark ? "1" : "0",
             (int)model.Settings.SpeakerDisplay,
-            model.Settings.DefaultTemplateId);
+            model.Settings.DefaultTemplateId,
+            ReadingScale.Instance.BodyFontSize);
         if (key == lastNotesKey && NotesHost.Content != null) return;
         lastNotesKey = key;
 
+        SetShimmerState(NotesShimmer, n.Notes.IsEmpty && n.Status == NotesEngine.State.Updating);
         var session = shownId is { } sid ? model.Store.Snapshot(sid) : null;
         var displayMode = model.SpeakerDisplayFor(session);
         var template = model.TemplateFor(session);
@@ -942,6 +930,7 @@ public partial class LiveMeetingPanel : UserControl
                     : L.T("开会时不实时整理纪要，会议结束后会整理一次（可以在「设置 › AI 服务」里打开）。"),
             }
             : NotesRenderer.Build(n.Notes, session?.StartedAt ?? DateTime.Now,
+                fontSize: ReadingScale.Instance.BodyFontSize,
                 names: names,
                 localizeHeadings: template.BuiltIn,
                 displayMode: displayMode);

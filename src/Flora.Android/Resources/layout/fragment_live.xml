@@ -29,7 +29,7 @@
           android:layout_marginBottom="12dp"
           android:visibility="gone"
           app:cardBackgroundColor="@color/flora_primary_soft"
-          app:cardCornerRadius="14dp"
+          app:cardCornerRadius="12dp"
           app:cardElevation="0dp"
           app:strokeColor="@color/flora_primary_soft_border"
           app:strokeWidth="1dp">
@@ -169,16 +169,16 @@
             android:layout_marginTop="10dp"
             android:minHeight="56dp"
             android:text="开始会议"
-            android:textColor="?attr/colorOnPrimary"
+            android:textColor="@color/flora_on_primary"
             android:textSize="16sp"
             android:textStyle="bold"
-            app:backgroundTint="@color/flora_primary"
-            app:cornerRadius="16dp"
+            app:backgroundTint="@color/flora_primary_btn_bg"
+            app:cornerRadius="12dp"
             app:icon="@drawable/ic_notification_mic"
             app:iconGravity="textStart"
             app:iconPadding="8dp"
             app:iconSize="20dp"
-            app:iconTint="?attr/colorOnPrimary" />
+            app:iconTint="@color/flora_on_primary" />
 
         <TextView
             android:id="@+id/readyPrivacyHint"
@@ -224,7 +224,7 @@
           android:layout_height="wrap_content"
           android:layout_marginTop="12dp"
           app:cardBackgroundColor="@color/flora_surface"
-          app:cardCornerRadius="16dp"
+          app:cardCornerRadius="12dp"
           app:cardElevation="0dp"
           app:strokeColor="@color/flora_line"
           app:strokeWidth="1dp">
@@ -490,7 +490,7 @@
             android:clickable="true"
             android:focusable="true"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:rippleColor="@color/flora_primary_soft"
             app:strokeColor="@color/flora_line"
@@ -578,7 +578,7 @@
             android:clickable="true"
             android:focusable="true"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:rippleColor="@color/flora_primary_soft"
             app:strokeColor="@color/flora_line"
@@ -666,7 +666,7 @@
             android:clickable="true"
             android:focusable="true"
             app:cardBackgroundColor="@color/flora_surface"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:rippleColor="@color/flora_primary_soft"
             app:strokeColor="@color/flora_line"
@@ -755,7 +755,7 @@
           android:focusable="true"
           android:visibility="gone"
           app:cardBackgroundColor="@color/flora_surface"
-          app:cardCornerRadius="14dp"
+          app:cardCornerRadius="12dp"
           app:cardElevation="0dp"
           app:rippleColor="@color/flora_primary_soft"
           app:strokeColor="@color/flora_line"
@@ -1043,7 +1043,7 @@
             android:textSize="13sp"
             app:backgroundTint="@color/flora_night_pill"
             app:cornerRadius="8dp"
-            app:strokeColor="@color/flora_night_border"
+            app:strokeColor="@color/flora_control_border"
             app:strokeWidth="1dp" />
 
         <com.google.android.material.button.MaterialButton
@@ -1448,8 +1448,8 @@
             android:textSize="13.5sp"
             android:textStyle="bold"
             app:backgroundTint="@color/flora_night_pill"
-            app:cornerRadius="23dp"
-            app:strokeColor="@color/flora_night_border"
+            app:cornerRadius="999dp"
+            app:strokeColor="@color/flora_control_border"
             app:strokeWidth="1dp" />
 
         <com.google.android.material.button.MaterialButton
@@ -1470,7 +1470,7 @@
             android:textSize="13.5sp"
             android:textStyle="bold"
             app:backgroundTint="@color/flora_danger_bg"
-            app:cornerRadius="23dp"
+            app:cornerRadius="999dp"
             app:strokeColor="@color/flora_danger_border"
             app:strokeWidth="1dp" />
 

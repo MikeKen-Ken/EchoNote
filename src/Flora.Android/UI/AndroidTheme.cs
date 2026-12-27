@@ -33,24 +33,33 @@ public static class AndroidTheme
         return mask == UiMode.NightYes;
     }
 
+    public static Context ResolveThemedContext(Context context)
+    {
+        if (CurrentMode == ThemeMode.System) return context;
+        var res = context.Resources;
+        if (res == null) return context;
+        var currentMask = res.Configuration?.UiMode & UiMode.NightMask;
+        var desiredMask = CurrentMode == ThemeMode.Dark ? UiMode.NightYes : UiMode.NightNo;
+        if (currentMask == desiredMask) return context;
+        var config = new Configuration(res.Configuration);
+        config.UiMode = (config.UiMode & ~UiMode.NightMask) | desiredMask;
+        return context.CreateConfigurationContext(config) ?? context;
+    }
+
     public static int ColorOf(Context context, int colorResId) =>
-        ContextCompat.GetColor(context, colorResId);
+        ContextCompat.GetColor(ResolveThemedContext(context), colorResId);
 
     public static Color ArgbColorOf(Context context, int colorResId) =>
         new(ColorOf(context, colorResId));
+
+    public static int WithAlpha(int argb, byte alpha) =>
+        (argb & 0x00FFFFFF) | (alpha << 24);
 
     public static string ThemeLabel(ThemeMode mode) => mode switch
     {
         ThemeMode.Light => L.T("浅色"),
         ThemeMode.Dark => L.T("深色"),
         _ => L.T("跟随系统"),
-    };
-
-    public static string ThemeBadgeGlyph(ThemeMode mode) => mode switch
-    {
-        ThemeMode.Light => "☀",
-        ThemeMode.Dark => "☾",
-        _ => "◐",
     };
 
     public static void ApplyStatusBar(Activity activity, int colorResId = Resource.Color.flora_surface)

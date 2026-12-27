@@ -5,7 +5,7 @@
       <item android:bottom="2dp" android:left="2dp" android:right="2dp" android:top="2dp">
         <shape android:shape="oval">
           <size android:width="20dp" android:height="20dp" />
-          <solid android:color="#F5F6FA" />
+          <solid android:color="@color/flora_switch_thumb_disabled_bg" />
         </shape>
       </item>
     </layer-list>
@@ -15,8 +15,8 @@
       <item android:bottom="2dp" android:left="2dp" android:right="2dp" android:top="2dp">
         <shape android:shape="oval">
           <size android:width="20dp" android:height="20dp" />
-          <solid android:color="#FFFFFF" />
-          <stroke android:width="0.5dp" android:color="#1A1E2235" />
+          <solid android:color="@color/flora_switch_thumb_bg" />
+          <stroke android:width="0.5dp" android:color="@color/flora_switch_thumb_stroke" />
         </shape>
       </item>
     </layer-list>

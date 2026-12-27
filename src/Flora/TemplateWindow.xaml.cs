@@ -77,7 +77,7 @@ public partial class TemplateWindow : Window
         }, ("Text", () => t.Description.Length > 0 ? (t.BuiltIn ? L.T(t.Description) : t.Description) : L.F("{0} 个部分", t.Sections.Count))));
         var row = new Border
         {
-            Background = selected ? Theme.PrimarySoft : Brushes.Transparent, CornerRadius = new CornerRadius(5),
+            Background = selected ? Theme.PrimarySoft : Brushes.Transparent, CornerRadius = new CornerRadius(4),
             Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 1, 6, 1), Cursor = Cursors.Hand, Child = body,
         };
         row.MouseEnter += (_, _) => { if (t.Id != current.Id) row.Background = Theme.SurfaceHover; };
@@ -220,7 +220,7 @@ public partial class TemplateWindow : Window
         }
         return new Border
         {
-            Background = Theme.FieldBg, CornerRadius = new CornerRadius(6),
+            Background = Theme.FieldBg, CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 10, 12, 12), Margin = new Thickness(0, 8, 0, 0), Child = box,
         };
     }

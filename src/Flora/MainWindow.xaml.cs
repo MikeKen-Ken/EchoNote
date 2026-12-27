@@ -241,7 +241,7 @@ public partial class MainWindow : Window
         RenderSyncStatusBadge();
         RefreshSelectedDetails();
     });
-    private void DisplaySettingsUpdated() => Dispatcher.BeginInvoke(SyncQuickTextSizeSlider);
+    private void DisplaySettingsUpdated() => Dispatcher.BeginInvoke(() => { SyncQuickTextSizeSlider(); if (selected != null) ShowDetail(selected); });
     private void SyncUpdated() => Dispatcher.BeginInvoke(() =>
     {
         if (libraryClosed) return;
@@ -814,7 +814,7 @@ public partial class MainWindow : Window
         UiText.Set(NotesBtn, "ToolTip", () => generating ? L.T("AI 正在通读整场会议…") : s.Notes?.UpdatedAt is { } at ? L.F("纪要更新于 {0:M月d日 HH:mm}", at.ToLocalTime()) : "");
         var names = SpeakerLabels.Names(s);
         var builtIn = model.TemplateFor(s).BuiltIn;
-        var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode,
+        var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode, ReadingScale.Instance.BodyFontSize,
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
             NotesCacheKey(s.Notes));
         if (key == notesKey && NotesHost.Content != null)
@@ -905,7 +905,7 @@ public partial class MainWindow : Window
     {
         if (s.Notes is { IsEmpty: false } n)
         {
-            var rendered = NotesRenderer.Build(n, s.StartedAt, 14, cards: true, names: names, localizeHeadings: builtIn,
+            var rendered = NotesRenderer.Build(n, s.StartedAt, ReadingScale.Instance.BodyFontSize, cards: true, names: names, localizeHeadings: builtIn,
                 termExtra: LearnButton, displayMode: displayMode, replay: seconds => OpenAt(s.Id, seconds),
                 transcriptTimes: s.Lines.Select(l => l.T).ToHashSet(), onItem: RegisterNote);
             if (!generating && string.IsNullOrEmpty(notesErr)) return rendered;
@@ -999,7 +999,7 @@ public partial class MainWindow : Window
                 Background = Theme.PrimarySoft,
                 BorderBrush = Theme.PrimarySoftBorder,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(0, 0, 0, 12),
                 Child = stack,
@@ -1048,7 +1048,7 @@ public partial class MainWindow : Window
             Background = Theme.DangerBg,
             BorderBrush = Theme.DangerBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 10, 14, 10),
             Margin = new Thickness(0, 0, 0, 12),
             Child = stack,
@@ -2114,7 +2114,7 @@ public partial class MainWindow : Window
                 Background = Theme.FieldBg,
                 BorderBrush = Theme.Line,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(8),
                 Margin = new Thickness(0, 0, 10, 0),
             };
@@ -2127,7 +2127,7 @@ public partial class MainWindow : Window
             var thumbBorder = new Border
             {
                 Height = 104,
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(8),
                 ClipToBounds = true,
                 Cursor = bmp != null ? Cursors.Hand : Cursors.Arrow,
                 Background = bmp != null ? Theme.InkStrong : Theme.SurfaceAlt,
@@ -2421,14 +2421,13 @@ public partial class MainWindow : Window
         UpdateAudioSpeedButton();
         if (currentAudioPath == null || !audioPlayer.IsLoaded)
         {
-            audioTimer.Stop();
-            pendingPlayLineId = null;
-            ClearPlayingLine();
+            audioTimer.Stop(); pendingPlayLineId = null; ClearPlayingLine();
+            SpeechTimeline.SetPlayhead(-1, 1);
             return;
         }
-        AudioPlayBtn.Content = audioPlayer.IsPlaying ? "⏸" : "▶";
-        var pos = audioPlayer.PositionSeconds;
-        var dur = Math.Max(0.1, audioPlayer.DurationSeconds);
+        AudioPlayBtn.Content = FloraIcons.Icon(audioPlayer.IsPlaying ? FloraIcons.Pause : FloraIcons.Play, 11, Theme.OnPrimaryText);
+        var pos = audioPlayer.PositionSeconds; var dur = Math.Max(0.1, audioPlayer.DurationSeconds);
+        SpeechTimeline.SetPlayhead(pos, dur);
         AudioClockText.Text = $"{TranscriptExport.Clock(pos)} / {TranscriptExport.Clock(dur)}";
         if (!draggingAudioSlider)
         {

@@ -45,7 +45,7 @@ public abstract class CardWindow<T> : Window
     {
         Background = Palette.Surface, CornerRadius = new CornerRadius(12), Padding = new Thickness(padding, 20, padding, 18),
         Margin = new Thickness(18), BorderBrush = Palette.Line, BorderThickness = new Thickness(1),
-        BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 6, Blur = 26, Color = Color.FromArgb(0x28, 0x00, 0x00, 0x00) }),
+        BoxShadow = Palette.CreateCardShadow(26, 6, 0x28),
         Child = body,
     };
 
@@ -136,8 +136,8 @@ public sealed class Dialog : CardWindow<bool>
         var accent = danger ? Palette.Danger.Color : Palette.Primary.Color;
         var icon = new Border
         {
-            Width = 40, Height = 40, CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Top,
-            Background = new SolidColorBrush(Color.FromArgb(0x1F, accent.R, accent.G, accent.B)),
+            Width = 40, Height = 40, CornerRadius = new CornerRadius(999), VerticalAlignment = VerticalAlignment.Top,
+            Background = Palette.WithAlpha(accent, 0x1F),
             Child = new TextBlock
             {
                 Text = danger ? "!" : "i", FontSize = 19, FontWeight = FontWeight.Bold, Foreground = danger ? Palette.Danger : Palette.Primary,

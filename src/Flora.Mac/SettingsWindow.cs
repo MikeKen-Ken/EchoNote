@@ -40,7 +40,7 @@ public sealed partial class SettingsWindow : Window
 
         var tabBar = new Border
         {
-            Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(7), Padding = new Thickness(2),
+            Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(8), Padding = new Thickness(2),
             HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 4), Child = tabs,
         };
         DockPanel.SetDock(tabBar, Dock.Top);
@@ -233,7 +233,7 @@ public sealed partial class SettingsWindow : Window
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var b in buttons) row.Children.Add(b);
-        return new Border { Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(5), Padding = new Thickness(2), Child = row };
+        return new Border { Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(4), Padding = new Thickness(2), Child = row };
     }
 
     private static TextBox Secret() => new() { PasswordChar = '•', Width = 280 };
@@ -581,7 +581,7 @@ public sealed partial class SettingsWindow : Window
             else if (isActive && installed)
                 actions.Children.Add(new Border
                 {
-                    Background = Palette.PrimarySoft, CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3),
+                    Background = Palette.PrimarySoft, CornerRadius = new CornerRadius(999), Padding = new Thickness(10, 3),
                     Child = new TextBlock { Text = L.T("使用中"), Foreground = Palette.Primary, FontSize = 12, FontWeight = FontWeight.SemiBold },
                 });
             else if (installed)

@@ -6,8 +6,9 @@
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
         SizeToContent="Height" Width="900" FontFamily="Microsoft YaHei UI, Segoe UI">
     <!-- Translation first and large, the original under it; a coloured edge says who is speaking. -->
-    <Border x:Name="Bar" Background="{DynamicResource SubtitleBg}" CornerRadius="16" Cursor="SizeAll" BorderBrush="{DynamicResource Primary}" BorderThickness="5,0,0,0">
+    <Border x:Name="Bar" Background="{DynamicResource SubtitleBg}" CornerRadius="12" Cursor="SizeAll" BorderBrush="{DynamicResource Primary}" BorderThickness="5,0,0,0" Margin="10">
         <Grid>
+            <Border Height="1" VerticalAlignment="Top" Background="{DynamicResource SubtitleTopHighlight}" IsHitTestVisible="False"/>
             <Grid Margin="18,12,14,14">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -16,7 +17,7 @@
                 </Grid.RowDefinitions>
                 <DockPanel Grid.Row="0" Margin="0,0,0,4">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-                        <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="7,1" Margin="0,0,8,0" Visibility="Collapsed" VerticalAlignment="Center"
+                        <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="999" Padding="7,1" Margin="0,0,8,0" Visibility="Collapsed" VerticalAlignment="Center"
                                 MouseLeftButtonUp="Shared_Click">
                             <TextBlock x:Name="SharedText" Text="{local:Loc Key='对方看不到'}" Foreground="{DynamicResource NightText}" FontSize="11"/>
                         </Border>
@@ -68,7 +69,7 @@
                         </Button>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border x:Name="WhoBadge" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Border x:Name="WhoBadge" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="999" Padding="8,2" Margin="0,0,8,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
                                 <Ellipse x:Name="WhoDot" Width="7" Height="7" Fill="{DynamicResource OnAir}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                 <TextBlock x:Name="WhoText" Text="{local:Loc Key='收听中'}" Foreground="{DynamicResource NightText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>

@@ -35,7 +35,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="@string/shortcut_start_meeting_short"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/flora_on_primary"
         android:textSize="13.5sp"
         android:textStyle="bold" />
   </LinearLayout>

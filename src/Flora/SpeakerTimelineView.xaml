@@ -9,18 +9,27 @@
         <StackPanel Margin="4,6,4,8">
             <TextBlock Text="{local:Loc Key='点击色段定位发言。时长只统计有起止时间的片段。'}"
                        TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}"/>
-            <DockPanel Margin="0,4,0,0">
-                <TextBlock x:Name="Until" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="11"/>
-                <TextBlock Text="00:00" FontSize="11" Foreground="{DynamicResource Muted}"/>
+            <DockPanel Margin="0,4,0,2">
+                <TextBlock x:Name="Until" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="11"
+                           Typography.NumeralAlignment="Tabular"/>
+                <TextBlock Text="00:00" FontSize="11" Foreground="{DynamicResource Muted}"
+                           Typography.NumeralAlignment="Tabular"/>
             </DockPanel>
-            <StackPanel x:Name="Lanes"/>
+            <Grid x:Name="TickRuler" Height="8" Margin="0,0,0,2" IsHitTestVisible="False"/>
+            <Grid x:Name="TimelineChartHost" SizeChanged="TimelineChartHost_SizeChanged">
+                <StackPanel x:Name="Lanes"/>
+                <Canvas x:Name="PlayheadCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                    <Border x:Name="PlayheadLine" Width="2" CornerRadius="999" Background="{DynamicResource LiveDot}"
+                            Visibility="Collapsed"/>
+                </Canvas>
+            </Grid>
             <DockPanel Margin="0,6,0,0">
                 <Button x:Name="Go" DockPanel.Dock="Right" Margin="4,0,0,0" Padding="7,4" Style="{StaticResource Btn}"
                         Content="{local:Loc Key='定位原话'}" Click="Go_Click" FontSize="12"/>
                 <ComboBox x:Name="Turns" MaxDropDownHeight="240" HorizontalContentAlignment="Stretch"
                           ToolTip="{local:Loc Key='按发言时间查看逐字稿'}">
                     <ComboBox.ItemTemplate>
-                        <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="420"/></DataTemplate>
+                        <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="420" Typography.NumeralAlignment="Tabular"/></DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
             </DockPanel>

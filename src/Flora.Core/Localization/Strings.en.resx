@@ -7338,4 +7338,16 @@ Bob: I will handle integration testing</value>
   <data name="（正在翻译…）" xml:space="preserve">
     <value>(Translating…)</value>
   </data>
+  <data name="录制复刻" xml:space="preserve">
+    <value>Record &amp; Clone</value>
+  </data>
+  <data name="试听我的声音" xml:space="preserve">
+    <value>Preview my voice</value>
+  </data>
+  <data name="停止并复刻 ({0}:{1:00})" xml:space="preserve">
+    <value>Stop &amp; Clone ({0}:{1:00})</value>
+  </data>
+  <data name="音色复刻成功，可点击「试听我的声音」确认效果" xml:space="preserve">
+    <value>Voice cloned. Click "Preview my voice" to check the result.</value>
+  </data>
 </root>

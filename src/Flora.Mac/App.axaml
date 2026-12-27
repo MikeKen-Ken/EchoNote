@@ -16,91 +16,119 @@
                     <SolidColorBrush x:Key="PopupBg" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="Ink" Color="#1E2235"/>
                     <SolidColorBrush x:Key="InkStrong" Color="#111320"/>
-                    <SolidColorBrush x:Key="Muted" Color="#646B80"/>
-                    <SolidColorBrush x:Key="Faint" Color="#9AA1B2"/>
+                    <SolidColorBrush x:Key="Muted" Color="#474E64"/>
+                    <SolidColorBrush x:Key="Faint" Color="#676E84"/>
                     <SolidColorBrush x:Key="Line" Color="#E3E6EE"/>
-                    <SolidColorBrush x:Key="LineStrong" Color="#CDD2DE"/>
-                    <SolidColorBrush x:Key="Primary" Color="#4F5BD5"/>
-                    <SolidColorBrush x:Key="PrimaryBtnBg" Color="#4F5BD5"/>
-                    <SolidColorBrush x:Key="PrimaryBtnHover" Color="#5D69E0"/>
+                    <SolidColorBrush x:Key="ControlBorder" Color="#838B9E"/>
+                    <SolidColorBrush x:Key="LineStrong" Color="#838B9E"/>
+                    <SolidColorBrush x:Key="Primary" Color="#4854CC"/>
+                    <SolidColorBrush x:Key="PrimaryBtnBg" Color="#4854CC"/>
+                    <SolidColorBrush x:Key="PrimaryBtnHover" Color="#3C47B8"/>
                     <SolidColorBrush x:Key="PrimarySoft" Color="#ECEEFC"/>
                     <SolidColorBrush x:Key="PrimarySoftBorder" Color="#D5DAFA"/>
-                    <SolidColorBrush x:Key="OnAir" Color="#22B07D"/>
-                    <SolidColorBrush x:Key="OnAirBtnBg" Color="#16855E"/>
-                    <SolidColorBrush x:Key="OnAirHover" Color="#2BC08B"/>
-                    <SolidColorBrush x:Key="OnAirSoft" Color="#EDF9F3"/>
+                    <SolidColorBrush x:Key="OnAir" Color="#117A55"/>
+                    <SolidColorBrush x:Key="OnAirText" Color="#117A55"/>
+                    <SolidColorBrush x:Key="OnAirBtnBg" Color="#147D58"/>
+                    <SolidColorBrush x:Key="OnAirBtnHover" Color="#0F6849"/>
+                    <SolidColorBrush x:Key="OnAirHover" Color="#0F6849"/>
+                    <SolidColorBrush x:Key="OnAirSoft" Color="#E8F7F0"/>
                     <SolidColorBrush x:Key="OnAirBorder" Color="#CBEEDD"/>
-                    <SolidColorBrush x:Key="Warn" Color="#D9822B"/>
+                    <SolidColorBrush x:Key="Warn" Color="#9A540E"/>
                     <SolidColorBrush x:Key="WarnBg" Color="#FEF6EA"/>
                     <SolidColorBrush x:Key="WarnBorder" Color="#F5DEB3"/>
-                    <SolidColorBrush x:Key="WarnText" Color="#A66014"/>
-                    <SolidColorBrush x:Key="Danger" Color="#E5484D"/>
-                    <SolidColorBrush x:Key="DangerHover" Color="#EC5A5F"/>
+                    <SolidColorBrush x:Key="WarnText" Color="#9A540E"/>
+                    <SolidColorBrush x:Key="Danger" Color="#C92A33"/>
+                    <SolidColorBrush x:Key="DangerText" Color="#C92A33"/>
+                    <SolidColorBrush x:Key="DangerBtnBg" Color="#C92A33"/>
+                    <SolidColorBrush x:Key="DangerBtnHover" Color="#AD212A"/>
+                    <SolidColorBrush x:Key="DangerHover" Color="#AD212A"/>
                     <SolidColorBrush x:Key="DangerBg" Color="#FFF1F1"/>
+                    <SolidColorBrush x:Key="DangerBorder" Color="#F6B9BB"/>
+                    <SolidColorBrush x:Key="OnPrimaryText" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="SpeakerBadgeForeground" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="LiveDot" Color="#E5484D"/>
+                    <SolidColorBrush x:Key="StarGold" Color="#B4690E"/>
+                    <SolidColorBrush x:Key="SearchHighlight" Color="#FFE666"/>
+                    <SolidColorBrush x:Key="SearchHighlightText" Color="#1E2235"/>
                     <SolidColorBrush x:Key="SubtitleBg" Color="#F2FFFFFF"/>
                     <SolidColorBrush x:Key="SubtitleBorder" Color="#DCE0EB"/>
+                    <SolidColorBrush x:Key="SubtitleTopHighlight" Color="#B8FFFFFF"/>
                     <SolidColorBrush x:Key="Night" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="NightRaised" Color="#F0F1F6"/>
                     <SolidColorBrush x:Key="NightText" Color="#1E2235"/>
-                    <SolidColorBrush x:Key="NightMuted" Color="#646B80"/>
-                    <SolidColorBrush x:Key="NightFaint" Color="#9AA1B2"/>
+                    <SolidColorBrush x:Key="NightMuted" Color="#474E64"/>
+                    <SolidColorBrush x:Key="NightFaint" Color="#676E84"/>
                     <SolidColorBrush x:Key="NightBorder" Color="#E3E6EE"/>
                     <SolidColorBrush x:Key="NightHover" Color="#ECEEF5"/>
                     <SolidColorBrush x:Key="NightPressed" Color="#E2E5F0"/>
                     <SolidColorBrush x:Key="NightPopupBg" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="NightPill" Color="#ECEEF5"/>
-                    <SolidColorBrush x:Key="SwitchTrackOff" Color="#CDD2DE"/>
+                    <SolidColorBrush x:Key="SwitchTrackOff" Color="#838B9E"/>
                     <SolidColorBrush x:Key="SwitchKnobOff" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="SelectionFill" Color="#C9CEF6"/>
-                    <SolidColorBrush x:Key="FocusRingBrush" Color="#224F5BD5"/>
+                    <SolidColorBrush x:Key="FocusRingBrush" Color="#224854CC"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="Ground" Color="#12141E"/>
-                    <SolidColorBrush x:Key="Surface" Color="#1B1E2B"/>
-                    <SolidColorBrush x:Key="SurfaceAlt" Color="#252939"/>
+                    <SolidColorBrush x:Key="Ground" Color="#11131C"/>
+                    <SolidColorBrush x:Key="Surface" Color="#1A1D29"/>
+                    <SolidColorBrush x:Key="SurfaceAlt" Color="#232737"/>
                     <SolidColorBrush x:Key="SurfaceHover" Color="#2C3148"/>
                     <SolidColorBrush x:Key="SurfacePressed" Color="#353B55"/>
-                    <SolidColorBrush x:Key="FieldBg" Color="#252939"/>
+                    <SolidColorBrush x:Key="FieldBg" Color="#222636"/>
                     <SolidColorBrush x:Key="PopupBg" Color="#1F2333"/>
-                    <SolidColorBrush x:Key="Ink" Color="#E8EAF2"/>
+                    <SolidColorBrush x:Key="Ink" Color="#EAECF4"/>
                     <SolidColorBrush x:Key="InkStrong" Color="#FFFFFF"/>
-                    <SolidColorBrush x:Key="Muted" Color="#9AA0B4"/>
-                    <SolidColorBrush x:Key="Faint" Color="#949BB3"/>
-                    <SolidColorBrush x:Key="Line" Color="#2E3346"/>
-                    <SolidColorBrush x:Key="LineStrong" Color="#3D445E"/>
-                    <SolidColorBrush x:Key="Primary" Color="#6C7BFF"/>
-                    <SolidColorBrush x:Key="PrimaryBtnBg" Color="#5865E8"/>
-                    <SolidColorBrush x:Key="PrimaryBtnHover" Color="#6C7BFF"/>
-                    <SolidColorBrush x:Key="PrimarySoft" Color="#252B4A"/>
+                    <SolidColorBrush x:Key="Muted" Color="#B5BBD0"/>
+                    <SolidColorBrush x:Key="Faint" Color="#8E95AC"/>
+                    <SolidColorBrush x:Key="Line" Color="#2C3144"/>
+                    <SolidColorBrush x:Key="ControlBorder" Color="#6E7692"/>
+                    <SolidColorBrush x:Key="LineStrong" Color="#6E7692"/>
+                    <SolidColorBrush x:Key="Primary" Color="#8B98FF"/>
+                    <SolidColorBrush x:Key="PrimaryBtnBg" Color="#4F5BD5"/>
+                    <SolidColorBrush x:Key="PrimaryBtnHover" Color="#4550C4"/>
+                    <SolidColorBrush x:Key="PrimarySoft" Color="#232947"/>
                     <SolidColorBrush x:Key="PrimarySoftBorder" Color="#3A4370"/>
-                    <SolidColorBrush x:Key="OnAir" Color="#25C18A"/>
-                    <SolidColorBrush x:Key="OnAirBtnBg" Color="#16845D"/>
-                    <SolidColorBrush x:Key="OnAirHover" Color="#2ED399"/>
-                    <SolidColorBrush x:Key="OnAirSoft" Color="#1B332B"/>
+                    <SolidColorBrush x:Key="OnAir" Color="#38D39B"/>
+                    <SolidColorBrush x:Key="OnAirText" Color="#38D39B"/>
+                    <SolidColorBrush x:Key="OnAirBtnBg" Color="#157F59"/>
+                    <SolidColorBrush x:Key="OnAirBtnHover" Color="#116C4B"/>
+                    <SolidColorBrush x:Key="OnAirHover" Color="#116C4B"/>
+                    <SolidColorBrush x:Key="OnAirSoft" Color="#172E26"/>
                     <SolidColorBrush x:Key="OnAirBorder" Color="#2D5849"/>
-                    <SolidColorBrush x:Key="Warn" Color="#E6A23C"/>
-                    <SolidColorBrush x:Key="WarnBg" Color="#3A2F22"/>
+                    <SolidColorBrush x:Key="Warn" Color="#F3C995"/>
+                    <SolidColorBrush x:Key="WarnBg" Color="#382C1E"/>
                     <SolidColorBrush x:Key="WarnBorder" Color="#5E492E"/>
                     <SolidColorBrush x:Key="WarnText" Color="#F3C995"/>
-                    <SolidColorBrush x:Key="Danger" Color="#F26368"/>
-                    <SolidColorBrush x:Key="DangerHover" Color="#F5777B"/>
-                    <SolidColorBrush x:Key="DangerBg" Color="#3B2026"/>
-                    <SolidColorBrush x:Key="SubtitleBg" Color="#EB111320"/>
-                    <SolidColorBrush x:Key="SubtitleBorder" Color="#3A3F55"/>
-                    <SolidColorBrush x:Key="Night" Color="#1B1E2B"/>
-                    <SolidColorBrush x:Key="NightRaised" Color="#252939"/>
-                    <SolidColorBrush x:Key="NightText" Color="#E8EAF2"/>
-                    <SolidColorBrush x:Key="NightMuted" Color="#8E94A8"/>
-                    <SolidColorBrush x:Key="NightFaint" Color="#949BB3"/>
-                    <SolidColorBrush x:Key="NightBorder" Color="#2E3346"/>
+                    <SolidColorBrush x:Key="Danger" Color="#FF8086"/>
+                    <SolidColorBrush x:Key="DangerText" Color="#FF8086"/>
+                    <SolidColorBrush x:Key="DangerBtnBg" Color="#C8323A"/>
+                    <SolidColorBrush x:Key="DangerBtnHover" Color="#B02830"/>
+                    <SolidColorBrush x:Key="DangerHover" Color="#B02830"/>
+                    <SolidColorBrush x:Key="DangerBg" Color="#3A1F25"/>
+                    <SolidColorBrush x:Key="DangerBorder" Color="#6E323B"/>
+                    <SolidColorBrush x:Key="OnPrimaryText" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="SpeakerBadgeForeground" Color="#11131C"/>
+                    <SolidColorBrush x:Key="LiveDot" Color="#FF5C6C"/>
+                    <SolidColorBrush x:Key="StarGold" Color="#F5BF4F"/>
+                    <SolidColorBrush x:Key="SearchHighlight" Color="#7D5E0C"/>
+                    <SolidColorBrush x:Key="SearchHighlightText" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="SubtitleBg" Color="#EB11131C"/>
+                    <SolidColorBrush x:Key="SubtitleBorder" Color="#6E7692"/>
+                    <SolidColorBrush x:Key="SubtitleTopHighlight" Color="#14FFFFFF"/>
+                    <SolidColorBrush x:Key="Night" Color="#1A1D29"/>
+                    <SolidColorBrush x:Key="NightRaised" Color="#232737"/>
+                    <SolidColorBrush x:Key="NightText" Color="#EAECF4"/>
+                    <SolidColorBrush x:Key="NightMuted" Color="#B5BBD0"/>
+                    <SolidColorBrush x:Key="NightFaint" Color="#8E95AC"/>
+                    <SolidColorBrush x:Key="NightBorder" Color="#2C3144"/>
                     <SolidColorBrush x:Key="NightHover" Color="#2C3148"/>
                     <SolidColorBrush x:Key="NightPressed" Color="#353B55"/>
                     <SolidColorBrush x:Key="NightPopupBg" Color="#1F2333"/>
                     <SolidColorBrush x:Key="NightPill" Color="#2C3148"/>
-                    <SolidColorBrush x:Key="SwitchTrackOff" Color="#3A3F55"/>
+                    <SolidColorBrush x:Key="SwitchTrackOff" Color="#6E7692"/>
                     <SolidColorBrush x:Key="SwitchKnobOff" Color="#C9CDDA"/>
                     <SolidColorBrush x:Key="SelectionFill" Color="#3F4B9E"/>
-                    <SolidColorBrush x:Key="FocusRingBrush" Color="#336C7BFF"/>
+                    <SolidColorBrush x:Key="FocusRingBrush" Color="#338B98FF"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -114,9 +142,9 @@
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                 <Setter Property="Template">
                     <ControlTemplate>
-                        <Border Name="b" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}" Margin="0,1">
+                        <Border Name="b" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}" Margin="0,1">
                             <DockPanel>
-                                <Path Name="tick" DockPanel.Dock="Right" Data="M0,4 L3.2,7 L9,1" Stroke="{DynamicResource Primary}" StrokeThickness="1.7"
+                                <Path Name="tick" DockPanel.Dock="Right" Data="M0,4 L3.2,7 L9,1" Stroke="{DynamicResource Primary}" StrokeThickness="1.5"
                                       StrokeLineCap="Round" StrokeJoin="Round" Margin="16,0,2,0" VerticalAlignment="Center" IsVisible="False"/>
                                 <TextBlock Name="label" Text="{Binding $parent[ComboBoxItem].Content}" Foreground="{TemplateBinding Foreground}"
                                            FontWeight="{TemplateBinding FontWeight}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -138,7 +166,7 @@
                     <Setter Property="IsVisible" Value="True"/>
                 </Style>
             </ControlTheme>
-            <Color x:Key="SystemAccentColor">#4F5BD5</Color>
+            <Color x:Key="SystemAccentColor">#4854CC</Color>
         </ResourceDictionary>
     </Application.Resources>
 
@@ -161,45 +189,45 @@
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="18,16"/>
         </Style>
 
         <!-- Buttons: plain, primary, on air, ghost; night ones on the live panel. -->
         <Style Selector="Button">
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="4"/>
             <Setter Property="Padding" Value="14,5"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         </Style>
         <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         </Style>
         <Style Selector="Button.primary">
             <Setter Property="Background" Value="{DynamicResource PrimaryBtnBg}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBtnBg}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource PrimaryBtnHover}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBtnHover}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.onair">
             <Setter Property="Background" Value="{DynamicResource OnAirBtnBg}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource OnAirBtnBg}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.onair:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource OnAirHover}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource OnAirHover}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource OnAirBtnHover}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource OnAirBtnHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.ghost">
             <Setter Property="Background" Value="Transparent"/>
@@ -215,13 +243,13 @@
         <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Opacity" Value="0.45"/>
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         </Style>
         <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource PrimaryBtnBg}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBtnBg}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.ghost:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.night:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.nightIcon:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.quiet:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.deleteText:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
@@ -290,7 +318,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="7" Background="Transparent">
                         <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
                                           FontSize="{TemplateBinding FontSize}" VerticalAlignment="Center"/>
-                        <Border Name="track" Width="30" Height="17" CornerRadius="8.5" Background="{DynamicResource SwitchTrackOff}" VerticalAlignment="Center">
+                        <Border Name="track" Width="30" Height="17" CornerRadius="999" Background="{DynamicResource SwitchTrackOff}" VerticalAlignment="Center">
                             <Ellipse Name="knob" Width="13" Height="13" Fill="{DynamicResource SwitchKnobOff}" HorizontalAlignment="Left" Margin="2,0">
                                 <Ellipse.Transitions>
                                     <Transitions>
@@ -312,9 +340,9 @@
             <Setter Property="Template">
                 <ControlTemplate>
                     <DockPanel Background="Transparent">
-                        <Border Name="track" DockPanel.Dock="Right" Width="34" Height="20" CornerRadius="10" Background="{DynamicResource SwitchTrackOff}"
+                        <Border Name="track" DockPanel.Dock="Right" Width="34" Height="20" CornerRadius="999" Background="{DynamicResource SwitchTrackOff}"
                                 VerticalAlignment="Center" Margin="12,0,0,0">
-                            <Ellipse Name="knob" Width="16" Height="16" Fill="White" HorizontalAlignment="Left" Margin="2,0">
+                            <Ellipse Name="knob" Width="16" Height="16" Fill="{DynamicResource OnPrimaryText}" HorizontalAlignment="Left" Margin="2,0">
                                 <Ellipse.Transitions>
                                     <Transitions>
                                         <ThicknessTransition Property="Margin" Duration="0:0:0.12"/>
@@ -353,7 +381,7 @@
             <Setter Property="Background" Value="{DynamicResource PrimaryBtnBg}"/>
         </Style>
         <Style Selector="CheckBox.nightSwitch:checked /template/ Ellipse#knob">
-            <Setter Property="Fill" Value="White"/>
+            <Setter Property="Fill" Value="{DynamicResource OnPrimaryText}"/>
             <Setter Property="Margin" Value="15,0,2,0"/>
         </Style>
 
@@ -394,24 +422,24 @@
 
         <!-- Action and form styles -->
         <Style Selector="Button.danger">
-            <Setter Property="Background" Value="{DynamicResource Danger}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Danger}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource DangerBtnBg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBtnBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource DangerHover}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource DangerHover}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource DangerBtnHover}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBtnHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="Button.deleteText">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{DynamicResource Danger}"/>
+            <Setter Property="Foreground" Value="{DynamicResource DangerText}"/>
         </Style>
         <Style Selector="Button.deleteText:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource DangerBg}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{DynamicResource Danger}"/>
+            <Setter Property="Foreground" Value="{DynamicResource DangerText}"/>
         </Style>
         <Style Selector="Button.muted">
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
@@ -420,22 +448,22 @@
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         </Style>
         <Style Selector="TextBox">
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="4"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="MinHeight" Value="30"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
             <Setter Property="CaretBrush" Value="{DynamicResource Primary}"/>
             <Setter Property="SelectionBrush" Value="{DynamicResource SelectionFill}"/>
             <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Ink}"/>
         </Style>
         <Style Selector="AutoCompleteBox">
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="4"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="MinHeight" Value="30"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
         </Style>
         <Style Selector="TextBox /template/ Border#PART_BorderElement">
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
@@ -443,14 +471,14 @@
         </Style>
         <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
         </Style>
         <!-- The suggestions under an AutoCompleteBox (the AI model): the dropdown's menu card and rows. -->
         <Style Selector="AutoCompleteBox /template/ Popup > Border">
             <Setter Property="Background" Value="{DynamicResource PopupBg}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="5"/>
             <Setter Property="Margin" Value="0,4,0,12"/>
             <Setter Property="BoxShadow" Value="0 8 24 -4 #2A000000, 0 1 3 0 #14000000"/>
@@ -464,11 +492,11 @@
             <Setter Property="Padding" Value="10,7"/>
             <Setter Property="Margin" Value="0,1"/>
             <Setter Property="FontSize" Value="13"/>
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="4"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="AutoCompleteBox /template/ ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="CornerRadius" Value="4"/>
         </Style>
         <Style Selector="AutoCompleteBox /template/ ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
@@ -524,7 +552,7 @@
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="CaretBrush" Value="{DynamicResource Primary}"/>
             <Setter Property="SelectionBrush" Value="{DynamicResource PrimaryBtnBg}"/>
-            <Setter Property="SelectionForegroundBrush" Value="White"/>
+            <Setter Property="SelectionForegroundBrush" Value="{DynamicResource OnPrimaryText}"/>
         </Style>
         <Style Selector="TextBox.night /template/ TextBlock#PART_Placeholder, TextBox.night /template/ TextBlock#PART_FloatingPlaceholder">
             <Setter Property="Foreground" Value="{DynamicResource NightFaint}"/>
@@ -554,12 +582,12 @@
         </Style>
         <!-- Dropdowns: our own frame, chevron and menu card instead of Fluent's. -->
         <Style Selector="ComboBox">
-            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="CornerRadius" Value="4"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="MinHeight" Value="30"/>
             <Setter Property="Padding" Value="11,4,10,4"/>
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="ItemContainerTheme" Value="{StaticResource HyComboItem}"/>
@@ -596,7 +624,7 @@
                                Placement="BottomEdgeAlignedLeft" VerticalOffset="2" IsLightDismissEnabled="True"
                                MinWidth="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}"
                                MaxHeight="{TemplateBinding MaxDropDownHeight}" InheritsTransform="True">
-                            <Border Margin="0,2,0,12" Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10"
+                            <Border Margin="0,2,0,12" Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8"
                                     Padding="5" BoxShadow="0 8 24 -4 #2A000000, 0 1 3 0 #14000000">
                                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                                     <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
@@ -634,9 +662,9 @@
             <Setter Property="Template">
                 <ControlTemplate>
                     <DockPanel Background="Transparent" Margin="{TemplateBinding Padding}">
-                        <Border Name="ring" DockPanel.Dock="Left" Width="17" Height="17" CornerRadius="8.5" BorderThickness="1.5"
-                                BorderBrush="{DynamicResource LineStrong}" Background="{DynamicResource Surface}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
-                            <Ellipse Name="dot" Width="7" Height="7" Fill="White" Opacity="0"/>
+                        <Border Name="ring" DockPanel.Dock="Left" Width="17" Height="17" CornerRadius="999" BorderThickness="1.5"
+                                BorderBrush="{DynamicResource ControlBorder}" Background="{DynamicResource Surface}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <Ellipse Name="dot" Width="7" Height="7" Fill="{DynamicResource OnPrimaryText}" Opacity="0"/>
                         </Border>
                         <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
                                           FontSize="{TemplateBinding FontSize}" Margin="8,0,0,0" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
@@ -675,15 +703,15 @@
             <Setter Property="Template">
                 <ControlTemplate>
                     <DockPanel Background="Transparent" Margin="{TemplateBinding Padding}">
-                        <Border Name="box" DockPanel.Dock="Left" Width="17" Height="17" CornerRadius="5" BorderThickness="1.5"
-                                BorderBrush="{DynamicResource LineStrong}" Background="{DynamicResource Surface}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                        <Border Name="box" DockPanel.Dock="Left" Width="17" Height="17" CornerRadius="4" BorderThickness="1.5"
+                                BorderBrush="{DynamicResource ControlBorder}" Background="{DynamicResource Surface}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
                             <Border.Transitions>
                                 <Transitions>
                                     <BrushTransition Property="Background" Duration="0:0:0.1"/>
                                     <BrushTransition Property="BorderBrush" Duration="0:0:0.1"/>
                                 </Transitions>
                             </Border.Transitions>
-                            <Path Name="tick" Data="M3,7.2 L5.8,9.8 L11,4.2" Stroke="White" StrokeThickness="1.8"
+                            <Path Name="tick" Data="M3,7.2 L5.8,9.8 L11,4.2" Stroke="{DynamicResource OnPrimaryText}" StrokeThickness="1.5"
                                   StrokeLineCap="Round" StrokeJoin="Round" Opacity="0"/>
                         </Border>
                         <ContentPresenter Name="text" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
@@ -718,7 +746,7 @@
         <Style Selector="RadioButton.tab">
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border Name="b" CornerRadius="5" Padding="{TemplateBinding Padding}" Margin="1" Background="Transparent">
+                    <Border Name="b" CornerRadius="4" Padding="{TemplateBinding Padding}" Margin="1" Background="Transparent">
                         <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
                                           FontWeight="{TemplateBinding FontWeight}" HorizontalAlignment="Center"/>
                     </Border>
@@ -752,22 +780,13 @@
             <Setter Property="Height" Value="14"/>
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Ellipse Fill="{DynamicResource Surface}" Stroke="{DynamicResource Primary}" StrokeThickness="2" Width="14" Height="14"/>
+                    <Ellipse Fill="{DynamicResource Surface}" Stroke="{DynamicResource Primary}" StrokeThickness="1.5" Width="14" Height="14"/>
                 </ControlTemplate>
             </Setter>
         </Style>
-        <Style Selector="Slider.light /template/ RepeatButton#PART_DecreaseButton">
-            <Setter Property="Background" Value="{DynamicResource Primary}"/>
-        </Style>
-        <Style Selector="Slider.light /template/ RepeatButton#PART_IncreaseButton">
-            <Setter Property="Background" Value="{DynamicResource SwitchTrackOff}"/>
-        </Style>
-        <Style Selector="SelectableTextBlock">
-            <Setter Property="SelectionBrush" Value="{DynamicResource SelectionFill}"/>
-        </Style>
-
-        <Style Selector="ToolTip">
-            <Setter Property="FontSize" Value="12"/>
-        </Style>
+        <Style Selector="Slider.light /template/ RepeatButton#PART_DecreaseButton"><Setter Property="Background" Value="{DynamicResource Primary}"/></Style>
+        <Style Selector="Slider.light /template/ RepeatButton#PART_IncreaseButton"><Setter Property="Background" Value="{DynamicResource SwitchTrackOff}"/></Style>
+        <Style Selector="SelectableTextBlock"><Setter Property="SelectionBrush" Value="{DynamicResource SelectionFill}"/></Style>
+        <Style Selector="ToolTip"><Setter Property="FontSize" Value="12"/></Style>
     </Application.Styles>
 </Application>

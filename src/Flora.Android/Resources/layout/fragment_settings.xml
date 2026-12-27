@@ -23,7 +23,7 @@
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           app:cardBackgroundColor="@color/flora_surface"
-          app:cardCornerRadius="14dp"
+          app:cardCornerRadius="12dp"
           app:cardElevation="0dp"
           app:strokeColor="@color/flora_line"
           app:strokeWidth="1dp">
@@ -51,7 +51,7 @@
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           app:cardBackgroundColor="@color/flora_surface"
-          app:cardCornerRadius="14dp"
+          app:cardCornerRadius="12dp"
           app:cardElevation="0dp"
           app:strokeColor="@color/flora_line"
           app:strokeWidth="1dp">
@@ -230,7 +230,7 @@
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           app:cardBackgroundColor="@color/flora_surface"
-          app:cardCornerRadius="14dp"
+          app:cardCornerRadius="12dp"
           app:cardElevation="0dp"
           app:strokeColor="@color/flora_line"
           app:strokeWidth="1dp">

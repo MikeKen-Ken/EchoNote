@@ -95,7 +95,7 @@ public sealed partial class SettingsWindow
             Save();
         }, 220);
         voiceBox.MaxWidth = 280;
-        var tryVoice = Btn(L.T("▶ 试听"), null, () => _ = TryVoice());
+        var tryVoice = IconBtn(Glyphs.Play, L.T("试听"), null, () => _ = TryVoice());
         tryVoice.Margin = new Thickness(8, 0, 0, 0);
         voiceRow = Row(L.T("声音"), new StackPanel { Orientation = Orientation.Horizontal, Children = { voiceBox, tryVoice } });
         voiceMissingText = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
@@ -275,9 +275,9 @@ public sealed partial class SettingsWindow
         cloneVoiceIdBox.LostFocus += (_, _) => { if (!loading) FlushCloneVoiceId(); };
         var idLabel = new TextBlock { Text = L.T("音色 ID"), VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Margin = new Thickness(0, 0, 12, 0) };
         DockPanel.SetDock(idLabel, Dock.Left);
-        cloneRecordBtn = Btn(L.T("🎙 录制复刻"), "primary", () => _ = CloneRecord());
+        cloneRecordBtn = IconBtn(Glyphs.Mic, L.T("录制复刻"), "primary", () => _ = CloneRecord());
         cloneImportBtn = Btn(L.T("导入音频"), null, () => _ = CloneImport());
-        clonePreviewBtn = Btn(L.T("▶ 试听我的声音"), null, () => _ = ClonePreview());
+        clonePreviewBtn = IconBtn(Glyphs.Play, L.T("试听我的声音"), null, () => _ = ClonePreview());
         cloneStatus = new TextBlock { Classes = { "helper" }, IsVisible = false };
         return new StackPanel
         {
@@ -340,17 +340,39 @@ public sealed partial class SettingsWindow
         if (recording)
         {
             var sec = (int)Math.Floor(voiceRecorder!.ElapsedSeconds);
-            cloneRecordBtn.Content = L.F("⏹ 停止并复刻 ({0}:{1:00})", sec / 60, sec % 60);
+            SetIconBtn(cloneRecordBtn, Glyphs.Stop, L.F("停止并复刻 ({0}:{1:00})", sec / 60, sec % 60));
             cloneRecordBtn.Classes.Remove("primary");
             cloneRecordBtn.Classes.Add("danger");
         }
         else
         {
-            cloneRecordBtn.Content = L.T("🎙 录制复刻");
+            SetIconBtn(cloneRecordBtn, Glyphs.Mic, L.T("录制复刻"));
             cloneRecordBtn.Classes.Remove("danger");
             if (!cloneRecordBtn.Classes.Contains("primary")) cloneRecordBtn.Classes.Add("primary");
         }
-        clonePreviewBtn.Content = clonePreviewing ? L.T("试听中…") : L.T("▶ 试听我的声音");
+        SetIconBtn(clonePreviewBtn, clonePreviewing ? null : Glyphs.Play, clonePreviewing ? L.T("试听中…") : L.T("试听我的声音"));
+    }
+
+    private static Button IconBtn(string? pathData, string text, string? cls, Action click)
+    {
+        var b = Btn(text, cls, click);
+        SetIconBtn(b, pathData, text);
+        return b;
+    }
+
+    private static void SetIconBtn(Button b, string? pathData, string text)
+    {
+        if (string.IsNullOrEmpty(pathData)) { b.Content = text; return; }
+        b.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            Children =
+            {
+                Glyphs.Icon(pathData, 11, 1.5),
+                new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
     }
 
     private void SetCloneStatus(string message, IBrush brush)
@@ -470,7 +492,7 @@ public sealed partial class SettingsWindow
         {
             if (closing || !ReferenceEquals(voiceRecorder, recorder) || !recorder.IsRecording) return;
             var total = (int)Math.Floor(sec);
-            cloneRecordBtn!.Content = L.F("⏹ 停止并复刻 ({0}:{1:00})", total / 60, total % 60);
+            SetIconBtn(cloneRecordBtn!, Glyphs.Stop, L.F("停止并复刻 ({0}:{1:00})", total / 60, total % 60));
             SetCloneStatus(L.F("正在录制参考音频… {0}:{1:00}（建议朗读 10~15 秒，最长 30 秒）", total / 60, total % 60), Palette.Primary);
         });
         recorder.AutoStopped += () => Dispatcher.UIThread.Post(() =>
@@ -586,7 +608,7 @@ public sealed partial class SettingsWindow
             loading = true;
             if (CurrentCloneProvider() == provider) cloneVoiceIdBox!.Text = voiceId;
             loading = was;
-            SetCloneStatus(L.T("✓ 音色复刻成功，可点击「▶ 试听我的声音」确认效果"), Palette.OnAir);
+            SetCloneStatus(L.T("音色复刻成功，可点击「试听我的声音」确认效果"), Palette.OnAir);
         }
         catch (OperationCanceledException)
         {

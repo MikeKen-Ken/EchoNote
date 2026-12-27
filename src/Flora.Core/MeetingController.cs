@@ -55,6 +55,9 @@ public sealed class MeetingController
     public string? SessionId { get; private set; }
     public bool IsListening => SessionId != null;
     public bool IsPaused { get; private set; }
+    private float pcRms, micRms;
+    private long audioLevelTicks;
+    public AudioLevels CurrentAudioLevels => new(Volatile.Read(ref pcRms), Volatile.Read(ref micRms), Volatile.Read(ref audioLevelTicks));
     /// Active meeting duration in seconds, excluding any paused intervals.
     public double ElapsedSeconds
     {
@@ -69,11 +72,7 @@ public sealed class MeetingController
         }
     }
     /// Capture the session and the same audio clock used for transcript timestamps together.
-    public (string Id, double Seconds)? CapturePosition()
-    {
-        lock (gate)
-            return SessionId is { } id ? (id, timeOffsetSeconds + listen.CapturedSeconds) : null;
-    }
+    public (string Id, double Seconds)? CapturePosition() { lock (gate) return SessionId is { } id ? (id, timeOffsetSeconds + listen.CapturedSeconds) : null; }
 
     /// The language the other side spoke last (for speak-back's "auto" target).
     public string? TheirLanguage { get; private set; }
@@ -265,14 +264,7 @@ public sealed class MeetingController
         this.speakers = speakers;
         this.namer = namer;
         this.voiceLibrary = voiceLibrary;
-        if (namer != null)
-        {
-            namer.Keywords = () => settings.SpeakerNameKeywords;
-            namer.Guessed += id =>
-            {
-                if (id == SessionId) LineChanged?.Invoke("");
-            };
-        }
+        if (namer != null) { namer.Keywords = () => settings.SpeakerNameKeywords; namer.Guessed += id => { if (id == SessionId) LineChanged?.Invoke(""); }; }
         if (speakers != null) speakers.Merged += Relabel;
         this.settings = settings;
         this.store = store;
@@ -285,14 +277,20 @@ public sealed class MeetingController
         listen.Final += OnFinal;
         listen.Failed += m => Error?.Invoke(m);
         listen.Audio += (channel, samples) => { if (!KeepLocalWav) Record(channel, samples); };
-        // Persist mobile microphone blocks before slow transcription can delay or outlive Stop.
-        listen.CapturedAudio += (channel, samples) => { if (KeepLocalWav) Record(channel, samples); };
+        listen.CapturedAudio += (channel, samples) => { UpdateAudioLevel(channel, samples); if (KeepLocalWav) Record(channel, samples); };
         translator.Glossary = () => notes.Glossary;
     }
+    internal void UpdateAudioLevel(int channel, float[] samples)
+    {
+        var rms = AudioLevels.ComputeRms(samples);
+        if (channel == 0) Volatile.Write(ref pcRms, rms);
+        else if (channel == 1) Volatile.Write(ref micRms, rms);
+        Volatile.Write(ref audioLevelTicks, Environment.TickCount64);
+    }
+    private void ResetAudioLevels() { Volatile.Write(ref pcRms, 0f); Volatile.Write(ref micRms, 0f); Volatile.Write(ref audioLevelTicks, 0L); }
 
     /// The language subtitles go into for speech in `source`.
-    public string TargetFor(string? source) =>
-        settings.Target == "auto" ? Languages.FollowSystemTarget(source, systemLanguages()) : settings.Target;
+    public string TargetFor(string? source) => settings.Target == "auto" ? Languages.FollowSystemTarget(source, systemLanguages()) : settings.Target;
 
     /// The language the notes are written in.
     public string NotesLanguage() =>
@@ -398,6 +396,7 @@ public sealed class MeetingController
                     lastDraftAt = DateTime.MinValue;
                     partialEpoch++;
                 }
+                ResetAudioLevels();
                 lock (recordingGate) recordingErrorNotified = false;
                 if (resuming) speakers?.Seed(store.Snapshot(s.Id, freezeLines: true) ?? s);
                 else speakers?.Reset();
@@ -681,6 +680,7 @@ public sealed class MeetingController
     /// there: an empty microphone file is deleted at once).
     private (string?[] Paths, string? Error) StopRecording()
     {
+        ResetAudioLevels();
         string? error = null;
         lock (recordingGate)
         {
@@ -941,7 +941,7 @@ public sealed class MeetingController
                     lastDraftSent = "";
                     partialEpoch++;
                 }
-                listen.SetPaused(true);
+                listen.SetPaused(true); ResetAudioLevels();
                 clearEndPending = true;
                 Log.Debug($"meeting: paused {id}");
             }

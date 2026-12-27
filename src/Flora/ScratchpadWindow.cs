@@ -84,7 +84,7 @@ internal sealed class ScratchpadEditor : UserControl
             Background = starredLines.Count > 0 ? StarBg : BgGround,
             BorderBrush = starredLines.Count > 0 ? StarBorder : BorderSubtle,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(9, 4, 9, 4),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
@@ -108,18 +108,11 @@ internal sealed class ScratchpadEditor : UserControl
         {
             Width = 32,
             Height = 32,
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(8),
             Margin = new Thickness(0, 0, 11, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Background = Theme.PrimarySoft,
-            Child = new TextBlock
-            {
-                Text = "✎",
-                FontSize = 15,
-                Foreground = Theme.Primary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Child = FloraIcons.Icon(FloraIcons.Edit, 15, Theme.Primary),
         };
         DockPanel.SetDock(iconBadge, Dock.Left);
         titleCluster.Children.Add(iconBadge);
@@ -258,7 +251,7 @@ internal sealed class ScratchpadEditor : UserControl
                 Background = StarBg,
                 BorderBrush = StarBorder,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(11, 8, 11, 8),
                 Margin = new Thickness(0, 10, 0, 0),
                 Child = new TextBlock

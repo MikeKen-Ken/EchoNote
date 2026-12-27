@@ -90,7 +90,7 @@ public sealed class SpeakerNameWindow : Window
         body.Children.Add(buttons);
         Content = new Border
         {
-            Background = night, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Background = night, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(8), Child = body,
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 2, Opacity = 0.35 },
         };

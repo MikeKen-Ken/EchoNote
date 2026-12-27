@@ -32,27 +32,29 @@ public sealed class FloatingSubtitleOverlay
     private static FloatingSubtitleOverlay? instance;
 
     private bool IsDark => AndroidTheme.IsDark(appContext);
-    private int ColorPrimary => IsDark ? Color.Rgb(0x6C, 0x7B, 0xFF) : Color.Rgb(0x4F, 0x5B, 0xD5);
-    private int ColorOnAir => IsDark ? Color.Rgb(0x25, 0xC1, 0x8A) : Color.Rgb(0x22, 0xB0, 0x7D);
-    private int ColorPause => IsDark ? Color.Rgb(0xE6, 0xA2, 0x3C) : Color.Rgb(0xD9, 0x82, 0x2B);
-    private int ColorPauseBg => IsDark ? Color.Rgb(0x3A, 0x2F, 0x22) : Color.Rgb(0xFE, 0xF6, 0xEA);
-    private int ColorPauseText => IsDark ? Color.Rgb(0xF3, 0xC9, 0x95) : Color.Rgb(0xA6, 0x60, 0x14);
-    private int ColorMicOff => IsDark ? Color.Rgb(0xFF, 0x6B, 0x78) : Color.Rgb(0xE5, 0x48, 0x4D);
-    private int ColorBadgeBg => IsDark ? Color.Rgb(0x26, 0x2B, 0x3E) : Color.Rgb(0xF0, 0xF1, 0xF6);
-    private int ColorBadgeBorder => IsDark ? Color.Rgb(0x3D, 0x44, 0x5E) : Color.Rgb(0xDC, 0xE0, 0xEB);
-    private int ColorBadgeText => IsDark ? Color.Rgb(0xF0, 0xF2, 0xFA) : Color.Rgb(0x1E, 0x22, 0x35);
-    private int ColorOverlayBg => IsDark ? Color.Argb(0xEB, 0x11, 0x13, 0x20) : Color.Argb(0xF2, 0xFF, 0xFF, 0xFF);
-    private int ColorOverlayBorder => IsDark ? Color.Rgb(0x38, 0x3F, 0x58) : Color.Rgb(0xDC, 0xE0, 0xEB);
-    private int ColorIconMuted => IsDark ? Color.Rgb(0xC8, 0xCD, 0xDE) : Color.Rgb(0x64, 0x6B, 0x80);
-    private int ColorStatusText => IsDark ? Color.Rgb(0x8E, 0x94, 0xA8) : Color.Rgb(0x64, 0x6B, 0x80);
-    private int ColorPrimaryText => IsDark ? Color.Rgb(0xF2, 0xF3, 0xF8) : Color.Rgb(0x11, 0x13, 0x20);
-    private int ColorSecondaryText => IsDark ? Color.Rgb(0x9A, 0xA1, 0xB2) : Color.Rgb(0x64, 0x6B, 0x80);
+    private int ColorPrimary => AndroidTheme.ColorOf(appContext, Resource.Color.flora_primary);
+    private int ColorOnAir => AndroidTheme.ColorOf(appContext, Resource.Color.flora_on_air_text);
+    private int ColorPause => AndroidTheme.ColorOf(appContext, Resource.Color.flora_warn_text);
+    private int ColorPauseBg => AndroidTheme.ColorOf(appContext, Resource.Color.flora_warn_bg);
+    private int ColorPauseText => AndroidTheme.ColorOf(appContext, Resource.Color.flora_warn_text);
+    private int ColorMicOff => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_mic_off);
+    private int ColorBadgeBg => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_badge_bg);
+    private int ColorBadgeBorder => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_badge_border);
+    private int ColorBadgeText => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_badge_text);
+    private int ColorOverlayBg => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_bg);
+    private int ColorOverlayBorder => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_border);
+    private int ColorTopHighlight => AndroidTheme.ColorOf(appContext, Resource.Color.flora_subtitle_top_highlight);
+    private int ColorIconMuted => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_icon_muted);
+    private int ColorStatusText => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_status_text);
+    private int ColorPrimaryText => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_primary_text);
+    private int ColorSecondaryText => AndroidTheme.ColorOf(appContext, Resource.Color.flora_overlay_secondary_text);
 
     private readonly Context appContext;
     private readonly AndroidAppModel model;
     private readonly IWindowManager? windowManager;
 
     private View? overlayView;
+    private View? topHighlight;
     private View? accentStrip;
     private LinearLayout? speakerBadge;
     private View? speakerDot;
@@ -190,11 +192,12 @@ public sealed class FloatingSubtitleOverlay
         {
             overlayBg = new GradientDrawable();
             overlayBg.SetShape(ShapeType.Rectangle);
-            overlayBg.SetCornerRadius(14 * dp);
+            overlayBg.SetCornerRadius(12 * dp);
             overlayView.Background = overlayBg;
         }
         overlayBg.SetColor(new Color(ColorOverlayBg));
         overlayBg.SetStroke(Math.Max(1, (int)Math.Round(dp)), new Color(ColorOverlayBorder));
+        topHighlight?.SetBackgroundColor(new Color(ColorTopHighlight));
 
         if (toolsRow != null)
         {
@@ -202,7 +205,7 @@ public sealed class FloatingSubtitleOverlay
             {
                 toolsRowBg = new GradientDrawable();
                 toolsRowBg.SetShape(ShapeType.Rectangle);
-                toolsRowBg.SetCornerRadius(10 * dp);
+                toolsRowBg.SetCornerRadius(8 * dp);
                 toolsRow.Background = toolsRowBg;
             }
             toolsRowBg.SetColor(new Color(ColorBadgeBg));
@@ -338,7 +341,7 @@ public sealed class FloatingSubtitleOverlay
         if (overlayView != null)
             overlayView.Alpha = (float)clamped;
         if (opacityMiniBtn != null)
-            opacityMiniBtn.Text = $"◐ {Math.Round(clamped * 100):0}%";
+            AndroidIcons.SetIconText(opacityMiniBtn, Resource.Drawable.ic_contrast, 13, ColorIconMuted, $"{Math.Round(clamped * 100):0}%");
     }
 
     private void CycleOpacity()
@@ -368,20 +371,20 @@ public sealed class FloatingSubtitleOverlay
 
         if (micMiniBtn != null)
         {
-            micMiniBtn.Text = muted ? "🔇" : "🎙";
-            micMiniBtn.SetTextColor(new Color(muted ? ColorMicOff : ColorIconMuted));
+            var micClr = muted ? ColorMicOff : ColorIconMuted;
+            AndroidIcons.SetIcon(micMiniBtn, muted ? Resource.Drawable.ic_mic_off : Resource.Drawable.ic_mic, 15, micClr);
             micMiniBtn.ContentDescription = muted ? L.T("取消闭麦") : L.T("闭麦");
         }
         if (pauseMiniBtn != null)
         {
-            pauseMiniBtn.Text = paused ? "▶" : "⏸";
-            pauseMiniBtn.SetTextColor(new Color(paused ? ColorPauseText : ColorIconMuted));
+            var pauseClr = paused ? ColorPauseText : ColorIconMuted;
+            AndroidIcons.SetIcon(pauseMiniBtn, paused ? Resource.Drawable.ic_play : Resource.Drawable.ic_pause, 15, pauseClr);
             pauseMiniBtn.ContentDescription = paused ? L.T("继续") : L.T("暂停");
         }
         if (moreMiniBtn != null)
         {
-            moreMiniBtn.Text = toolsExpanded ? "▴" : "⋯";
-            moreMiniBtn.SetTextColor(new Color(toolsExpanded ? ColorPrimary : ColorIconMuted));
+            if (toolsExpanded) { moreMiniBtn.Text = "▴"; moreMiniBtn.SetTextColor(new Color(ColorPrimary)); }
+            else AndroidIcons.SetIcon(moreMiniBtn, Resource.Drawable.ic_more_horiz, 15, ColorIconMuted);
             moreMiniBtn.ContentDescription = toolsExpanded ? L.T("收起更多调节") : L.T("更多调节");
         }
         if (closeMiniBtn != null)
@@ -391,7 +394,7 @@ public sealed class FloatingSubtitleOverlay
         if (opacityMiniBtn != null)
         {
             var clamped = AppSettings.ClampOpacity(model.Settings.OverlayOpacity);
-            opacityMiniBtn.Text = $"◐ {Math.Round(clamped * 100):0}%";
+            AndroidIcons.SetIconText(opacityMiniBtn, Resource.Drawable.ic_contrast, 13, ColorIconMuted, $"{Math.Round(clamped * 100):0}%");
             opacityMiniBtn.ContentDescription = L.T("调节透明度");
         }
         if (fontDownMiniBtn != null)
@@ -443,7 +446,7 @@ public sealed class FloatingSubtitleOverlay
     {
         var dp = appContext.Resources!.DisplayMetrics!.Density;
         var (who, number) = model.SpeakerOf(sub.LineId);
-        var accent = number is { } n ? LiveNotesViewBuilder.SpeakerColor(n) : ColorPrimary;
+        var accent = number is { } n ? AndroidTokenHelpers.SpeakerColor(appContext, n) : ColorPrimary;
         SetStripColor(accent, dp);
         SetBadgeStyle(ColorBadgeBg, accent, accent, ColorBadgeText, dp);
         if (speakerText != null) speakerText.Text = who;
@@ -458,7 +461,7 @@ public sealed class FloatingSubtitleOverlay
         {
             accentStripBg = new GradientDrawable();
             accentStripBg.SetShape(ShapeType.Rectangle);
-            accentStripBg.SetCornerRadius(2 * dp);
+            accentStripBg.SetCornerRadius(999 * dp);
             accentStrip.Background = accentStripBg;
         }
         accentStripBg.SetColor(new Color(color));
@@ -472,7 +475,7 @@ public sealed class FloatingSubtitleOverlay
             {
                 speakerBadgeBg = new GradientDrawable();
                 speakerBadgeBg.SetShape(ShapeType.Rectangle);
-                speakerBadgeBg.SetCornerRadius(10 * dp);
+                speakerBadgeBg.SetCornerRadius(999 * dp);
                 speakerBadge.Background = speakerBadgeBg;
             }
             speakerBadgeBg.SetColor(new Color(fillColor));
@@ -589,32 +592,27 @@ public sealed class FloatingSubtitleOverlay
             var dp = safe.Density;
             int Dp(float v) => (int)Math.Round(v * dp);
 
-            var shell = new LinearLayout(appContext)
-            {
-                Orientation = Orientation.Horizontal,
-                Clickable = true,
-            };
+            var shell = new LinearLayout(appContext) { Orientation = Orientation.Vertical, Clickable = true, Elevation = 10 * dp };
             createdShell = shell;
             overlayBg = new GradientDrawable();
             overlayBg.SetShape(ShapeType.Rectangle);
-            overlayBg.SetCornerRadius(14 * dp);
+            overlayBg.SetCornerRadius(12 * dp);
             overlayBg.SetColor(new Color(ColorOverlayBg));
             overlayBg.SetStroke(Math.Max(1, Dp(1)), new Color(ColorOverlayBorder));
             shell.Background = overlayBg;
-            shell.SetPadding(Dp(6), Dp(8), Dp(8), Dp(10));
+            topHighlight = new View(appContext) { LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(1))) };
+            topHighlight.SetBackgroundColor(new Color(ColorTopHighlight));
+            shell.AddView(topHighlight);
+            var row = new LinearLayout(appContext) { Orientation = Orientation.Horizontal, LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) };
+            row.SetPadding(Dp(6), Dp(7), Dp(8), Dp(10));
+            shell.AddView(row);
 
-            accentStrip = new View(appContext)
-            {
-                LayoutParameters = new LinearLayout.LayoutParams(Dp(4), ViewGroup.LayoutParams.MatchParent)
-                {
-                    RightMargin = Dp(8),
-                },
-            };
+            accentStrip = new View(appContext) { LayoutParameters = new LinearLayout.LayoutParams(Dp(4), ViewGroup.LayoutParams.MatchParent) { RightMargin = Dp(8) } };
             accentStripBg = new GradientDrawable();
             accentStripBg.SetShape(ShapeType.Rectangle);
-            accentStripBg.SetCornerRadius(2 * dp);
+            accentStripBg.SetCornerRadius(999 * dp);
             accentStrip.Background = accentStripBg;
-            shell.AddView(accentStrip);
+            row.AddView(accentStrip);
 
             var card = new LinearLayout(appContext)
             {
@@ -646,7 +644,7 @@ public sealed class FloatingSubtitleOverlay
             speakerBadge.SetPadding(Dp(7), Dp(3), Dp(8), Dp(3));
             speakerBadgeBg = new GradientDrawable();
             speakerBadgeBg.SetShape(ShapeType.Rectangle);
-            speakerBadgeBg.SetCornerRadius(10 * dp);
+            speakerBadgeBg.SetCornerRadius(999 * dp);
             speakerBadge.Background = speakerBadgeBg;
 
             speakerDot = new View(appContext)
@@ -710,9 +708,9 @@ public sealed class FloatingSubtitleOverlay
                 return tv;
             }
 
-            micMiniBtn = MakeTopBtn("🎙", L.T("闭麦"), () => model.ToggleMicMuted());
-            pauseMiniBtn = MakeTopBtn("⏸", L.T("暂停"), () => model.TogglePaused());
-            moreMiniBtn = MakeTopBtn(toolsExpanded ? "▴" : "⋯", L.T("更多调节"), ToggleToolsRow);
+            micMiniBtn = MakeTopBtn("", L.T("闭麦"), () => model.ToggleMicMuted());
+            pauseMiniBtn = MakeTopBtn("", L.T("暂停"), () => model.TogglePaused());
+            moreMiniBtn = MakeTopBtn("", L.T("更多调节"), ToggleToolsRow);
             closeMiniBtn = MakeTopBtn("×", L.T("关闭悬浮字幕"), HideForSession);
             bar.AddView(micMiniBtn);
             bar.AddView(pauseMiniBtn);
@@ -734,7 +732,7 @@ public sealed class FloatingSubtitleOverlay
             toolsRow.SetPadding(Dp(4), Dp(2), Dp(4), Dp(2));
             toolsRowBg = new GradientDrawable();
             toolsRowBg.SetShape(ShapeType.Rectangle);
-            toolsRowBg.SetCornerRadius(10 * dp);
+            toolsRowBg.SetCornerRadius(8 * dp);
             toolsRowBg.SetColor(new Color(ColorBadgeBg));
             toolsRowBg.SetStroke(Math.Max(1, Dp(1)), new Color(ColorBadgeBorder));
             toolsRow.Background = toolsRowBg;
@@ -759,7 +757,7 @@ public sealed class FloatingSubtitleOverlay
                 return tv;
             }
 
-            opacityMiniBtn = MakeToolBtn("◐", L.T("调节透明度"), CycleOpacity);
+            opacityMiniBtn = MakeToolBtn("", L.T("调节透明度"), CycleOpacity);
             fontDownMiniBtn = MakeToolBtn("A-", L.T("减小字号"), () => AdjustFont(-1.5f));
             fontUpMiniBtn = MakeToolBtn("A+", L.T("增大字号"), () => AdjustFont(+1.5f));
             toolsRow.AddView(opacityMiniBtn);
@@ -790,7 +788,7 @@ public sealed class FloatingSubtitleOverlay
             secondaryText.SetPadding(0, Dp(3), 0, 0);
             card.AddView(secondaryText);
 
-            shell.AddView(card);
+            row.AddView(card);
 
             var widthPx = ComputeOverlayWidthPx(safe);
             var estHeight = Dp(112);
@@ -871,6 +869,7 @@ public sealed class FloatingSubtitleOverlay
     private void ClearOverlayViewRefs()
     {
         overlayView = null;
+        topHighlight = null;
         accentStrip = null;
         speakerBadge = null;
         speakerDot = null;

@@ -217,7 +217,7 @@ public sealed class AskMeetingWindow : Window
             Background = Theme.Surface,
             BorderBrush = BorderSubtle,
             BorderThickness = new Thickness(1.2),
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14, 10, 12, 10),
             Effect = Theme.CreateCardShadow(14, 2, 0.05),
         };
@@ -289,7 +289,7 @@ public sealed class AskMeetingWindow : Window
         var modelChip = new Border
         {
             Background = BgGround,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8, 3, 9, 3),
             Cursor = Cursors.Hand,
         };
@@ -357,10 +357,10 @@ public sealed class AskMeetingWindow : Window
         var grid = new UniformGrid { Columns = 2, Margin = new Thickness(-5, 0, -5, 0) };
         var starters = new (string Icon, string TitleKey, string DescKey, string PromptKey)[]
         {
-            ("✉", "写跟进邮件", "整理核心结论与行动项，生成可直接发送的邮件", MeetingQa.QuickPrompts[0].PromptKey),
-            ("⚠", "提炼争议与风险", "梳理分歧点、未决问题与潜在阻塞项", MeetingQa.QuickPrompts[1].PromptKey),
-            ("◎", "按发言人总结", "逐一归纳每位参与者的核心观点与承诺", MeetingQa.QuickPrompts[2].PromptKey),
-            ("#", "核对数字与时间", "列出所有日期、金额、比例与截止节点", MeetingQa.QuickPrompts[3].PromptKey),
+            (FloraIcons.Mail, "写跟进邮件", "整理核心结论与行动项，生成可直接发送的邮件", MeetingQa.QuickPrompts[0].PromptKey),
+            (FloraIcons.Alert, "提炼争议与风险", "梳理分歧点、未决问题与潜在阻塞项", MeetingQa.QuickPrompts[1].PromptKey),
+            (FloraIcons.Users, "按发言人总结", "逐一归纳每位参与者的核心观点与承诺", MeetingQa.QuickPrompts[2].PromptKey),
+            (FloraIcons.Hash, "核对数字与时间", "列出所有日期、金额、比例与截止节点", MeetingQa.QuickPrompts[3].PromptKey),
         };
         foreach (var item in starters)
             grid.Children.Add(BuildPromptCard(item.Icon, item.TitleKey, item.DescKey, item.PromptKey));
@@ -518,7 +518,7 @@ public sealed class AskMeetingWindow : Window
         }
     }
 
-    private Border BuildPromptCard(string iconGlyph, string titleKey, string descKey, string promptKey)
+    private Border BuildPromptCard(string iconPath, string titleKey, string descKey, string promptKey)
     {
         var card = new Border
         {
@@ -536,18 +536,10 @@ public sealed class AskMeetingWindow : Window
         {
             Width = 24,
             Height = 24,
-            CornerRadius = new CornerRadius(7),
+            CornerRadius = new CornerRadius(8),
             Background = Theme.PrimarySoft,
             Margin = new Thickness(0, 0, 8, 0),
-            Child = new TextBlock
-            {
-                Text = iconGlyph,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Theme.Primary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Child = FloraIcons.Icon(iconPath, 13, Theme.Primary),
         };
         topRow.Children.Add(glyphBadge);
         topRow.Children.Add(new TextBlock
@@ -826,15 +818,15 @@ public sealed class AskMeetingWindow : Window
     {
         var bubble = new Border
         {
-            Background = Theme.Primary,
-            CornerRadius = new CornerRadius(16, 16, 4, 16),
+            Background = Theme.PrimaryBtnBg,
+            CornerRadius = new CornerRadius(12, 12, 4, 12),
             Padding = new Thickness(14, 9, 14, 9),
             Margin = new Thickness(72, 0, 0, 12),
             HorizontalAlignment = HorizontalAlignment.Right,
             Child = new TextBlock
             {
                 Text = text,
-                Foreground = Brushes.White,
+                Foreground = Theme.OnPrimaryText,
                 FontSize = 13.5,
                 LineHeight = 20,
                 TextWrapping = TextWrapping.Wrap,
@@ -874,7 +866,7 @@ public sealed class AskMeetingWindow : Window
             Background = Theme.Surface,
             BorderBrush = BorderSubtle,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14, 14, 14, 4),
+            CornerRadius = new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(14, 12, 14, 12),
             Margin = new Thickness(0, 0, 40, 12),
             Child = stack,
@@ -950,7 +942,7 @@ public sealed class AskMeetingWindow : Window
             Background = Theme.Surface,
             BorderBrush = BorderSubtle,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14, 14, 14, 4),
+            CornerRadius = new CornerRadius(12, 12, 12, 4),
             Padding = new Thickness(15, 12, 15, 13),
             Margin = new Thickness(0, 0, 32, 14),
             Child = box,

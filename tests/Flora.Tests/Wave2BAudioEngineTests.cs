@@ -60,8 +60,10 @@ public sealed class Wave2BAudioEngineTests : IDisposable
         Assert.Contains("AudioArchive.FindAudioFile(model.Store.SessionFolder(SessionId))", speakersCs);
         Assert.Contains("!model.IsListening", speakersCs);
         Assert.Contains("public Button Preview = preview;", speakersCs);
-        Assert.Contains("L.T(\"▶ 试听\")", speakersCs);
-        Assert.Contains("L.T(\"⏹ 停止\")", speakersCs);
+        Assert.Contains("FloraIcons.Play", speakersCs);
+        Assert.Contains("FloraIcons.Stop", speakersCs);
+        Assert.Contains("L.T(\"试听\")", speakersCs);
+        Assert.Contains("L.T(\"停止\")", speakersCs);
         Assert.Contains("SelectPreviewLine(", speakersCs);
         Assert.Contains("len is >= 8 and <= 40", speakersCs);
         Assert.Contains("HasSpeakerOverlap(", speakersCs);

@@ -177,6 +177,7 @@ public partial class App : Application
     private void CreateTray()
     {
         tray = new TrayIcon { Icon = new WindowIcon(Icons.MenuBar(false)), Menu = new NativeMenu() };
+        MacOSProperties.SetIsTemplateIcon(tray, true);
         // The items depend on whether a meeting is on: refill them each time the menu opens.
         tray.Menu.NeedsUpdate += (_, _) => FillMenu(tray.Menu);
         FillMenu(tray.Menu);
@@ -223,6 +224,7 @@ public partial class App : Application
         if (tray == null) return;
         var live = Model.IsListening;
         tray.Icon = new WindowIcon(Icons.MenuBar(live));
+        MacOSProperties.SetIsTemplateIcon(tray, !live);
         tray.ToolTipText = live
             ? (Model.IsPaused ? L.F("{0} · 已暂停", Brand.Name) : L.F("{0} · 收听中", Brand.Name))
             : $"{Brand.Name} · {Brand.Tagline}";

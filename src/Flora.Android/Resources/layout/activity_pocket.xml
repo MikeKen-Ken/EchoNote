@@ -88,7 +88,7 @@
             android:textSize="16sp"
             android:textStyle="bold"
             android:visibility="gone"
-            app:cornerRadius="16dp"
+            app:cornerRadius="12dp"
             app:icon="@drawable/ic_notification_mic"
             app:iconGravity="textStart"
             app:iconSize="20dp"

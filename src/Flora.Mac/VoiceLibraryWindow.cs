@@ -78,9 +78,9 @@ public sealed class VoiceLibraryWindow : Window
             var initial = p.Name.Trim().Length > 0 ? p.Name.Trim()[..1].ToUpperInvariant() : "?";
             grid.Children.Add(new Border
             {
-                Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = Palette.Speaker(i++), Margin = new Thickness(0, 0, 12, 0),
+                Width = 34, Height = 34, CornerRadius = new CornerRadius(999), Background = Palette.Speaker(i++), Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = initial, Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                Child = new TextBlock { Text = initial, Foreground = Palette.SpeakerBadgeForeground, FontSize = 13, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             });
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(new TextBlock { Text = p.Name, FontSize = 14, FontWeight = FontWeight.SemiBold });
@@ -135,7 +135,7 @@ public static class Badges
 
     public static Border EmptyCard(string title, string text) => new()
     {
-        Background = Palette.Surface, BorderBrush = Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
+        Background = Palette.Surface, BorderBrush = Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
         Padding = new Thickness(22, 30), Margin = new Thickness(0, 8, 0, 0),
         Child = new StackPanel
         {
@@ -151,7 +151,7 @@ public static class Badges
     public static Border Pill(string text, IBrush back, IBrush fore, IBrush? border) => new()
     {
         Background = back, BorderBrush = border ?? Brushes.Transparent, BorderThickness = new Thickness(border == null ? 0 : 1),
-        CornerRadius = new CornerRadius(7), Padding = new Thickness(7, 2), Margin = new Thickness(0, 0, 6, 3),
+        CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 2), Margin = new Thickness(0, 0, 6, 3),
         Child = new TextBlock { Text = text, FontSize = 11, Foreground = fore, FontWeight = FontWeight.Medium },
     };
 }

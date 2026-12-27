@@ -17,9 +17,9 @@
       android:id="@+id/modelSwitchBtn"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:textColor="@android:color/white"
+      android:textColor="@color/flora_on_primary"
       android:textSize="12.5sp"
-      app:backgroundTint="@color/flora_primary"
+      app:backgroundTint="@color/flora_primary_btn_bg"
       app:cornerRadius="8dp" />
 
   <androidx.constraintlayout.helper.widget.Flow

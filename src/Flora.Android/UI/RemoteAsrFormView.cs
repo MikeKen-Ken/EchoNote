@@ -270,7 +270,7 @@ internal sealed class RemoteAsrFormView
         };
         var bg = new GradientDrawable();
         bg.SetColor(AndroidTheme.ColorOf(ctx, Resource.Color.flora_ground));
-        bg.SetCornerRadius(10f * dp);
+        bg.SetCornerRadius(8f * dp);
         bg.SetStroke(Dp(1), new Color(ColorLine));
         spinner.Background = bg;
         spinner.SetPadding(Dp(10), 0, Dp(10), 0);
@@ -293,7 +293,7 @@ internal sealed class RemoteAsrFormView
         edit.SetSingleLine(true);
         var bg = new GradientDrawable();
         bg.SetColor(AndroidTheme.ColorOf(ctx, Resource.Color.flora_surface));
-        bg.SetCornerRadius(10f * dp);
+        bg.SetCornerRadius(8f * dp);
         bg.SetStroke(Dp(1), new Color(ColorLine));
         edit.Background = bg;
         edit.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));

@@ -1,29 +1,55 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <!-- Flora light palette matching desktop Cool-Slate theme -->
+  <!-- Flora light palette synchronized with Flora.Core/Design/tokens.json -->
   <color name="flora_ground">#F5F6FA</color>
   <color name="flora_surface">#FFFFFF</color>
   <color name="flora_surface_alt">#F0F1F6</color>
+  <color name="flora_field_bg">#F7F8FB</color>
+  <color name="flora_popup_bg">#FFFFFF</color>
   <color name="flora_surface_hover">#ECEEF5</color>
+  <color name="flora_surface_pressed">#E2E5F0</color>
   <color name="flora_ink">#1E2235</color>
   <color name="flora_ink_strong">#111320</color>
-  <color name="flora_muted">#646B80</color>
-  <color name="flora_faint">#9AA1B2</color>
+  <color name="flora_muted">#474E64</color>
+  <color name="flora_faint">#676E84</color>
   <color name="flora_line">#E3E6EE</color>
-  <color name="flora_line_strong">#CDD2DE</color>
-  <color name="flora_primary">#4F5BD5</color>
+  <color name="flora_control_border">#838B9E</color>
+  <color name="flora_line_strong">#838B9E</color>
+  <color name="flora_primary">#4854CC</color>
+  <color name="flora_primary_btn_bg">#4854CC</color>
+  <color name="flora_primary_btn_hover">#3C47B8</color>
   <color name="flora_primary_soft">#ECEEFC</color>
   <color name="flora_primary_soft_border">#D5DAFA</color>
-  <color name="flora_on_air">#22B07D</color>
-  <color name="flora_on_air_soft">#EDF9F3</color>
+  <color name="flora_on_air">#117A55</color>
+  <color name="flora_on_air_text">#117A55</color>
+  <color name="flora_on_air_btn_bg">#147D58</color>
+  <color name="flora_on_air_btn_hover">#0F6849</color>
+  <color name="flora_on_air_soft">#E8F7F0</color>
   <color name="flora_on_air_border">#CBEEDD</color>
-  <color name="flora_warn">#D9822B</color>
+  <color name="flora_warn">#9A540E</color>
   <color name="flora_warn_bg">#FEF6EA</color>
   <color name="flora_warn_border">#F5DEB3</color>
-  <color name="flora_warn_text">#A66014</color>
-  <color name="flora_danger">#E5484D</color>
+  <color name="flora_warn_text">#9A540E</color>
+  <color name="flora_danger">#C92A33</color>
+  <color name="flora_danger_text">#C92A33</color>
+  <color name="flora_danger_btn_bg">#C92A33</color>
+  <color name="flora_danger_btn_hover">#AD212A</color>
   <color name="flora_danger_bg">#FFF1F1</color>
   <color name="flora_danger_border">#F6B9BB</color>
+  <color name="flora_star_gold">#B4690E</color>
+  <color name="flora_search_highlight">#FFE666</color>
+  <color name="flora_search_highlight_text">#1E2235</color>
+  <color name="flora_on_primary">#FFFFFF</color>
+  <color name="flora_speaker_badge_fg">#FFFFFF</color>
+  <color name="flora_transparent">#00000000</color>
+
+  <!-- Dual-theme speaker colors -->
+  <color name="flora_speaker_1">#1B58C4</color>
+  <color name="flora_speaker_2">#B53A12</color>
+  <color name="flora_speaker_3">#0D7366</color>
+  <color name="flora_speaker_4">#9E2A78</color>
+  <color name="flora_speaker_5">#8A5B00</color>
+  <color name="flora_speaker_6">#4F3CC2</color>
 
   <!-- Live panel tokens (light mode) -->
   <color name="flora_night">#FFFFFF</color>
@@ -32,18 +58,35 @@
   <color name="flora_night_border">#E3E6EE</color>
   <color name="flora_night_text">#1E2235</color>
   <color name="flora_night_text_strong">#111320</color>
-  <color name="flora_night_muted">#646B80</color>
-  <color name="flora_night_faint">#9AA1B2</color>
+  <color name="flora_night_muted">#474E64</color>
+  <color name="flora_night_faint">#676E84</color>
 
-  <!-- Hero & controls -->
+  <!-- Hero, overlay & controls -->
   <color name="flora_hero_start">#FFFFFF</color>
   <color name="flora_hero_center">#F8F9FF</color>
   <color name="flora_hero_end">#ECEFFE</color>
   <color name="flora_hero_stroke">#DDE1F8</color>
   <color name="flora_hero_halo">#E2E6FC</color>
-  <color name="flora_switch_track_off">#CDD2DE</color>
+  <color name="flora_ready_mic_start">#4854CC</color>
+  <color name="flora_ready_mic_end">#3C47B8</color>
+  <color name="flora_switch_track_off">#838B9E</color>
   <color name="flora_switch_track_disabled_on">#A7AEEB</color>
   <color name="flora_switch_track_disabled_off">#E8ECF3</color>
+  <color name="flora_switch_thumb_bg">#FFFFFF</color>
+  <color name="flora_switch_thumb_disabled_bg">#F5F6FA</color>
+  <color name="flora_switch_thumb_stroke">#1A1E2235</color>
   <color name="flora_subtitle_bg">#F2FFFFFF</color>
   <color name="flora_subtitle_border">#DCE0EB</color>
+  <color name="flora_subtitle_top_highlight">#B8FFFFFF</color>
+  <color name="flora_overlay_bg">#F2FFFFFF</color>
+  <color name="flora_overlay_border">#DCE0EB</color>
+  <color name="flora_overlay_badge_bg">#F0F1F6</color>
+  <color name="flora_overlay_badge_border">#DCE0EB</color>
+  <color name="flora_overlay_badge_text">#1E2235</color>
+  <color name="flora_overlay_icon_muted">#474E64</color>
+  <color name="flora_overlay_status_text">#676E84</color>
+  <color name="flora_overlay_primary_text">#111320</color>
+  <color name="flora_overlay_secondary_text">#474E64</color>
+  <color name="flora_overlay_mic_off">#C92A33</color>
+  <color name="flora_time_badge_bg">#B81B1E2B</color>
 </resources>

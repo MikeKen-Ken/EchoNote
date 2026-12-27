@@ -34,7 +34,7 @@ public sealed class MeetingPromptWindow : FloatingWindow
         DockPanel.SetDock(close, Dock.Right);
         var badge = new Border
         {
-            Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Background = Palette.PrimarySoft, Margin = new Thickness(0, 0, 11, 0),
+            Width = 34, Height = 34, CornerRadius = new CornerRadius(8), Background = Palette.PrimarySoft, Margin = new Thickness(0, 0, 11, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new Ellipse { Width = 10, Height = 10, Fill = Palette.OnAir, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
@@ -59,9 +59,9 @@ public sealed class MeetingPromptWindow : FloatingWindow
         };
         Content = new Border
         {
-            Background = Palette.Surface, CornerRadius = new CornerRadius(14), BorderBrush = Palette.SubtitleBorder, BorderThickness = new Thickness(1),
+            Background = Palette.Surface, CornerRadius = new CornerRadius(12), BorderBrush = Palette.SubtitleBorder, BorderThickness = new Thickness(1),
             Padding = new Thickness(16, 14), Margin = new Thickness(10),
-            BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 4, Blur = 20, Color = Color.FromArgb(0x24, 0x00, 0x00, 0x00) }),
+            BoxShadow = Palette.CreateCardShadow(20, 4, 0x24),
             Child = new StackPanel
             {
                 Children =

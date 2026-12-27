@@ -36,7 +36,7 @@ public sealed class SelectableText : SelectableTextBlock
     [
         new TextDecoration
         {
-            Location = TextDecorationLocation.Underline, Stroke = Palette.Primary, StrokeThickness = 1.2,
+            Location = TextDecorationLocation.Underline, Stroke = Palette.Primary, StrokeThickness = 1.5,
             StrokeDashArray = [2, 2], StrokeThicknessUnit = TextDecorationUnit.Pixel,
         },
     ];
@@ -137,7 +137,11 @@ public static class TextHighlight
     {
         var r = Copy(like);
         r.Text = text;
-        if (hit) r.Background = Hit;
+        if (hit)
+        {
+            r.Background = Palette.SearchHighlight;
+            r.Foreground = Palette.SearchHighlightText;
+        }
         return r;
     }
 

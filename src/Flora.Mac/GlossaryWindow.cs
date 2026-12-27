@@ -281,7 +281,7 @@ public sealed class GlossaryWindow : Window
             });
         var row = new Border
         {
-            Background = selected ? Palette.PrimarySoft : Brushes.Transparent, CornerRadius = new CornerRadius(5),
+            Background = selected ? Palette.PrimarySoft : Brushes.Transparent, CornerRadius = new CornerRadius(4),
             Padding = new Thickness(10, 7), Margin = new Thickness(0, 1, 6, 1), Cursor = new Cursor(StandardCursorType.Hand), Child = body,
         };
         row.PointerEntered += (_, _) => { if (t.Id != current.Id) row.Background = Palette.Ground; };

@@ -76,7 +76,7 @@ public sealed class TodoCenterWindow : Window
         Seg("待完成", 0);
         Seg("全部", 1);
         Seg("已完成", 2);
-        var segBox = new Border { Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(7), Padding = new Thickness(2), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Child = seg };
+        var segBox = new Border { Background = Palette.SurfaceAlt, CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Child = seg };
         DockPanel.SetDock(segBox, Dock.Left);
         filters.Children.Add(segBox);
         ownerBox.SelectionChanged += (_, _) => { if (!filling) Render(); };

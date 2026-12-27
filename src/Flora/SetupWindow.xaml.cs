@@ -112,11 +112,11 @@ public partial class SetupWindow : Window
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
             var dot = new Border
             {
-                Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 10, 0),
-                Background = current ? Theme.Primary : done ? Theme.OnAir : Theme.NightRaised,
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(999), Margin = new Thickness(0, 0, 10, 0),
+                Background = current ? Theme.PrimaryBtnBg : done ? Theme.OnAirBtnBg : Theme.NightRaised,
                 Child = new TextBlock
                 {
-                    Text = done && !current ? "✓" : (i + 1).ToString(), Foreground = Brushes.White, FontSize = 11,
+                    Text = done && !current ? "✓" : (i + 1).ToString(), Foreground = current || done ? Theme.OnPrimaryText : Theme.Ink, FontSize = 11,
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                 },
             };

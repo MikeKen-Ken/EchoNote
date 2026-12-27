@@ -97,11 +97,21 @@ public sealed class Wave4AWinUxThemeTests
     {
         var theme = Read("Theme.cs");
         Assert.Contains("public static readonly SolidColorBrush ScrimBg", theme);
+        Assert.Contains("public static readonly SolidColorBrush ControlBorder", theme);
+        Assert.Contains("public static readonly SolidColorBrush OnPrimaryText", theme);
+        Assert.Contains("public static readonly SolidColorBrush PrimaryBtnHover", theme);
+        Assert.Contains("public static readonly SolidColorBrush OnAirBtnHover", theme);
+        Assert.Contains("public static readonly SolidColorBrush DangerBtnBg", theme);
+        Assert.Contains("public static readonly SolidColorBrush DangerBtnHover", theme);
         Assert.Contains("public static System.Windows.Media.Effects.DropShadowEffect CreateCardShadow", theme);
         Assert.Contains("Put(\"ScrimBg\", ScrimBg);", theme);
+        Assert.Contains("Put(\"ControlBorder\", ControlBorder);", theme);
+        Assert.Contains("Put(\"OnPrimaryText\", OnPrimaryText);", theme);
 
         var app = Read("App.xaml");
         Assert.Contains("x:Key=\"ScrimBg\"", app);
+        Assert.Contains("x:Key=\"ControlBorder\"", app);
+        Assert.Contains("x:Key=\"OnPrimaryText\"", app);
 
         foreach (var file in new[]
         {

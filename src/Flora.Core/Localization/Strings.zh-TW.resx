@@ -7338,4 +7338,16 @@
   <data name="（正在翻译…）" xml:space="preserve">
     <value>（正在翻譯…）</value>
   </data>
+  <data name="录制复刻" xml:space="preserve">
+    <value>錄製複製</value>
+  </data>
+  <data name="试听我的声音" xml:space="preserve">
+    <value>試聽我的聲音</value>
+  </data>
+  <data name="停止并复刻 ({0}:{1:00})" xml:space="preserve">
+    <value>停止並複製 ({0}:{1:00})</value>
+  </data>
+  <data name="音色复刻成功，可点击「试听我的声音」确认效果" xml:space="preserve">
+    <value>音色複製成功，可點擊「試聽我的聲音」確認效果</value>
+  </data>
 </root>

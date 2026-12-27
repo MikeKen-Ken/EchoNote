@@ -26,6 +26,7 @@ public partial class SubtitleWindow : FloatingWindow
     {
         InitializeComponent();
         if (model == null) return;
+        Bar.BoxShadow = Palette.CreateCardShadow(18, 4, 0x24);
         PanelIcon.Content = Glyphs.Icon(Glyphs.Panel, 13);
         StopIcon.Content = Glyphs.Icon(Glyphs.Stop, 11);
         OpacityBtn.Content = Glyphs.Icon(Glyphs.Opacity, 12);
@@ -62,6 +63,7 @@ public partial class SubtitleWindow : FloatingWindow
 
     private void OnThemeChanged() => Dispatcher.UIThread.Post(() =>
     {
+        Bar.BoxShadow = Palette.CreateCardShadow(18, 4, 0x24);
         RenderMic();
         RenderPause();
     });

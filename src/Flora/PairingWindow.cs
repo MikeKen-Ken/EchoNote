@@ -96,7 +96,7 @@ public sealed class PairingWindow : Window
 
         var qrBox = new Border
         {
-            Background = Brushes.White,
+            Background = Theme.OnPrimaryText,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
@@ -130,7 +130,7 @@ public sealed class PairingWindow : Window
         var pinCard = new Border
         {
             Background = Theme.PrimarySoft,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 10, 14, 10),
             Margin = new Thickness(0, 0, 0, 16),
         };

@@ -57,7 +57,7 @@ public sealed class MediaImportWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             Children =
             {
-                new Path { Data = Geometry.Parse(Glyphs.Import), Stroke = Palette.Primary, StrokeThickness = 1.6, Width = 28, Height = 28, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 12) },
+                new Path { Data = Geometry.Parse(Glyphs.Import), Stroke = Palette.Primary, StrokeThickness = 1.5, StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round, Width = 28, Height = 28, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 12) },
                 file,
                 UiText.Bind(new TextBlock { FontSize = 12, Foreground = Palette.Grey2, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 10, 0, 0) },
                     (TextBlock.TextProperty, () => L.T("也可以把文件拖到这里 · 支持 WAV、MP3、M4A、MP4、FLAC 等"))),

@@ -16,10 +16,10 @@ namespace Flora.App.UI;
 [Register("app.echonote.mobile.UI.GlossaryTextView")]
 public sealed class GlossaryTextView : AppCompatTextView
 {
-    internal static readonly Color SearchPassiveBg = Color.Rgb(0xFF, 0xEC, 0x8B);
-    internal static readonly Color SearchPassiveFg = Color.Rgb(0x1E, 0x22, 0x35);
-    internal static readonly Color SearchActiveBg = Color.Rgb(0x4F, 0x5B, 0xD5);
-    internal static readonly Color SearchActiveFg = Color.White;
+    internal static Color SearchPassiveBg(Context ctx) => AndroidTheme.ArgbColorOf(ctx, Resource.Color.flora_search_highlight);
+    internal static Color SearchPassiveFg(Context ctx) => AndroidTheme.ArgbColorOf(ctx, Resource.Color.flora_search_highlight_text);
+    internal static Color SearchActiveBg(Context ctx) => AndroidTheme.ArgbColorOf(ctx, Resource.Color.flora_primary_btn_bg);
+    internal static Color SearchActiveFg(Context ctx) => AndroidTheme.ArgbColorOf(ctx, Resource.Color.flora_on_primary);
 
     private readonly List<(int Start, int End)> fixRanges = [];
     private Paint? dashPaint;
@@ -110,7 +110,7 @@ public sealed class GlossaryTextView : AppCompatTextView
         if (hasQuery && text.IndexOf(normalizedQuery!, 0, StringComparison.OrdinalIgnoreCase) >= 0)
         {
             var spannable = new SpannableString(text);
-            ApplySearchSpans(spannable, text, normalizedQuery!, normalizedOrdinal);
+            ApplySearchSpans(Context!, spannable, text, normalizedQuery!, normalizedOrdinal);
             TextFormatted = spannable;
         }
         else
@@ -150,24 +150,28 @@ public sealed class GlossaryTextView : AppCompatTextView
         }
 
         var spannable = new SpannableString(text);
-        ApplySearchSpans(spannable, text, highlightQuery, activeMatchOrdinal);
+        ApplySearchSpans(view.Context!, spannable, text, highlightQuery, activeMatchOrdinal);
         view.TextFormatted = spannable;
     }
 
-    private static void ApplySearchSpans(ISpannable spannable, string text, string query, int activeMatchOrdinal)
+    private static void ApplySearchSpans(Context ctx, ISpannable spannable, string text, string query, int activeMatchOrdinal)
     {
+        var activeBg = SearchActiveBg(ctx);
+        var passiveBg = SearchPassiveBg(ctx);
+        var activeFg = SearchActiveFg(ctx);
+        var passiveFg = SearchPassiveFg(ctx);
         var pos = 0;
         var ordinal = 0;
         while ((pos = text.IndexOf(query, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
         {
             var isActive = ordinal == activeMatchOrdinal;
             spannable.SetSpan(
-                new BackgroundColorSpan(isActive ? SearchActiveBg : SearchPassiveBg),
+                new BackgroundColorSpan(isActive ? activeBg : passiveBg),
                 pos,
                 pos + query.Length,
                 SpanTypes.ExclusiveExclusive);
             spannable.SetSpan(
-                new ForegroundColorSpan(isActive ? SearchActiveFg : SearchPassiveFg),
+                new ForegroundColorSpan(isActive ? activeFg : passiveFg),
                 pos,
                 pos + query.Length,
                 SpanTypes.ExclusiveExclusive);
@@ -191,12 +195,12 @@ public sealed class GlossaryTextView : AppCompatTextView
         {
             dashPaint = new global::Android.Graphics.Paint(PaintFlags.AntiAlias)
             {
-                Color = Color.Rgb(0x7E, 0x8B, 0xFF),
                 StrokeWidth = 1.5f * dp,
             };
             dashPaint.SetStyle(global::Android.Graphics.Paint.Style.Stroke);
             dashPaint.SetPathEffect(new DashPathEffect([3f * dp, 2.5f * dp], 0f));
         }
+        dashPaint.Color = AndroidTheme.ArgbColorOf(Context!, Resource.Color.flora_primary);
         dashPath ??= new Android.Graphics.Path();
 
         canvas.Save();

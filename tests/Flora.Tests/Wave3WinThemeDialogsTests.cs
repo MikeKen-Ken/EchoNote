@@ -224,6 +224,21 @@ public sealed class Wave3WinThemeDialogsTests
             $"Dark NightFaint on NightRaised contrast was {WcagContrast(nightFaintDark, nightRaisedDark):F2}:1 (< 4.5:1).");
         Assert.True(WcagContrast(nightFaintDark, nightDark) >= 4.5,
             $"Dark NightFaint on Night contrast was {WcagContrast(nightFaintDark, nightDark):F2}:1 (< 4.5:1).");
+
+        var (controlBorderDark, controlBorderLight) = ParseThemeSetRgb(themeCs, "ControlBorder");
+        var (surfaceLight, _) = (ParseHex("#FFFFFF"), 0);
+        var (fieldBgLight, _) = (ParseHex("#F7F8FB"), 0);
+        Assert.True(WcagContrast(controlBorderLight, surfaceLight) >= 3.0);
+        Assert.True(WcagContrast(controlBorderLight, fieldBgLight) >= 3.0);
+        Assert.True(WcagContrast(controlBorderDark, surfaceDark) >= 3.0);
+        Assert.True(WcagContrast(controlBorderDark, fieldBgDark) >= 3.0);
+
+        for (var i = 1; i <= 6; i++)
+        {
+            var (spkDark, spkLight) = ParseThemeSetRgb(themeCs, $"Speaker{i}");
+            Assert.True(WcagContrast(spkLight, surfaceLight) >= 4.5, $"Light Speaker{i} contrast < 4.5:1.");
+            Assert.True(WcagContrast(spkDark, surfaceDark) >= 4.5, $"Dark Speaker{i} contrast < 4.5:1.");
+        }
     }
 
     [Fact]
@@ -247,7 +262,7 @@ public sealed class Wave3WinThemeDialogsTests
             Assert.Contains("共享中可见", body);
         }
 
-        // NotesWindow.xaml: valid XML and 3-bar speech activity indicator beside LiveDot.
+        // NotesWindow.xaml: valid XML and dual-track PC + Mic RMS meter inside LiveActivityBars.
         var notesDoc = XDocument.Load(Path.Combine(FloraDir(), "NotesWindow.xaml"));
         var onAirPill = notesDoc.Descendants(Wpf + "Border")
             .Single(e => (string?)e.Attribute(Xaml + "Name") == "OnAirPill");
@@ -255,16 +270,16 @@ public sealed class Wave3WinThemeDialogsTests
         var bars = onAirPill.Descendants(Wpf + "StackPanel")
             .Single(e => (string?)e.Attribute(Xaml + "Name") == "LiveActivityBars");
         Assert.Equal("Collapsed", (string?)bars.Attribute("Visibility"));
-        Assert.Single(bars.Elements(Wpf + "Border").Where(e => (string?)e.Attribute(Xaml + "Name") == "LiveBar1"));
-        Assert.Single(bars.Elements(Wpf + "Border").Where(e => (string?)e.Attribute(Xaml + "Name") == "LiveBar2"));
-        Assert.Single(bars.Elements(Wpf + "Border").Where(e => (string?)e.Attribute(Xaml + "Name") == "LiveBar3"));
+        Assert.Single(bars.Elements(Wpf + "Border").Where(e => (string?)e.Attribute(Xaml + "Name") == "PcLevelBar"));
+        Assert.Single(bars.Elements(Wpf + "Border").Where(e => (string?)e.Attribute(Xaml + "Name") == "MicLevelBar"));
 
-        // NotesWindow.xaml.cs: event-driven activity pulse with one-shot decay and full lifecycle cleanup.
+        // NotesWindow.xaml.cs: 16fps UI polling of lock-free CurrentAudioLevels and full lifecycle cleanup.
         var notesCs = Read("NotesWindow.xaml.cs");
-        Assert.Contains("activityDecayTimer", notesCs);
-        Assert.Contains("activityDecayTimer.Stop();", notesCs);
-        Assert.Contains("PulseLiveActivity();", notesCs);
-        Assert.Contains("SetLiveActivityIdle();", notesCs);
+        Assert.Contains("rmsPollTimer", notesCs);
+        Assert.Contains("rmsPollTimer.Stop();", notesCs);
+        Assert.Contains("PollAudioLevels();", notesCs);
+        Assert.Contains("UpdateRmsMeterBars();", notesCs);
         Assert.Contains("ResetLiveActivity(showBars: false);", notesCs);
+        Assert.Contains("CurrentAudioLevels", notesCs);
     }
 }

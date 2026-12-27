@@ -23,7 +23,7 @@ public sealed class TodoCenterWindow : Window
     private static Brush DoneBg => Theme.FieldBg;
     private static Brush ConfirmedBg => Theme.OnAirSoft;
     private static Brush ConfirmedBorder => Theme.OnAirBorder;
-    private static Brush ConfirmedInk => Theme.OnAir;
+    private static Brush ConfirmedInk => Theme.OnAirText;
     private static Brush NoteBg => Theme.SurfaceAlt;
 
     private readonly AppModel model;
@@ -112,7 +112,7 @@ public sealed class TodoCenterWindow : Window
         {
             Width = 36,
             Height = 36,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Background = Theme.PrimarySoft,
@@ -371,7 +371,7 @@ public sealed class TodoCenterWindow : Window
                 Background = Theme.Surface,
                 BorderBrush = BorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(24, 38, 24, 38),
                 Margin = new Thickness(0, 12, 0, 0),
                 Child = new StackPanel
@@ -660,7 +660,7 @@ public sealed class TodoCenterWindow : Window
         Background = bg,
         BorderBrush = border ?? Brushes.Transparent,
         BorderThickness = new Thickness(border == null ? 0 : 1),
-        CornerRadius = new CornerRadius(7),
+        CornerRadius = new CornerRadius(8),
         Padding = new Thickness(7, 2, 7, 2),
         Margin = new Thickness(0, 0, 6, 3),
         Child = new TextBlock { Text = text, FontSize = 11, Foreground = fg, FontWeight = FontWeights.Medium },

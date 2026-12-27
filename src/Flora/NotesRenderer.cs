@@ -114,7 +114,7 @@ public static class NotesRenderer
             Background = k.Soft,
             BorderBrush = k.Accent,
             BorderThickness = new Thickness(3, 0, 0, 0),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             Padding = k.Cards ? new Thickness(18, 14, 18, 14) : new Thickness(12, 10, 12, 10),
             Margin = new Thickness(0, 0, 0, k.Cards ? 14 : 16),
             Child = inner,
@@ -194,7 +194,7 @@ public static class NotesRenderer
         }
         return new Border
         {
-            Background = k.ChipBack, CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 9, 12, 10),
+            Background = k.ChipBack, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 10),
             Margin = new Thickness(0, 10, 0, 0), Child = box,
         };
     }
@@ -212,7 +212,7 @@ public static class NotesRenderer
             root.Children.Add(new Border
             {
                 Background = Theme.Surface, BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(18, 14, 18, 16), Margin = new Thickness(0, 0, 0, 12), Child = inner,
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(18, 14, 18, 16), Margin = new Thickness(0, 0, 0, 12), Child = inner,
             });
         else
         {
@@ -231,7 +231,7 @@ public static class NotesRenderer
         if (mark is FrameworkElement fe)
         {
             fe.VerticalAlignment = VerticalAlignment.Top;
-            fe.Margin = new Thickness(0, (k.Size * 1.6 - fe.Height) / 2, 0, 0);
+            fe.Margin = new Thickness(0, (k.Size * 1.65 - fe.Height) / 2, 0, 0);
         }
         g.Children.Add(mark);
         UIElement body = Para(k, text, k.Size, k.Ink);
@@ -241,7 +241,7 @@ public static class NotesRenderer
         {
             var meta = new WrapPanel { Margin = new Thickness(0, 3, 0, 1) };
             if (owner != null) meta.Children.Add(Tag(k, owner, OwnerBrush(owner, k)));
-            if (due != null) meta.Children.Add(Tag(k, L.T("截止 ") + due, Theme.Warn));
+            if (due != null) meta.Children.Add(Tag(k, L.T("截止 ") + due, Theme.WarnText));
             var stack = new StackPanel();
             stack.Children.Add(body);
             stack.Children.Add(meta);
@@ -254,8 +254,9 @@ public static class NotesRenderer
             FrameworkElement when = k.CanReplay(time) ? TimeButton(k, time) : UiText.Bind(new TextBlock
             {
                 Text = k.At(time), FontSize = 11, Foreground = k.Faint, ToolTip = L.T("会上提到的时间"),
-                Margin = new Thickness(12, (k.Size * 1.6 - 14) / 2, 0, 0), VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(12, (k.Size * 1.65 - 14) / 2, 0, 0), VerticalAlignment = VerticalAlignment.Top,
             }, ("ToolTip", () => L.T("会上提到的时间")));
+            if (when is TextBlock whenTb) Typography.SetNumeralAlignment(whenTb, FontNumeralAlignment.Tabular);
             Grid.SetColumn(when, 2);
             g.Children.Add(when);
         }
@@ -271,6 +272,7 @@ public static class NotesRenderer
             Content = TranscriptExport.Clock(seconds), Padding = new Thickness(5, 2, 5, 2),
             VerticalAlignment = VerticalAlignment.Top,
         };
+        Typography.SetNumeralAlignment(button, FontNumeralAlignment.Tabular);
         UiText.Set(button, "ToolTip", () => L.T("定位逐字稿并回听"));
         button.Click += (_, _) => k.Replay?.Invoke(seconds);
         return button;
@@ -295,7 +297,7 @@ public static class NotesRenderer
         }
         return new Border
         {
-            Background = k.ChipBack, CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6, 10, 6),
+            Background = k.ChipBack, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6, 10, 6),
             Margin = new Thickness(0, 0, 8, 8), Child = child,
         };
     }
@@ -311,13 +313,13 @@ public static class NotesRenderer
     private static TextBlock Para(Look k, string text, double size, Brush brush, double top = 0) => new()
     {
         Text = text, FontSize = size, Foreground = brush, TextWrapping = TextWrapping.Wrap,
-        LineHeight = Math.Round(size * 1.6), LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+        LineHeight = Math.Round(size * 1.65), LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
         Margin = new Thickness(0, top, 0, 0),
     };
 
     private static Border Chip(Look k, string text, Brush fore, Brush back, bool small = false) => new()
     {
-        Background = back, CornerRadius = new CornerRadius(10), Padding = small ? new Thickness(7, 0, 7, 1) : new Thickness(9, 2, 9, 2),
+        Background = back, CornerRadius = new CornerRadius(999), Padding = small ? new Thickness(7, 0, 7, 1) : new Thickness(9, 2, 9, 2),
         Margin = small ? new Thickness(0) : new Thickness(0, 0, 6, 0),
         Child = new TextBlock { Text = text, FontSize = small ? 11 : 12, Foreground = fore, FontWeight = FontWeights.SemiBold },
     };
@@ -325,12 +327,9 @@ public static class NotesRenderer
     /// A small tag in its own colour on a faint wash of it: an item's owner or deadline.
     private static Border Tag(Look k, string text, Brush fore)
     {
-        var c = fore is SolidColorBrush sc ? sc.Color : Colors.Gray;
-        var wash = new SolidColorBrush(Color.FromArgb(Theme.IsDark ? (byte)0x2E : (byte)0x1F, c.R, c.G, c.B));
-        wash.Freeze();
         return new Border
         {
-            Background = wash, CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(0, 0, 6, 0),
+            Background = Theme.Wash(fore), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(0, 0, 6, 0),
             Child = new TextBlock { Text = text, FontSize = 11.5, Foreground = fore, FontWeight = FontWeights.SemiBold },
         };
     }
@@ -343,10 +342,10 @@ public static class NotesRenderer
     private static FrameworkElement Check(Look k)
     {
         var g = new Grid { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Left };
-        g.Children.Add(new Ellipse { Fill = Theme.OnAir });
+        g.Children.Add(new Ellipse { Fill = Theme.OnAirBtnBg });
         g.Children.Add(new Path
         {
-            Data = Geometry.Parse("M 4.5 8.2 L 7 10.6 L 11.6 5.6"), Stroke = Brushes.White, StrokeThickness = 1.7,
+            Data = Geometry.Parse("M 4.5 8.2 L 7 10.6 L 11.6 5.6"), Stroke = Theme.OnPrimaryText, StrokeThickness = 1.5,
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
         });
         return g;
@@ -356,10 +355,10 @@ public static class NotesRenderer
     private static FrameworkElement Warn(Look k)
     {
         var g = new Grid { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Left };
-        g.Children.Add(new Ellipse { Fill = Theme.Warn });
+        g.Children.Add(new Ellipse { Fill = Theme.WarnText });
         g.Children.Add(new TextBlock
         {
-            Text = "!", Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.Bold,
+            Text = "!", Foreground = Theme.Surface, FontSize = 11, FontWeight = FontWeights.Bold,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0),
         });
         return g;
@@ -378,13 +377,6 @@ public static class NotesRenderer
         if (m.Success) return Theme.Speaker(int.Parse(m.Groups[1].Value));
         foreach (var (number, name) in k.Names)
             if (name.Length > 0 && name == owner) return Theme.Speaker(number);
-        return owner is "你" or "我" ? Theme.OnAir : k.Accent;
-    }
-
-    private static Brush Frozen(byte r, byte g, byte b)
-    {
-        var x = new SolidColorBrush(Color.FromRgb(r, g, b));
-        x.Freeze();
-        return x;
+        return owner is "你" or "我" ? Theme.OnAirText : k.Accent;
     }
 }

@@ -84,7 +84,7 @@ public sealed class TemplateWindow : Window
         titles.Children.Add(nameText);
         titles.Children.Add(nameBox);
         var chips = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-        chips.Children.Add(new Border { Background = Palette.PrimarySoft, CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1), Margin = new Thickness(0, 0, 8, 0), Child = categoryText });
+        chips.Children.Add(new Border { Background = Palette.PrimarySoft, CornerRadius = new CornerRadius(999), Padding = new Thickness(8, 1), Margin = new Thickness(0, 0, 8, 0), Child = categoryText });
         chips.Children.Add(savedText);
         titles.Children.Add(chips);
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 12), Children = { actions, titles } };
@@ -150,7 +150,7 @@ public sealed class TemplateWindow : Window
         });
         var row = new Border
         {
-            Background = selected ? Palette.PrimarySoft : Brushes.Transparent, CornerRadius = new CornerRadius(5),
+            Background = selected ? Palette.PrimarySoft : Brushes.Transparent, CornerRadius = new CornerRadius(4),
             Padding = new Thickness(10, 7), Margin = new Thickness(0, 1, 6, 1), Cursor = new Cursor(StandardCursorType.Hand), Child = body,
         };
         row.PointerEntered += (_, _) => { if (t.Id != current.Id) row.Background = Palette.Ground; };
@@ -288,7 +288,7 @@ public sealed class TemplateWindow : Window
         }
         return new Border
         {
-            Background = Palette.FieldBg, CornerRadius = new CornerRadius(6),
+            Background = Palette.FieldBg, CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 10, 12, 12), Margin = new Thickness(0, 8, 0, 0), Child = box,
         };
     }

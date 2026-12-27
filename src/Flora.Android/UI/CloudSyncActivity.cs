@@ -206,8 +206,8 @@ public sealed class CloudSyncActivity : AppCompatActivity
             b.SetMinWidth(0);
             b.SetMinimumWidth(0);
             b.SetPadding(Dp(6), 0, Dp(6), 0);
-            b.BackgroundTintList = ColorStateList.ValueOf(new Color(primary ? ColorPrimary : ColorPrimarySoft));
-            b.SetTextColor(primary ? Color.White : new Color(ColorPrimary));
+            b.BackgroundTintList = ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, primary ? Resource.Color.flora_primary_btn_bg : Resource.Color.flora_primary_soft));
+            b.SetTextColor(AndroidTheme.ArgbColorOf(this, primary ? Resource.Color.flora_on_primary : Resource.Color.flora_primary));
             b.Click += onClick;
             return b;
         }
@@ -351,8 +351,8 @@ public sealed class CloudSyncActivity : AppCompatActivity
             LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f),
         };
         saveBtn.CornerRadius = Dp(10);
-        saveBtn.BackgroundTintList = ColorStateList.ValueOf(new Color(ColorPrimary));
-        saveBtn.SetTextColor(Color.White);
+        saveBtn.BackgroundTintList = ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_primary_btn_bg));
+        saveBtn.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
         saveBtn.Click += async (_, _) => await OnSaveAndTestAsync();
         btnRow.AddView(saveBtn);
         c2.AddView(btnRow);

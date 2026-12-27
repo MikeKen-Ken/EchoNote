@@ -76,6 +76,7 @@ public partial class RecordsWindow : Window
         HookAudioSlider();
         L.Changed += Refresh;
         Palette.ThemeChanged += OnThemeChanged;
+        ReadingScale.Instance.PropertyChanged += OnReadingScaleChanged;
         void StoreChanged() => Dispatcher.UIThread.Post(RequestList);
         void StateChanged() => Dispatcher.UIThread.Post(() => { Refresh(); RefreshSelectedDetails(); });
         void GlossaryChanged() => Dispatcher.UIThread.Post(() => { glossaryRevision++; RefreshSelectedDetails(); });
@@ -95,6 +96,7 @@ public partial class RecordsWindow : Window
             ClearThumbCache();
             L.Changed -= Refresh;
             Palette.ThemeChanged -= OnThemeChanged;
+            ReadingScale.Instance.PropertyChanged -= OnReadingScaleChanged;
             model.Store.Changed -= StoreChanged;
             model.StateChanged -= StateChanged;
             model.NotesChanged -= OnNotesChanged;
@@ -106,6 +108,9 @@ public partial class RecordsWindow : Window
         };
         Refresh();
     }
+
+    private void OnReadingScaleChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => { if (!isClosed && selected != null) ShowDetail(selected, keepTab: true); });
 
     private void OnThemeChanged() => Dispatcher.UIThread.Post(() =>
     {
@@ -300,7 +305,7 @@ public partial class RecordsWindow : Window
         var names = SpeakerLabels.Names(s);
         var builtIn = model.TemplateFor(s).BuiltIn;
         var notesRevision = model.Store.GetNotesRevision(s.Id);
-        var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode,
+        var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode, ReadingScale.BodyFontSize,
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
             notesRevision, s.Notes?.IsEmpty ?? true, s.Notes?.UpdatedAt?.Ticks ?? 0L);
         if (key != notesKey || NotesHost.Content == null)
@@ -316,7 +321,7 @@ public partial class RecordsWindow : Window
     {
         if (s.Notes is { IsEmpty: false } n)
         {
-            var rendered = TextHighlight.MakeSelectable(NotesRenderer.Build(n, s.StartedAt, 14, cards: true, names: names, localizeHeadings: builtIn,
+            var rendered = TextHighlight.MakeSelectable(NotesRenderer.Build(n, s.StartedAt, ReadingScale.BodyFontSize, cards: true, names: names, localizeHeadings: builtIn,
                 termExtra: LearnButton, displayMode: displayMode));
             if (!generating && string.IsNullOrEmpty(notesErr)) return rendered;
             return new StackPanel { Children = { NotesStatusBanner(generating, notesErr), rendered } };
@@ -353,7 +358,7 @@ public partial class RecordsWindow : Window
             return new Border
             {
                 Background = Palette.PrimarySoft, BorderBrush = Palette.PrimarySoftBorder, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 12), Child = stack,
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 12), Child = stack,
             };
         }
         stack.Children.Add(new TextBlock { Text = L.T("纪要生成未完成"), FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Palette.WarnText });
@@ -372,7 +377,7 @@ public partial class RecordsWindow : Window
         return new Border
         {
             Background = Palette.DangerBg, BorderBrush = Palette.DangerBorder, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 12), Child = stack,
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 12), Child = stack,
         };
     }
 
@@ -960,7 +965,7 @@ public partial class RecordsWindow : Window
             }
             var image = new Border
             {
-                Height = 104, CornerRadius = new CornerRadius(7), ClipToBounds = true, Background = Brushes.Black, Cursor = new Cursor(StandardCursorType.Hand),
+                Height = 104, CornerRadius = new CornerRadius(8), ClipToBounds = true, Background = Palette.SurfaceAlt, Cursor = new Cursor(StandardCursorType.Hand),
                 Child = imgControl,
             };
             ToolTip.SetTip(image, L.T("点击查看大图"));
@@ -1002,7 +1007,7 @@ public partial class RecordsWindow : Window
             SnapshotsStrip.Children.Add(new Border
             {
                 Width = 204, Background = Palette.FieldBg, BorderBrush = Palette.Line, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Child = stack,
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Child = stack,
             });
         }
 
@@ -1041,15 +1046,8 @@ public partial class RecordsWindow : Window
 
     private static string? GetThumbCacheKey(string imgPath)
     {
-        try
-        {
-            var info = new FileInfo(imgPath);
-            return info.Exists ? $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return null;
-        }
+        try { var info = new FileInfo(imgPath); return info.Exists ? $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     private bool TryGetCachedThumb(string key, out Bitmap bitmap)
@@ -1094,8 +1092,7 @@ public partial class RecordsWindow : Window
 
     private void ClearThumbCache()
     {
-        foreach (var entry in thumbCache.Values)
-            entry.Bitmap.Dispose();
+        foreach (var entry in thumbCache.Values) entry.Bitmap.Dispose();
         thumbCache.Clear();
         thumbCacheOrder.Clear();
     }
@@ -1109,7 +1106,7 @@ public partial class RecordsWindow : Window
         var dock = new DockPanel();
         if (!string.IsNullOrWhiteSpace(caption))
         {
-            var bar = new Border { Background = Palette.Solid(0x1F, 0x22, 0x33), Padding = new Thickness(18, 12), Child = new SelectableTextBlock { Text = caption, Foreground = Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap } };
+            var bar = new Border { Background = Palette.SnapshotCaptionBg, Padding = new Thickness(18, 12), Child = new SelectableTextBlock { Text = caption, Foreground = Palette.OnPrimaryText, FontSize = 13, TextWrapping = TextWrapping.Wrap } };
             DockPanel.SetDock(bar, Dock.Bottom);
             dock.Children.Add(bar);
         }
@@ -1118,7 +1115,7 @@ public partial class RecordsWindow : Window
         var win = new Window
         {
             Title = $"{L.T("会议截图")} · {clock}", Width = Math.Min(1100, screen.Width * 0.85), Height = Math.Min(760, screen.Height * 0.85),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Palette.Solid(0x16, 0x18, 0x22), Content = dock, Icon = Icons.Window(),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Palette.SnapshotBackdrop, Content = dock, Icon = Icons.Window(),
         };
         win.Closed += (_, _) => full.Dispose();
         win.KeyDown += (_, e) => { if (e.Key == Key.Escape) win.Close(); };
@@ -1187,7 +1184,7 @@ public partial class RecordsWindow : Window
             return;
         }
         var playing = audioPlayer.IsPlaying;
-        AudioPlayBtn.Content = playing ? "❚❚" : "▶";
+        AudioPlayBtn.Content = Glyphs.Icon(playing ? Glyphs.Pause : Glyphs.Play, 11, 1.5);
         var pos = audioPlayer.PositionSeconds;
         var dur = Math.Max(0.1, audioPlayer.DurationSeconds);
         if (!draggingAudioSlider)

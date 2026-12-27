@@ -47,19 +47,11 @@ public sealed class VoiceLibraryWindow : Window
         {
             Width = 36,
             Height = 36,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Background = Theme.PrimarySoft,
-            Child = new TextBlock
-            {
-                Text = "\uE720",
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 16,
-                Foreground = Theme.Primary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Child = FloraIcons.Icon(FloraIcons.Mic, 16, Theme.Primary),
         };
         DockPanel.SetDock(badge, Dock.Left);
         headDock.Children.Add(badge);
@@ -147,7 +139,7 @@ public sealed class VoiceLibraryWindow : Window
                 Background = Theme.Surface,
                 BorderBrush = BorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(22, 30, 22, 30),
                 Margin = new Thickness(0, 8, 0, 0),
                 Child = new StackPanel
@@ -202,14 +194,14 @@ public sealed class VoiceLibraryWindow : Window
             {
                 Width = 34,
                 Height = 34,
-                CornerRadius = new CornerRadius(17),
+                CornerRadius = new CornerRadius(999),
                 Background = color,
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
                     Text = initial,
-                    Foreground = Brushes.White,
+                    Foreground = Theme.SpeakerBadgeForeground,
                     FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center,

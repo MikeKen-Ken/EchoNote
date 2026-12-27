@@ -43,7 +43,7 @@ public sealed class ScratchpadWindow : Window
         var pill = new Border
         {
             Background = starred.Count > 0 ? StarBg : Palette.Ground, BorderBrush = starred.Count > 0 ? StarBorder : BorderSubtle,
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 4),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4),
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
             Child = new TextBlock
             {
@@ -54,7 +54,7 @@ public sealed class ScratchpadWindow : Window
         DockPanel.SetDock(pill, Dock.Right);
         var badge = new Border
         {
-            Width = 32, Height = 32, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center,
+            Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center,
             Background = Palette.PrimarySoft,
             Child = new ContentControl { Foreground = Palette.Primary, Content = Glyphs.Icon(Glyphs.Pencil, 15), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
@@ -79,7 +79,7 @@ public sealed class ScratchpadWindow : Window
         var editorCard = new Border
         {
             Background = Palette.Surface, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1.2), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12),
-            BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 2, Blur = 12, Color = Color.FromArgb(0x14, 0x00, 0x00, 0x00) }),
+            BoxShadow = Palette.CreateCardShadow(12, 2, 0x14),
             Child = editor,
         };
         editor.GotFocus += (_, _) => editorCard.BorderBrush = Palette.Primary;
@@ -139,7 +139,7 @@ public sealed class ScratchpadWindow : Window
         {
             var star = new Border
             {
-                Background = StarBg, BorderBrush = StarBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+                Background = StarBg, BorderBrush = StarBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(11, 8), Margin = new Thickness(0, 10, 0, 0),
                 Child = new TextBlock
                 {

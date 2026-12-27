@@ -21,7 +21,7 @@
         </Style>
     </UserControl.Resources>
     <Grid>
-    <Border Background="{DynamicResource Night}" CornerRadius="10" BorderBrush="{DynamicResource NightBorder}" BorderThickness="1">
+    <Border Background="{DynamicResource Night}" CornerRadius="12" BorderBrush="{DynamicResource NightBorder}" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -40,20 +40,20 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel x:Name="HeaderLeft" Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True">
-                    <Border x:Name="OnAirPill" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="8,2">
+                    <Border x:Name="OnAirPill" Background="{DynamicResource NightPill}" CornerRadius="999" Padding="8,2">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse x:Name="LiveDot" Width="7" Height="7" Fill="{DynamicResource Danger}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <StackPanel x:Name="LiveActivityBars" Orientation="Horizontal" VerticalAlignment="Center" Height="11" Margin="0,0,6,0" Visibility="Collapsed">
-                                <Border x:Name="LiveBar1" Width="2" Height="3" CornerRadius="1" Background="{DynamicResource NightMuted}" VerticalAlignment="Bottom" Margin="0,0,1.5,0"/>
-                                <Border x:Name="LiveBar2" Width="2" Height="4" CornerRadius="1" Background="{DynamicResource NightMuted}" VerticalAlignment="Bottom" Margin="0,0,1.5,0"/>
-                                <Border x:Name="LiveBar3" Width="2" Height="3" CornerRadius="1" Background="{DynamicResource NightMuted}" VerticalAlignment="Bottom"/>
+                                <Border x:Name="PcLevelBar" Width="3" Height="2" CornerRadius="999" Background="{DynamicResource Primary}" VerticalAlignment="Bottom" Margin="0,0,2,0"/>
+                                <Border x:Name="MicLevelBar" Width="3" Height="2" CornerRadius="999" Background="{DynamicResource OnAir}" VerticalAlignment="Bottom"/>
                             </StackPanel>
                             <TextBlock x:Name="StateText" Text="{local:Loc Key='收听中'}" Foreground="{DynamicResource NightText}" FontSize="12"/>
                         </StackPanel>
                     </Border>
-                    <TextBlock x:Name="ClockText" Text="00:00" Foreground="{DynamicResource NightMuted}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ClockText" Text="00:00" Foreground="{DynamicResource NightMuted}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"
+                               Typography.NumeralAlignment="Tabular"/>
                     <!-- An eye with a slash, and the words while there is room for them. -->
-                    <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0" Visibility="Collapsed"
+                    <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="999" Padding="7,2" Margin="8,0,0,0" Visibility="Collapsed"
                             MouseLeftButtonUp="Shared_Click"
                             ToolTip="{local:Loc Key='截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）'}" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
@@ -108,7 +108,7 @@
             </Grid>
 
             <!-- The meeting looks over -->
-            <Border x:Name="EndBanner" Grid.Row="1" Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="6" Margin="12,0,12,10" Padding="12,9" Visibility="Collapsed">
+            <Border x:Name="EndBanner" Grid.Row="1" Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="8" Margin="12,0,12,10" Padding="12,9" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock x:Name="EndText" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource WarnText}"/>
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -144,10 +144,13 @@
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="12,0,6,4">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <ToggleButton x:Name="LiveStarFilterToggle" Content="★" Width="26" Height="22" Padding="0" Margin="0,0,4,0"
-                                              Cursor="Hand" FontSize="12" ToolTip="{local:Loc Key='点击筛选所有已标星的逐字稿'}"
+                                <ToggleButton x:Name="LiveStarFilterToggle" Width="26" Height="22" Padding="0" Margin="0,0,4,0"
+                                              Cursor="Hand" ToolTip="{local:Loc Key='点击筛选所有已标星的逐字稿'}"
                                               AutomationProperties.Name="{local:Loc Key='仅看标星'}"
                                               Checked="LiveFilter_Changed" Unchecked="LiveFilter_Changed">
+                                    <Path Width="12" Height="12" Stretch="Uniform" Data="{x:Static local:FloraIcons.StarGeometry}"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                          StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                                     <ToggleButton.Style>
                                         <Style TargetType="ToggleButton">
                                             <Setter Property="Foreground" Value="{DynamicResource NightMuted}"/>
@@ -172,9 +175,13 @@
                                         </Style>
                                     </ToggleButton.Style>
                                 </ToggleButton>
-                                <Button x:Name="LiveSearchToggleBtn" Content="⌕" Width="26" Height="22" Padding="0" Margin="0,0,4,0"
-                                        Style="{StaticResource NightBtn}" FontSize="12.5" Click="LiveSearchToggle_Click"
-                                        ToolTip="{local:Loc Key='会内搜索 (Ctrl+F)'}" AutomationProperties.Name="{local:Loc Key='会内搜索'}"/>
+                                <Button x:Name="LiveSearchToggleBtn" Width="26" Height="22" Padding="0" Margin="0,0,4,0"
+                                        Style="{StaticResource NightBtn}" Click="LiveSearchToggle_Click"
+                                        ToolTip="{local:Loc Key='会内搜索 (Ctrl+F)'}" AutomationProperties.Name="{local:Loc Key='会内搜索'}">
+                                    <Path Width="12" Height="12" Stretch="Uniform" Data="{x:Static local:FloraIcons.SearchGeometry}"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                </Button>
                                 <Button x:Name="FollowLatest" Content="{local:Loc Key='回到最新'}" Visibility="Collapsed"
                                         Style="{StaticResource NightBtn}" Padding="7,2" FontSize="12" Click="FollowLatest_Click"/>
                             </StackPanel>
@@ -182,7 +189,7 @@
                         </DockPanel>
                         <Border x:Name="LiveSearchBar" DockPanel.Dock="Top" Visibility="Collapsed"
                                 Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource NightBorder}" BorderThickness="1"
-                                CornerRadius="6" Padding="6,4" Margin="12,0,12,4">
+                                CornerRadius="8" Padding="6,4" Margin="12,0,12,4">
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="×" Style="{StaticResource NightBtn}" Padding="6,1" Margin="4,0,0,0"
                                         Click="LiveSearchClose_Click" ToolTip="{local:Loc Key='关闭会内搜索 (Esc)'}" AutomationProperties.Name="{local:Loc Key='关闭会内搜索'}"/>
@@ -190,12 +197,20 @@
                                          TextChanged="LiveFilter_Changed" AutomationProperties.Name="{local:Loc Key='在本场逐字稿与纪要中搜索…'}"/>
                             </DockPanel>
                         </Border>
-                        <Border x:Name="LivePanel" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="12,4,12,4"
-                                LayoutTransform="{StaticResource ReadingTransform}">
+                        <Border x:Name="LivePanel" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="12,4,12,4" MaxWidth="740" HorizontalAlignment="Stretch">
                             <StackPanel>
-                                <TextBlock x:Name="LiveWho" Foreground="{DynamicResource NightMuted}" FontSize="11"/>
-                                <TextBlock x:Name="LiveDst" Foreground="{DynamicResource NightText}" FontSize="15" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                                <TextBlock x:Name="LiveSrc" Foreground="{DynamicResource NightFaint}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LiveWho" Foreground="{DynamicResource NightMuted}" FontSize="11" VerticalAlignment="Center"/>
+                                    <Border x:Name="LiveCursor" Width="2" Height="12" CornerRadius="999" Background="{DynamicResource Primary}" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="LiveDst" Foreground="{DynamicResource NightText}"
+                                           FontSize="{Binding BodyFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                           LineHeight="{Binding BodyLineHeight, Source={x:Static local:ReadingScale.Instance}}"
+                                           LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <TextBlock x:Name="LiveSrc" Foreground="{DynamicResource NightFaint}"
+                                           FontSize="{Binding SecondaryFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                           LineHeight="{Binding SecondaryLineHeight, Source={x:Static local:ReadingScale.Instance}}"
+                                           LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Border>
                         <Grid>
@@ -215,7 +230,7 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid x:Name="lineRow" Margin="0,0,0,14" LayoutTransform="{StaticResource ReadingTransform}">
+                                        <Grid x:Name="lineRow" Margin="0,0,0,14" MaxWidth="740">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="3"/>
                                                 <ColumnDefinition Width="*"/>
@@ -224,20 +239,31 @@
                                             <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                                 <StackPanel Orientation="Horizontal">
                                                     <!-- Click the speaker to reassign this line or rename them for the whole meeting. -->
-                                                    <Border x:Name="whoChip" CornerRadius="4" Padding="4,0,4,1" Margin="-4,0,0,0" Background="Transparent"
+                                                    <Border x:Name="whoChip" CornerRadius="4" Padding="4,1,4,1" Margin="-4,-1,0,0" Background="Transparent"
                                                             Cursor="Hand" ToolTip="{local:Loc Key='点击修正这句的发言人或改名'}" MouseLeftButtonUp="Who_Click">
                                                         <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="11" FontWeight="SemiBold"/>
-                                                            <TextBlock x:Name="pen" Text="✎" Foreground="{Binding WhoBrush}" FontSize="10" Margin="4,0,0,0" Opacity="0"/>
+                                                            <Border Width="18" Height="18" CornerRadius="999" Background="{Binding WhoBrush}" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding WhoBadge}" Foreground="{Binding WhoBadgeForeground}" FontSize="10" FontWeight="SemiBold"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding Who}" Foreground="{Binding WhoBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                            <TextBlock x:Name="pen" Text="✎" Foreground="{Binding WhoBrush}" FontSize="10" Margin="4,0,0,0" Opacity="0" VerticalAlignment="Center"/>
                                                         </StackPanel>
                                                     </Border>
-                                                    <TextBlock Text="{Binding Time}" Foreground="{DynamicResource NightFaint}" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding Time}" Foreground="{DynamicResource NightFaint}" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"
+                                                               Typography.NumeralAlignment="Tabular"/>
                                                     <TextBlock Text="{Binding StarGlyph}" Foreground="{Binding StarBrushNight}" Opacity="{Binding StarOpacity}"
                                                                FontSize="12" Margin="8,0,0,0" Cursor="Hand" VerticalAlignment="Center"
                                                                ToolTip="{local:Loc Key='标星重点（AI 整理纪要时优先纳入）'}" MouseLeftButtonUp="Star_Click"/>
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding Dst}" Visibility="{Binding DstVisibility}" FontSize="15" Foreground="{DynamicResource InkStrong}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                                                <TextBlock Text="{Binding Src}" Foreground="{DynamicResource NightMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                <TextBlock Text="{Binding Dst}" Visibility="{Binding DstVisibility}"
+                                                           FontSize="{Binding BodyFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                                           LineHeight="{Binding BodyLineHeight, Source={x:Static local:ReadingScale.Instance}}"
+                                                           LineStackingStrategy="BlockLineHeight" Foreground="{DynamicResource InkStrong}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                <TextBlock Text="{Binding Src}" Foreground="{DynamicResource NightMuted}"
+                                                           FontSize="{Binding SecondaryFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                                           LineHeight="{Binding SecondaryLineHeight, Source={x:Static local:ReadingScale.Instance}}"
+                                                           LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </Grid>
                                         <DataTemplate.Triggers>
@@ -260,9 +286,14 @@
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Text="{local:Loc Key='纪要'}" Foreground="{DynamicResource NightMuted}" FontWeight="SemiBold" Margin="12,0,0,4"/>
                 <ScrollViewer x:Name="NotesScroll" VerticalScrollBarVisibility="Auto" Padding="14,4,14,4">
-                    <StackPanel LayoutTransform="{StaticResource ReadingTransform}">
+                    <StackPanel MaxWidth="740">
                         <local:CoachHistoryView x:Name="FocusHistory"/>
                         <local:SpeakerTimelineView x:Name="SpeechTimeline"/>
+                        <StackPanel x:Name="NotesShimmer" Visibility="Collapsed" Margin="0,10,0,8">
+                            <Border Height="14" CornerRadius="4" Background="{DynamicResource NightRaised}" HorizontalAlignment="Stretch" Margin="0,0,0,8"/>
+                            <Border Height="12" CornerRadius="4" Background="{DynamicResource NightRaised}" Width="240" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                            <Border Height="12" CornerRadius="4" Background="{DynamicResource NightRaised}" Width="180" HorizontalAlignment="Left"/>
+                        </StackPanel>
                         <ContentControl x:Name="NotesHost"/>
                     </StackPanel>
                 </ScrollViewer>
@@ -295,6 +326,11 @@
                         <StackPanel Margin="0,0,5,8">
                             <TextBlock x:Name="CoachStatus" FontSize="13" Foreground="{DynamicResource NightMuted}"
                                        TextWrapping="Wrap" Margin="0,2,0,6" AutomationProperties.LiveSetting="Polite"/>
+                            <StackPanel x:Name="CoachShimmer" Visibility="Collapsed" Margin="0,4,0,8">
+                                <Border Height="14" CornerRadius="4" Background="{DynamicResource NightRaised}" HorizontalAlignment="Stretch" Margin="0,0,0,8"/>
+                                <Border Height="12" CornerRadius="4" Background="{DynamicResource NightRaised}" Width="210" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                                <Border Height="12" CornerRadius="4" Background="{DynamicResource NightRaised}" Width="150" HorizontalAlignment="Left"/>
+                            </StackPanel>
                             <StackPanel x:Name="CoachConsent" Margin="0,6,0,0">
                                 <TextBlock x:Name="CoachNotice" Text="{local:Loc Key='下方 AI 服务会收到本场上次重点和未总结的逐字稿，含续录前的发言。建议答复会用最近的原话。切换页面后仍会发送，长会可能分次计费。'}"
                                            Style="{StaticResource CoachBody}"/>
@@ -316,13 +352,15 @@
                                 </CheckBox>
                             </StackPanel>
                             <Border x:Name="CoachHeadline" Background="{DynamicResource PrimarySoft}" BorderBrush="{DynamicResource PrimarySoftBorder}"
-                                    BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,8" Visibility="Collapsed">
-                                <TextBlock x:Name="CoachFocus" Style="{StaticResource CoachBody}" FontSize="16" LineHeight="25"
-                                           FontWeight="SemiBold" LayoutTransform="{StaticResource ReadingTransform}"/>
+                                    BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,8" Visibility="Collapsed">
+                                <TextBlock x:Name="CoachFocus" Style="{StaticResource CoachBody}"
+                                           FontSize="{Binding BodyFontSize, Source={x:Static local:ReadingScale.Instance}}"
+                                           LineHeight="{Binding BodyLineHeight, Source={x:Static local:ReadingScale.Instance}}"
+                                           FontWeight="SemiBold"/>
                             </Border>
                             <local:CoachEntryActions x:Name="CurrentActions" Margin="0,0,0,6"/>
                             <TextBlock x:Name="BackgroundActive" Visibility="Collapsed" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,8"/>
-                            <Border x:Name="PromisePanel" Background="{DynamicResource WarnBg}" Padding="10" CornerRadius="6" Margin="0,0,0,10" Visibility="Collapsed">
+                            <Border x:Name="PromisePanel" Background="{DynamicResource WarnBg}" Padding="10" CornerRadius="8" Margin="0,0,0,10" Visibility="Collapsed">
                                 <StackPanel>
                                     <TextBlock x:Name="PromiseLabel" Style="{StaticResource CoachLabel}" Foreground="{DynamicResource WarnText}"/>
                                     <TextBlock x:Name="PromiseQuote" Style="{StaticResource CoachBody}"/>
@@ -334,7 +372,7 @@
                             </Border>
                             <TextBlock x:Name="CoachDisclaimer" Text="{local:Loc Key='AI 建议仅供参考，请核对原话。'}"
                                        Foreground="{DynamicResource NightMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
-                            <StackPanel x:Name="CoachResult" LayoutTransform="{StaticResource ReadingTransform}">
+                            <StackPanel x:Name="CoachResult">
                                 <StackPanel Margin="0,0,0,12">
                                     <DockPanel Margin="0,0,0,4">
                                         <Button x:Name="CopyReplyBtn" DockPanel.Dock="Right" Style="{StaticResource NightBtn}"
@@ -345,7 +383,7 @@
                                     </DockPanel>
                                     <TextBlock x:Name="CoachReply" Style="{StaticResource CoachBody}" FontSize="16" LineHeight="25" FontWeight="SemiBold"/>
                                 </StackPanel>
-                                <Border x:Name="ChangePanel" Background="{DynamicResource NightRaised}" CornerRadius="6" Padding="12,10" Margin="0,0,0,10" Visibility="Collapsed">
+                                <Border x:Name="ChangePanel" Background="{DynamicResource NightRaised}" CornerRadius="8" Padding="12,10" Margin="0,0,0,10" Visibility="Collapsed">
                                     <StackPanel>
                                         <TextBlock Text="{local:Loc Key='可能有变更 · 待确认'}" Style="{StaticResource CoachLabel}" Foreground="{DynamicResource WarnText}"/>
                                         <TextBlock x:Name="ChangeText" Style="{StaticResource CoachBody}"/>
@@ -379,7 +417,7 @@
                                         <TextBlock x:Name="CoachRisk" Style="{StaticResource CoachBody}"/>
                                     </StackPanel>
                                 </StackPanel>
-                                <Border Background="{DynamicResource NightRaised}" CornerRadius="6" Padding="12,9">
+                                <Border Background="{DynamicResource NightRaised}" CornerRadius="8" Padding="12,9">
                                     <StackPanel>
                                         <TextBlock x:Name="CoachTime" Style="{StaticResource CoachLabel}"/>
                                         <TextBlock x:Name="CoachQuote" Style="{StaticResource CoachBody}" FontSize="13"/>
@@ -394,22 +432,15 @@
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24,0,24,40">
                         <!-- A soft halo round the mic. -->
                         <Grid Width="84" Height="84" HorizontalAlignment="Center">
-                            <Ellipse>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop Color="#447C8BFF" Offset="0.55"/>
-                                        <GradientStop Color="#007C8BFF" Offset="1"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-                            <Border Width="58" Height="58" CornerRadius="29" BorderBrush="{DynamicResource PrimarySoftBorder}" BorderThickness="1" Background="{DynamicResource PrimarySoft}">
+                            <Ellipse Fill="{DynamicResource PrimarySoft}" Opacity="0.65"/>
+                            <Border Width="58" Height="58" CornerRadius="999" BorderBrush="{DynamicResource PrimarySoftBorder}" BorderThickness="1" Background="{DynamicResource PrimarySoft}">
                                 <TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="24" Foreground="{DynamicResource Primary}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                         <TextBlock Text="{local:Loc Key='准备好了就开始'}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource NightText}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
                         <TextBlock x:Name="ReadyText" FontSize="12.5" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="300" Margin="0,8,0,10" LineHeight="20"/>
-                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="10" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,10" Visibility="Collapsed">
+                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="999" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,10" Visibility="Collapsed">
                             <TextBlock x:Name="ReadyModelText" FontSize="11.5" Foreground="{DynamicResource Primary}"/>
                         </Border>
                         <StackPanel MaxWidth="340" HorizontalAlignment="Center" Margin="0,0,0,14">
@@ -429,27 +460,18 @@
                         <Button Click="Start_Click" HorizontalAlignment="Center" Cursor="Hand">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
-                                    <Border x:Name="b" CornerRadius="9" Padding="30,10">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                <GradientStop Color="#7E8BFF" Offset="0"/>
-                                                <GradientStop Color="#5A5FEA" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                        <Border.Effect>
-                                            <DropShadowEffect Color="#5A5FEA" BlurRadius="18" ShadowDepth="0" Opacity="0.45"/>
-                                        </Border.Effect>
+                                    <Border x:Name="b" CornerRadius="8" Padding="30,10" Background="{DynamicResource PrimaryBtnBg}">
                                         <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="8" Height="8" Fill="{DynamicResource Danger}" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                                            <TextBlock Text="{local:Loc Key='开始会议'}" FontSize="14.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                                            <Ellipse Width="8" Height="8" Fill="{DynamicResource OnPrimaryText}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                            <TextBlock Text="{local:Loc Key='开始会议'}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource OnPrimaryText}" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="b" Property="Opacity" Value="0.9"/>
+                                            <Setter TargetName="b" Property="Background" Value="{DynamicResource PrimaryBtnHover}"/>
                                         </Trigger>
                                         <Trigger Property="IsPressed" Value="True">
-                                            <Setter TargetName="b" Property="Opacity" Value="0.8"/>
+                                            <Setter TargetName="b" Property="Opacity" Value="0.9"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -485,7 +507,7 @@
             </WrapPanel>
             <!-- Speak-back: push-to-talk status + typed text translate-and-speak bar (Issue #15) -->
             <StackPanel x:Name="SpeakSection" Grid.Row="5" Margin="12,0,12,12" Visibility="Collapsed">
-                <Border x:Name="SpeakBar" Padding="10,7" CornerRadius="6" Background="{DynamicResource NightRaised}">
+                <Border x:Name="SpeakBar" Padding="10,7" CornerRadius="8" Background="{DynamicResource NightRaised}">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="SpeakDot" Width="7" Height="7" Fill="{DynamicResource NightMuted}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="SpeakText" FontSize="12" Foreground="{DynamicResource NightMuted}" VerticalAlignment="Center" TextWrapping="Wrap"/>

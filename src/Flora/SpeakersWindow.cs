@@ -249,9 +249,9 @@ public sealed class SpeakersWindow : Window
         view.ColumnDefinitions.Add(new ColumnDefinition());
         view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var badge = new TextBlock { Foreground = System.Windows.Media.Brushes.White,
+        var badge = new TextBlock { Foreground = Theme.SpeakerBadgeForeground,
             FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        view.Children.Add(new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15),
+        view.Children.Add(new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(999),
             HorizontalAlignment = HorizontalAlignment.Left, Child = badge });
         var label = new TextBlock { FontSize = 12, Foreground = Theme.Grey, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(label, 1);
@@ -356,7 +356,7 @@ public sealed class SpeakersWindow : Window
         if (!canPreview) return;
 
         var isPlayingThis = previewingVoice == row.Voice && previewPlayer.IsPlaying;
-        row.Preview.Content = isPlayingThis ? L.T("⏹ 停止") : L.T("▶ 试听");
+        row.Preview.Content = FloraIcons.IconLabel(isPlayingThis ? FloraIcons.Stop : FloraIcons.Play, isPlayingThis ? L.T("停止") : L.T("试听"), 11, isPlayingThis ? Theme.Primary : Theme.Ink, 5);
         row.Preview.Foreground = isPlayingThis ? Theme.Primary : Theme.Ink;
         if (isPlayingThis)
         {

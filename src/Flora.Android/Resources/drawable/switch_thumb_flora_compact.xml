@@ -3,8 +3,8 @@
   <item android:bottom="2dp" android:left="2dp" android:right="2dp" android:top="2dp">
     <shape android:shape="oval">
       <size android:width="18dp" android:height="18dp" />
-      <solid android:color="#FFFFFF" />
-      <stroke android:width="0.5dp" android:color="#26000000" />
+      <solid android:color="@color/flora_switch_thumb_bg" />
+      <stroke android:width="0.5dp" android:color="@color/flora_switch_thumb_stroke" />
     </shape>
   </item>
 </layer-list>

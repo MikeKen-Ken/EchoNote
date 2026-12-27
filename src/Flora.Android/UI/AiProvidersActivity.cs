@@ -280,8 +280,8 @@ public sealed class AiProvidersActivity : AppCompatActivity
             InsetTop = 0,
             InsetBottom = 0,
         };
-        btn.BackgroundTintList = ColorStateList.ValueOf(new Color(ColorPrimary));
-        btn.SetTextColor(Color.White);
+        btn.BackgroundTintList = ColorStateList.ValueOf(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_primary_btn_bg));
+        btn.SetTextColor(AndroidTheme.ArgbColorOf(this, Resource.Color.flora_on_primary));
         btn.LayoutParameters = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent,
             ViewGroup.LayoutParams.WrapContent)
