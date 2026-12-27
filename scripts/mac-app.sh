@@ -18,7 +18,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 config="${FLORA_CONFIG:-Debug}"
 dotnet build "$root/src/Flora.Mac" -c "$config" -v q --nologo >/dev/null
 out="$root/src/Flora.Mac/bin/$config/net8.0"
-version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/src/Flora.Mac/Flora.Mac.csproj")"
+csproj_version="$(sed -n 's:.*<Version[^>]*>\([^<]*\)</Version>.*:\1:p' "$root/src/Flora.Mac/Flora.Mac.csproj" | head -n 1)"
+props_version="$(sed -n 's:.*<Version[^>]*>\([^<]*\)</Version>.*:\1:p' "$root/Directory.Build.props" | head -n 1)"
+version="${csproj_version:-$props_version}"
 app="$root/artifacts/mac-app/Flora Dev.app"
 # The development copy used to be Flora.app, which looked just like the installed one.
 old="$root/artifacts/mac-app/Flora.app"

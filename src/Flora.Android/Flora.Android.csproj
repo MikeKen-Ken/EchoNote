@@ -14,8 +14,6 @@
     <!-- Keep the published application ID stable across signing and namespace changes. -->
     <ApplicationId>app.echonote.personal.ci</ApplicationId>
     <ApplicationTitle>拾声 · EchoNote</ApplicationTitle>
-    <ApplicationVersion>200000</ApplicationVersion>
-    <ApplicationDisplayVersion>3.9.1</ApplicationDisplayVersion>
   </PropertyGroup>
 
   <ItemGroup>

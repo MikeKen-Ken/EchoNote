@@ -16,8 +16,16 @@ if (-not $env:DOTNET_ROOT) { $env:DOTNET_ROOT = Split-Path -Parent $dotnet }
 $vpk = (Get-Command vpk -ErrorAction SilentlyContinue).Source
 if (-not $vpk) { $vpk = "$env:USERPROFILE\.dotnet\tools\vpk.exe" }
 
+$version = $null
 [xml]$proj = Get-Content "$root\src\Flora\Flora.csproj"
-$version = ($proj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
+$projVer = $proj.SelectSingleNode("//Version")
+if ($projVer -and $projVer.InnerText.Trim()) { $version = $projVer.InnerText.Trim() }
+if (-not $version) {
+    [xml]$props = Get-Content "$root\Directory.Build.props"
+    $propsVer = $props.SelectSingleNode("//Version")
+    if ($propsVer -and $propsVer.InnerText.Trim()) { $version = $propsVer.InnerText.Trim() }
+}
+if (-not $version) { throw "Cannot resolve Version from Flora.csproj or Directory.Build.props" }
 $out = "$root\artifacts\publish"
 $releases = "$root\artifacts\releases"
 $zip = "$root\artifacts\Flora-$version-win-x64.zip"

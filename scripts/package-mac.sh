@@ -14,7 +14,9 @@
 # downloads itself aren't quarantined and open without asking.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="${1:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/src/Flora.Mac/Flora.Mac.csproj")}"
+csproj_version="$(sed -n 's:.*<Version[^>]*>\([^<]*\)</Version>.*:\1:p' "$root/src/Flora.Mac/Flora.Mac.csproj" | head -n 1)"
+props_version="$(sed -n 's:.*<Version[^>]*>\([^<]*\)</Version>.*:\1:p' "$root/Directory.Build.props" | head -n 1)"
+version="${1:-${csproj_version:-$props_version}}"
 shift || true
 arches=("$@")
 [[ ${#arches[@]} -eq 0 ]] && arches=(arm64 x64)

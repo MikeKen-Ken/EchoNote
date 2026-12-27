@@ -3,6 +3,8 @@ on:
   push:
     branches: ['**']
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+    branches: ['**']
 
 permissions:
   contents: read
@@ -16,6 +18,27 @@ env:
   DOTNET_NOLOGO: '1'
 
 jobs:
+  gates:
+    if: ${{ !github.event.deleted }}
+    name: PR quality gates (<90s)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Gate 1 - Architecture & monolith ratchet
+        run: python3 tools/ci/check_arch_ratchet.py
+      - name: Gate 2 - Core performance budgets
+        run: dotnet run --project tools/ci/PerfGate/PerfGate.csproj -c Release
+      - name: Gate 3 - Design tokens, WCAG AA & 5-locale L10n
+        run: python3 tools/ci/check_design_and_l10n.py
+      - name: Gate 4 - Chaos & invariant property tests
+        run: dotnet test tests/Flora.Tests/Flora.Tests.csproj -c Release -p:FloraPlatform=core --filter FullyQualifiedName~ChaosInvariantTests
+
   windows:
     if: ${{ !github.event.deleted }}
     name: Windows x64 and tests
@@ -60,6 +83,23 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+
+  macos:
+    if: ${{ !github.event.deleted }}
+    name: macOS and MacPlatformTests
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build macOS solution
+        run: dotnet build Flora.Mac.sln -c Release -p:FloraPlatform=mac
+      - name: Run MacPlatformTests
+        run: dotnet test tests/Flora.Tests/Flora.Tests.csproj -c Release -p:FloraPlatform=mac --no-build --no-restore --filter FullyQualifiedName~MacPlatformTests
 
   android:
     if: ${{ !github.event.deleted }}
