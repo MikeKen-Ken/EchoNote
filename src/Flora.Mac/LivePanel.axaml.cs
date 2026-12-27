@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Flora.Localization;
 using Flora.Speak;
 using Flora.Speech;
@@ -22,6 +23,12 @@ public partial class LivePanel : FloatingWindow
     private MeetingEndWatch.Pending? pending;
     private bool placed;
     private bool syncingOpacity = true;
+    private bool isClosed;
+    private string? lastNotesKey;
+    private bool? cachedVirtualMicInstalled;
+    private bool virtualMicCheckInFlight;
+    private long lastVirtualMicCheckTicks;
+    private ScrollViewer? linesViewer;
 
     /// For the XAML previewer only.
     public LivePanel() : this(null!) { }
@@ -55,18 +62,25 @@ public partial class LivePanel : FloatingWindow
         QuickTextSizeSlider.ValueChanged += (_, _) => QuickTextSizeChanged();
         L.Changed += LanguageChanged;
         Palette.ThemeChanged += OnThemeChanged;
-        Closed += (_, _) => Palette.ThemeChanged -= OnThemeChanged;
         model.LineChanged += OnLine;
-        // Speaker names (the user's or the AI's) change labels on lines already shown.
-        model.Store.Changed += () => Dispatcher.UIThread.Post(() => OnLine(""));
+        model.Store.Changed += OnStoreChanged;
         model.Subtitle += OnSubtitle;
         model.NotesChanged += RenderNotes;
-        model.StateChanged += RenderTranslate;
-        model.StateChanged += RenderMic;
-        model.StateChanged += RenderPauseState;
-        model.StateChanged += RenderNotes;
-        model.StateChanged += RenderSpeak;
+        model.StateChanged += OnModelStateChanged;
         model.SpeakChanged += RenderSpeak;
+        Closed += (_, _) =>
+        {
+            isClosed = true;
+            clock.Stop();
+            L.Changed -= LanguageChanged;
+            Palette.ThemeChanged -= OnThemeChanged;
+            model.LineChanged -= OnLine;
+            model.Store.Changed -= OnStoreChanged;
+            model.Subtitle -= OnSubtitle;
+            model.NotesChanged -= RenderNotes;
+            model.StateChanged -= OnModelStateChanged;
+            model.SpeakChanged -= RenderSpeak;
+        };
         // The panel never takes the keyboard, except while the user types something to say.
         SpeakInput.GotFocus += (_, _) => AllowKey(true);
         SpeakInput.LostFocus += (_, _) => AllowKey(false);
@@ -84,23 +98,63 @@ public partial class LivePanel : FloatingWindow
         ApplyOpacityValue();
     }
 
+    private void OnStoreChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        if (!isClosed) OnLine("");
+    });
+
+    private void OnModelStateChanged()
+    {
+        if (isClosed) return;
+        RenderTranslate();
+        RenderMic();
+        RenderPauseState();
+        RenderNotes();
+        RenderSpeak();
+        ApplyCapturable();
+    }
+
     /// 同声传译's strip: shown while it is on; what the key does now, and the typed-text line.
     private void RenderSpeak()
     {
         if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(RenderSpeak); return; }
+        if (isClosed) return;
         var on = Model.Settings.SpeakEnabled;
         SpeakSection.IsVisible = on;
         if (!on) return;
         var key = Model.Settings.SpeakKey == SpeakKey.RightCommand ? L.T("右 Command") : L.T("右 Option");
         var state = Model.Speak?.Status ?? SpeakEngine.State.Idle;
-        var mic = MacVirtualMic.Installed;
-        Model.VirtualMicSeen(mic);
+        var shouldProbe = cachedVirtualMicInstalled == null
+            || (!cachedVirtualMicInstalled.Value && Environment.TickCount64 - lastVirtualMicCheckTicks >= 5000);
+        if (shouldProbe && !virtualMicCheckInFlight)
+        {
+            virtualMicCheckInFlight = true;
+            lastVirtualMicCheckTicks = Environment.TickCount64;
+            _ = Task.Run(() =>
+            {
+                bool installed;
+                try { installed = MacVirtualMic.Installed; }
+                catch { installed = false; }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    virtualMicCheckInFlight = false;
+                    if (isClosed) return;
+                    var changed = cachedVirtualMicInstalled != installed;
+                    cachedVirtualMicInstalled = installed;
+                    Model.VirtualMicSeen(installed);
+                    if (changed) RenderSpeak();
+                });
+            });
+        }
+
+        var mic = cachedVirtualMicInstalled ?? false;
         SpeakDot.Fill = state == SpeakEngine.State.Idle ? Palette.NightMuted : Palette.Primary;
         SpeakText.Text = state switch
         {
             SpeakEngine.State.Recording => L.T("录音中 · 松开按键后翻译"),
             SpeakEngine.State.Working => L.T("正在翻译…"),
             SpeakEngine.State.Speaking => L.T("正在播报给对方"),
+            _ when cachedVirtualMicInstalled == null => L.T("虚拟麦克风") + "…",
             _ when !mic && MacVirtualMic.NeedsReload => L.F("同声传译：BlackHole 还没生效，在「终端」里运行 {0} 或重启电脑", MacVirtualMic.Reload),
             _ when !mic => L.T("同声传译：需要先安装虚拟麦克风（设置 › 同声传译）"),
             _ when Model.SpeakKeyBlocked => L.T("同声传译：按键需要「输入监控」权限（设置 › 同声传译）；也可以在下面打字转译"),
@@ -205,7 +259,24 @@ public partial class LivePanel : FloatingWindow
     public override void ApplyCapturable()
     {
         base.ApplyCapturable();
-        Shared.IsVisible = Model.Settings.HideFromCaptures;
+        var hidden = Model.Settings.HideFromCaptures;
+        Shared.IsVisible = true;
+        if (hidden)
+        {
+            Shared.Background = Palette.NightPill;
+            Shared.BorderBrush = Palette.NightBorder;
+            SharedText.Text = L.T("对方看不到");
+            SharedText.Foreground = Palette.NightText;
+            ToolTip.SetTip(Shared, L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）"));
+        }
+        else
+        {
+            Shared.Background = Palette.WarnBg;
+            Shared.BorderBrush = Palette.WarnBorder;
+            SharedText.Text = L.T("共享中可见");
+            SharedText.Foreground = Palette.WarnText;
+            ToolTip.SetTip(Shared, L.T("共享中可见"));
+        }
         FitHeader();
     }
 
@@ -251,14 +322,15 @@ public partial class LivePanel : FloatingWindow
         App.Instance.ApplyOverlayOpacity();
     }
 
-    /// 对方看不到 keeps only its badge when the words would not fit beside the buttons.
+    /// Hide the whole capsule on narrow widths so no empty grey pill remains beside the buttons.
     private void FitHeader()
     {
-        if (!Shared.IsVisible || Header.Bounds.Width <= 0) return;
+        if (Header.Bounds.Width <= 0) return;
+        Shared.IsVisible = true;
         SharedText.IsVisible = true;
         HeaderLeft.Measure(Size.Infinity);
         var room = Header.Bounds.Width - HeaderRight.Bounds.Width - HeaderRight.Margin.Left;
-        if (HeaderLeft.DesiredSize.Width > room) SharedText.IsVisible = false;
+        if (HeaderLeft.DesiredSize.Width > room) Shared.IsVisible = false;
     }
 
     /// Top right of the work area, fully on screen (shorter than the screen when it must be).
@@ -277,7 +349,7 @@ public partial class LivePanel : FloatingWindow
         RenderFrom();
         ReadyPanel.IsVisible = true;
         // Nothing behind the button: not the last meeting's transcript, not its notes.
-        LinesScroll.IsVisible = false;
+        LinesPane.IsVisible = false;
         NotesScroll.IsVisible = false;
         LiveDot.IsVisible = false;
         UiText.Set(StateText, TextBlock.TextProperty, () => L.T("未开始"));
@@ -336,7 +408,7 @@ public partial class LivePanel : FloatingWindow
     {
         ReadyPanel.IsVisible = false;
         StartBtn.IsVisible = false;
-        LinesScroll.IsVisible = TabNotes.IsChecked != true;
+        LinesPane.IsVisible = TabNotes.IsChecked != true;
         NotesScroll.IsVisible = TabNotes.IsChecked == true;
         if (Model.LiveSessionId != sessionId)
         {
@@ -381,7 +453,7 @@ public partial class LivePanel : FloatingWindow
         {
             Model.Store.SetUserNotes(id, string.IsNullOrWhiteSpace(text) ? null : text);
             RefreshScratchpadDot();
-        });
+        }, Model);
         scratchpad.Closed += (_, _) => scratchpad = null;
         scratchpad.ShowInFront(null);
     }
@@ -403,7 +475,7 @@ public partial class LivePanel : FloatingWindow
         RenderNotes();
         TabNotes.IsChecked = notesTab;
         TabLines.IsChecked = !notesTab;
-        LinesScroll.IsVisible = !notesTab;
+        LinesPane.IsVisible = !notesTab;
         NotesScroll.IsVisible = notesTab;
         ClockText.Text = "12:34";
         StopBtn.IsVisible = true;
@@ -453,21 +525,34 @@ public partial class LivePanel : FloatingWindow
         vm.Starred = Model.Store.ToggleLineStar(id, vm.Id);
     }
 
-    private bool AtBottom => LinesScroll.Offset.Y >= LinesScroll.Extent.Height - LinesScroll.Viewport.Height - 30;
+    private ScrollViewer? GetLinesViewer()
+    {
+        linesViewer ??= LinesList.FindDescendantOfType<ScrollViewer>();
+        return linesViewer;
+    }
+
+    private bool AtBottom => GetLinesViewer() is not { } sv || sv.Offset.Y >= sv.Extent.Height - sv.Viewport.Height - 30;
+
+    private void ScrollLinesToEnd()
+    {
+        if (isClosed) return;
+        if (lines.Count > 0) LinesList.ScrollIntoView(lines[^1]);
+        else GetLinesViewer()?.ScrollToEnd();
+    }
 
     private void OnLine(string id)
     {
-        if (sessionId == null) return;
+        if (isClosed || sessionId == null) return;
         var atBottom = AtBottom;
         if (Model.Store.Snapshot(sessionId) is { } s)
             LineVM.Sync(lines, s, Model.Settings.TranslationOn, Model.Meeting is { } m ? m.Shown : null, Model.SpeakerDisplayFor(s));
         EmptyHint.IsVisible = lines.Count == 0 && !LiveBox.IsVisible;
-        if (atBottom) Dispatcher.UIThread.Post(LinesScroll.ScrollToEnd, DispatcherPriority.Background);
+        if (atBottom) Dispatcher.UIThread.Post(ScrollLinesToEnd, DispatcherPriority.Background);
     }
 
     private void OnSubtitle(MeetingController.Subtitle s)
     {
-        if (!IsVisible) return;
+        if (isClosed || !IsVisible) return;
         // Only the line being said shows here; finished lines are in the list.
         if (s.Live)
         {
@@ -477,7 +562,7 @@ public partial class LivePanel : FloatingWindow
             LiveSrc.Text = s.Partial;
             LiveDst.Text = Model.Settings.TranslationOn ? s.PartialTranslation : "";
             LiveDst.IsVisible = LiveDst.Text.Length > 0;
-            if (atBottom) Dispatcher.UIThread.Post(LinesScroll.ScrollToEnd, DispatcherPriority.Background);
+            if (atBottom) Dispatcher.UIThread.Post(ScrollLinesToEnd, DispatcherPriority.Background);
         }
         else
         {
@@ -487,19 +572,51 @@ public partial class LivePanel : FloatingWindow
 
     private void RenderNotes()
     {
+        if (isClosed) return;
         var n = Model.Notes;
-        NotesHost.Content = n.Notes.IsEmpty
-            ? new TextBlock
-            {
-                FontSize = 13, Foreground = Palette.NightMuted, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0),
-                Text = !Model.Ai.HasKey ? L.T("在「设置 › AI 服务」里接入一个大模型，开会时就会自动整理纪要。")
-                    : Model.Settings.LiveNotes ? L.T("聊上几句后，AI 会在这里整理纪要，之后大约每 45 秒刷新一次。")
-                    : L.T("开会时不实时整理纪要，会议结束后会整理一次（可以在「设置 › AI 服务」里打开）。"),
-            }
-            : NotesRenderer.Build(n.Notes, (n.ShownId is { } shown ? Model.Store.Get(shown)?.StartedAt : null) ?? DateTime.Now,
-                names: n.ShownId is { } named && Model.Store.Snapshot(named) is { } s ? SpeakerLabels.Names(s) : null,
-                localizeHeadings: Model.TemplateFor(n.ShownId is { } templateSession ? Model.Store.Get(templateSession) : null).BuiltIn,
-                displayMode: Model.SpeakerDisplayFor(n.ShownId is { } ds ? Model.Store.Get(ds) : null));
+        var shownId = n.ShownId;
+        var notesRevision = shownId != null ? Model.Store.GetNotesRevision(shownId) : 0L;
+        var shownSession = shownId != null ? Model.Store.Snapshot(shownId) : null;
+        var names = shownSession != null ? SpeakerLabels.Names(shownSession) : null;
+        var template = Model.TemplateFor(shownSession);
+        var displayMode = Model.SpeakerDisplayFor(shownSession);
+        var namesKey = names is { Count: > 0 }
+            ? string.Join(",", names.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}"))
+            : "";
+        var notesKey = string.Join("|",
+            shownId ?? "",
+            notesRevision,
+            n.Status,
+            n.Notes.IsEmpty,
+            n.Notes.Covered,
+            n.Notes.UpdatedAt?.Ticks ?? 0L,
+            System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(n.Notes),
+            L.Language,
+            Palette.IsDark,
+            template.Id,
+            template.BuiltIn,
+            displayMode,
+            Model.Ai.HasKey,
+            Model.Settings.LiveNotes,
+            namesKey);
+
+        if (notesKey != lastNotesKey || NotesHost.Content == null)
+        {
+            lastNotesKey = notesKey;
+            NotesHost.Content = n.Notes.IsEmpty
+                ? new TextBlock
+                {
+                    FontSize = 13, Foreground = Palette.NightMuted, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0),
+                    Text = !Model.Ai.HasKey ? L.T("在「设置 › AI 服务」里接入一个大模型，开会时就会自动整理纪要。")
+                        : Model.Settings.LiveNotes ? L.T("聊上几句后，AI 会在这里整理纪要，之后大约每 45 秒刷新一次。")
+                        : L.T("开会时不实时整理纪要，会议结束后会整理一次（可以在「设置 › AI 服务」里打开）。"),
+                }
+                : NotesRenderer.Build(n.Notes, shownSession?.StartedAt ?? DateTime.Now,
+                    names: names,
+                    localizeHeadings: template.BuiltIn,
+                    displayMode: displayMode);
+        }
+
         UiText.Set(NotesState, TextBlock.TextProperty, () => n.Status switch
         {
             NotesEngine.State.Updating => L.T("纪要整理中…"),
@@ -513,9 +630,9 @@ public partial class LivePanel : FloatingWindow
     private void Tab_Checked(object? sender, RoutedEventArgs e)
     {
         // Waiting for 开始会议: the tabs don't uncover the last meeting behind the button.
-        if (LinesScroll == null || ReadyPanel.IsVisible) return;
+        if (LinesPane == null || ReadyPanel.IsVisible) return;
         var notes = TabNotes.IsChecked == true;
-        LinesScroll.IsVisible = !notes;
+        LinesPane.IsVisible = !notes;
         NotesScroll.IsVisible = notes;
     }
 

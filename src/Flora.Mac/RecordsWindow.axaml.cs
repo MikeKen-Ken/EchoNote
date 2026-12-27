@@ -44,6 +44,11 @@ public partial class RecordsWindow : Window
     private int glossaryRevision;
     private readonly MacAudioPlayer audioPlayer = new();
     private readonly DispatcherTimer audioTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private const int MaxThumbCacheEntries = 32;
+    private readonly LinkedList<string> thumbCacheOrder = new();
+    private readonly Dictionary<string, (Bitmap Bitmap, LinkedListNode<string> Node)> thumbCache = new(StringComparer.Ordinal);
+    private int snapshotsRenderGen;
+    private bool isClosed;
     private string? currentAudioPath;
     private bool draggingAudioSlider;
 
@@ -80,10 +85,14 @@ public partial class RecordsWindow : Window
         model.Glossary.Changed += GlossaryChanged;
         Closed += (_, _) =>
         {
+            isClosed = true;
+            snapshotsRenderGen++;
             searchTimer.Stop();
             listTimer.Stop();
             audioTimer.Stop();
             audioPlayer.Dispose();
+            SnapshotsStrip.Children.Clear();
+            ClearThumbCache();
             L.Changed -= Refresh;
             Palette.ThemeChanged -= OnThemeChanged;
             model.Store.Changed -= StoreChanged;
@@ -290,9 +299,10 @@ public partial class RecordsWindow : Window
         ToolTip.SetTip(NotesBtn, generating ? L.T("AI 正在通读整场会议…") : s.Notes?.UpdatedAt is { } at ? L.F("纪要更新于 {0:M月d日 HH:mm}", at.ToLocalTime()) : null);
         var names = SpeakerLabels.Names(s);
         var builtIn = model.TemplateFor(s).BuiltIn;
+        var notesRevision = model.Store.GetNotesRevision(s.Id);
         var key = string.Join("|", s.Id, L.Language, model.Ai.HasKey, generating, notesErr ?? "", glossaryRevision, builtIn, displayMode,
             string.Join(",", names.OrderBy(n => n.Key).Select(n => $"{n.Key}={n.Value}")),
-            s.Notes is { IsEmpty: false } ? System.Text.Json.JsonSerializer.Serialize(s.Notes) : "");
+            notesRevision, s.Notes?.IsEmpty ?? true, s.Notes?.UpdatedAt?.Ticks ?? 0L);
         if (key != notesKey || NotesHost.Content == null)
         {
             notesKey = key;
@@ -544,6 +554,17 @@ public partial class RecordsWindow : Window
 
     private async void Listen_Click(object? sender, RoutedEventArgs e)
     {
+        if (model.IsListening)
+        {
+            var elapsed = model.Meeting?.IsListening == true ? model.Meeting.ElapsedSeconds : 0;
+            if (elapsed > 30)
+            {
+                var confirmed = await Dialog.Confirm(this, L.T("结束会议") + "？",
+                    $"{TranscriptExport.Clock(elapsed)} · {L.T("停止收听")}",
+                    L.T("结束会议"), danger: true);
+                if (!confirmed) return;
+            }
+        }
         await App.Instance.ToggleListening();
         Refresh();
     }
@@ -841,7 +862,10 @@ public partial class RecordsWindow : Window
             var display = model.Settings.SpeakerDisplay;
             switch (format)
             {
-                case "docx": await File.WriteAllBytesAsync(temporary, WordExport.Create(s, display)); break;
+                case "docx":
+                    var docxBytes = await Task.Run(() => WordExport.Create(s, display));
+                    await File.WriteAllBytesAsync(temporary, docxBytes);
+                    break;
                 case "srt-bilingual": await File.WriteAllTextAsync(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, display), utf8); break;
                 case "srt-source": await File.WriteAllTextAsync(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.SourceOnly, includeSpeaker: false, display), utf8); break;
                 case "vtt-bilingual": await File.WriteAllTextAsync(temporary, TranscriptExport.Vtt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, display), utf8); break;
@@ -898,17 +922,19 @@ public partial class RecordsWindow : Window
     private async void ExpandNotes_Click(object? sender, RoutedEventArgs e)
     {
         if (selected is not { } id || model.Store.Snapshot(id) is not { } s) return;
-        await new ScratchpadWindow(s, text =>
+        var scratchpad = new ScratchpadWindow(s, text =>
         {
             model.Store.SetUserNotes(id, string.IsNullOrWhiteSpace(text) ? null : text);
             UserNotesBox.Text = text;
             UserNotesSavedHint.Foreground = Palette.OnAir;
             UiText.Set(UserNotesSavedHint, TextBlock.TextProperty, () => L.T("✓ 已保存"));
-        }).ShowDialog(this);
+        }, model);
+        await scratchpad.ShowDialog(this);
     }
 
     private void RenderSnapshots(Session session)
     {
+        var gen = ++snapshotsRenderGen;
         SnapshotsStrip.Children.Clear();
         var items = session.Snapshots;
         SnapshotsCard.IsVisible = items is { Count: > 0 };
@@ -916,26 +942,26 @@ public partial class RecordsWindow : Window
         SnapshotsCountText.Text = L.F("{0} 张截图", items.Count);
         var folder = Path.Combine(model.Store.SessionFolder(session.Id), "snapshots");
         var start = session.StartedAt.ToLocalTime();
-        foreach (var snap in items.OrderBy(x => x.T))
+        var ordered = items.OrderBy(x => x.T).ToList();
+        var toDecode = new List<(string ImgPath, string CacheKey, Image Target)>();
+        foreach (var snap in ordered)
         {
             var imgPath = Path.Combine(folder, snap.FileName);
-            if (!File.Exists(imgPath)) continue;
-            Bitmap? thumb;
-            try
-            {
-                using var stream = File.OpenRead(imgPath);
-                thumb = Bitmap.DecodeToWidth(stream, 360);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-            {
-                Log.Debug($"snapshot: thumbnail failed {ex.GetType().Name}");
-                continue;
-            }
             var clock = NotesPrompt.ClockAt(start, snap.T);
+            var imgControl = new Image { Stretch = Stretch.UniformToFill };
+            var cacheKey = GetThumbCacheKey(imgPath);
+            if (cacheKey != null && TryGetCachedThumb(cacheKey, out var cached))
+            {
+                imgControl.Source = cached;
+            }
+            else if (cacheKey != null)
+            {
+                toDecode.Add((imgPath, cacheKey, imgControl));
+            }
             var image = new Border
             {
                 Height = 104, CornerRadius = new CornerRadius(7), ClipToBounds = true, Background = Brushes.Black, Cursor = new Cursor(StandardCursorType.Hand),
-                Child = new Image { Source = thumb, Stretch = Stretch.UniformToFill },
+                Child = imgControl,
             };
             ToolTip.SetTip(image, L.T("点击查看大图"));
             var caption = snap.Caption;
@@ -979,6 +1005,99 @@ public partial class RecordsWindow : Window
                 CornerRadius = new CornerRadius(10), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), Child = stack,
             });
         }
+
+        if (toDecode.Count == 0) return;
+        var targetSessionId = session.Id;
+        _ = Task.Run(() =>
+        {
+            foreach (var (imgPath, cacheKey, imgControl) in toDecode)
+            {
+                if (gen != Volatile.Read(ref snapshotsRenderGen) || isClosed) break;
+                Bitmap? decoded = null;
+                try
+                {
+                    using var stream = File.OpenRead(imgPath);
+                    decoded = Bitmap.DecodeToWidth(stream, 360);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+                {
+                    Log.Debug($"snapshot: thumbnail failed {ex.GetType().Name}");
+                    continue;
+                }
+                var bmp = decoded;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (isClosed || gen != snapshotsRenderGen || selected != targetSessionId)
+                    {
+                        bmp.Dispose();
+                        return;
+                    }
+                    PutCachedThumb(cacheKey, bmp);
+                    imgControl.Source = bmp;
+                });
+            }
+        });
+    }
+
+    private static string? GetThumbCacheKey(string imgPath)
+    {
+        try
+        {
+            var info = new FileInfo(imgPath);
+            return info.Exists ? $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private bool TryGetCachedThumb(string key, out Bitmap bitmap)
+    {
+        if (thumbCache.TryGetValue(key, out var entry))
+        {
+            thumbCacheOrder.Remove(entry.Node);
+            thumbCacheOrder.AddLast(entry.Node);
+            bitmap = entry.Bitmap;
+            return true;
+        }
+        bitmap = null!;
+        return false;
+    }
+
+    private void PutCachedThumb(string key, Bitmap bitmap)
+    {
+        if (thumbCache.TryGetValue(key, out var existing))
+        {
+            thumbCacheOrder.Remove(existing.Node);
+            thumbCacheOrder.AddLast(existing.Node);
+            if (!ReferenceEquals(existing.Bitmap, bitmap))
+            {
+                var old = existing.Bitmap;
+                thumbCache[key] = (bitmap, existing.Node);
+                Dispatcher.UIThread.Post(old.Dispose, DispatcherPriority.Background);
+            }
+            return;
+        }
+        var node = thumbCacheOrder.AddLast(key);
+        thumbCache[key] = (bitmap, node);
+        while (thumbCache.Count > MaxThumbCacheEntries && thumbCacheOrder.First is { } oldest)
+        {
+            thumbCacheOrder.RemoveFirst();
+            if (thumbCache.Remove(oldest.Value, out var evicted))
+            {
+                var toDispose = evicted.Bitmap;
+                Dispatcher.UIThread.Post(toDispose.Dispose, DispatcherPriority.Background);
+            }
+        }
+    }
+
+    private void ClearThumbCache()
+    {
+        foreach (var entry in thumbCache.Values)
+            entry.Bitmap.Dispose();
+        thumbCache.Clear();
+        thumbCacheOrder.Clear();
     }
 
     private void ShowImage(string path, string clock, string? caption)
@@ -1001,6 +1120,7 @@ public partial class RecordsWindow : Window
             Title = $"{L.T("会议截图")} · {clock}", Width = Math.Min(1100, screen.Width * 0.85), Height = Math.Min(760, screen.Height * 0.85),
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Palette.Solid(0x16, 0x18, 0x22), Content = dock, Icon = Icons.Window(),
         };
+        win.Closed += (_, _) => full.Dispose();
         win.KeyDown += (_, e) => { if (e.Key == Key.Escape) win.Close(); };
         win.ShowDialog(this);
     }

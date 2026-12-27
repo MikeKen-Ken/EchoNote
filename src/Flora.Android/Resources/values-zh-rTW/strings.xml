@@ -7,4 +7,6 @@
   <string name="shortcut_records_long">查看歷史會議記錄</string>
   <string name="widget_quick_record_name">拾聲 · 一鍵開會</string>
   <string name="widget_quick_record_desc">點擊直接開啟會議錄音或查看歷史會議記錄</string>
+  <string name="settings_screen_privacy_title">防錄影/投屏隱私保護</string>
+  <string name="settings_screen_privacy_sub">開啟後阻止系統截圖、錄影與投屏顯示主畫面與會議詳情（預設關閉）</string>
 </resources>

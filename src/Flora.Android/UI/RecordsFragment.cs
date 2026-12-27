@@ -124,6 +124,15 @@ public sealed class RecordsFragment : Fragment
     private bool mergeMode;
     private readonly HashSet<string> mergeCheckedIds = new(StringComparer.Ordinal);
     private List<SessionCardItem> currentItems = [];
+    private int listRefreshVersion;
+    private long adapterGeneration;
+    private int lastSessionTotalCount = -1;
+    private string? lastLiveSessionId;
+    private int lastListScope = -1;
+    private string lastListGroup = GroupFilterAll;
+    private string lastListQuery = "";
+    private string lastListLang = "";
+    private bool lastMergeMode;
 
     public override void OnCreate(Bundle? savedInstanceState)
     {
@@ -366,13 +375,19 @@ public sealed class RecordsFragment : Fragment
     {
         if (!IsAlive()) return;
 
-        // Live meetings emit frequent store ticks; coalesce rapid ticks without delaying user edits.
+        // Live meetings emit frequent store ticks; coalesce rapid ticks and update only the active card.
         var now = SystemClock.UptimeMillis();
         var elapsed = now - lastListRefreshMs;
-        if (!Model.IsListening || elapsed >= LiveStoreThrottleMs)
+        if (!Model.IsListening)
         {
             CancelStoreRefresh();
             RefreshAll();
+            return;
+        }
+        if (elapsed >= LiveStoreThrottleMs)
+        {
+            CancelStoreRefresh();
+            RefreshLiveTick();
             return;
         }
 
@@ -380,10 +395,77 @@ public sealed class RecordsFragment : Fragment
         storeRefreshRunnable = new Java.Lang.Runnable(() =>
         {
             storeRefreshRunnable = null;
-            if (IsAlive()) RefreshAll();
+            if (IsAlive()) RefreshLiveTick();
         });
         uiHandler.PostDelayed(storeRefreshRunnable, Math.Max(50, LiveStoreThrottleMs - elapsed));
     });
+
+    private void RefreshLiveTick()
+    {
+        if (!IsAlive() || adapter == null) return;
+        lastListRefreshMs = SystemClock.UptimeMillis();
+
+        var liveId = Model.Store.LiveId ?? Model.LiveSessionId;
+        var allCount = Model.Store.All.Count;
+        var lang = L.Language;
+        var liveIndex = !string.IsNullOrEmpty(liveId) ? currentItems.FindIndex(c => c.Id == liveId) : -1;
+
+        var canIncremental = !string.IsNullOrEmpty(liveId)
+            && liveIndex >= 0
+            && searchQuery.Length == 0
+            && !mergeMode
+            && !lastMergeMode
+            && lastLiveSessionId == liveId
+            && lastListScope == archiveScope
+            && lastListGroup == selectedGroupId
+            && lastListQuery.Length == 0
+            && lastListLang == lang
+            && allCount == lastSessionTotalCount;
+
+        if (!canIncremental)
+        {
+            RefreshAll();
+            return;
+        }
+
+        var store = Model.Store;
+        var targetId = liveId!;
+        var reqVer = ++listRefreshVersion;
+        _ = Task.Run(() =>
+        {
+            var archived = store.IsArchived(targetId);
+            var groupId = store.GroupOf(targetId);
+            var groupName = groupId != null
+                ? store.Groups.FirstOrDefault(g => g.Id == groupId)?.Name
+                : null;
+            var raw = store.Get(targetId);
+            var updated = raw != null
+                ? BuildCardItem(raw, targetId, groupName, archived, lang, "", showCheck: false, isChecked: false)
+                : null;
+            Model.Ui(() =>
+            {
+                if (!IsAlive() || adapter == null || reqVer != listRefreshVersion || L.Language != lang)
+                    return;
+                if (updated == null)
+                {
+                    RefreshAll();
+                    return;
+                }
+                var idx = currentItems.FindIndex(c => c.Id == targetId);
+                if (idx < 0)
+                {
+                    RefreshAll();
+                    return;
+                }
+                if (!currentItems[idx].Equals(updated))
+                {
+                    currentItems[idx] = updated;
+                    adapter.UpdateItem(idx, updated);
+                    adapterGeneration++;
+                }
+            });
+        });
+    }
 
     private bool IsAlive() =>
         isStarted
@@ -529,7 +611,7 @@ public sealed class RecordsFragment : Fragment
         foreach (var raw in allSessions)
         {
             var archived = Model.Store.IsArchived(raw.Id);
-            if (!MatchesScope(archived)) continue;
+            if (!MatchesScope(archiveScope, archived)) continue;
             scopedTotal++;
             var gid = Model.Store.GroupOf(raw.Id);
             if (string.IsNullOrEmpty(gid)) ungroupedCount++;
@@ -877,111 +959,153 @@ public sealed class RecordsFragment : Fragment
     {
         if (!IsAlive() || adapter == null) return;
 
-        var allSessions = Model.Store.All;
-        var groupNames = Model.Store.Groups.ToDictionary(g => g.Id, g => g.Name, StringComparer.Ordinal);
-        var liveId = Model.Store.LiveId ?? Model.LiveSessionId;
-        var query = searchQuery;
-
-        var filtered = new List<SessionCardItem>();
-        foreach (var raw in allSessions)
-        {
-            var archived = Model.Store.IsArchived(raw.Id);
-            if (!MatchesScope(archived)) continue;
-
-            var groupId = Model.Store.GroupOf(raw.Id);
-            if (!MatchesGroup(groupId)) continue;
-
-            SessionCardItem card;
-            var isLive = raw.Id == liveId;
-            var groupName = groupId != null && groupNames.TryGetValue(groupId, out var name) ? name : null;
-            var showCheck = mergeMode && !isLive;
-            var isChecked = showCheck && mergeCheckedIds.Contains(raw.Id);
-
-            if (query.Length == 0 && Model.Store.GetSummary(raw.Id) is { } summary)
-            {
-                var localizedTitle = summary.Renamed && !string.IsNullOrWhiteSpace(summary.Title)
-                    ? summary.Title
-                    : (summary.DisplayTitle is { Length: > 0 } dt ? dt : LocalizedDisplayTitle(raw));
-                var localStart = summary.StartedAt.ToLocalTime();
-                var when = LocalizedWhen(localStart);
-                var clock = TranscriptExport.Clock(summary.Duration.TotalSeconds);
-                var countPart = summary.SpeakerCount > 0
-                    ? L.F("发言人 · {0} 人", summary.SpeakerCount)
-                    : L.F("{0} 句", summary.LineCount);
-                var meta = $"{when} · {clock} · {countPart}";
-                var preview = summary.Preview?.Trim() ?? "";
-                card = new SessionCardItem(
-                    summary.Id,
-                    localizedTitle,
-                    meta,
-                    preview,
-                    groupName,
-                    isLive,
-                    archived,
-                    L.Language,
-                    showCheck,
-                    isChecked);
-            }
-            else
-            {
-                var session = Model.Store.Snapshot(raw.Id) ?? raw;
-                var localizedTitle = LocalizedDisplayTitle(session);
-                if (query.Length > 0
-                    && !SessionSearch.Matches(session, query)
-                    && !localizedTitle.Contains(query, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                var localStart = session.StartedAt.ToLocalTime();
-                var when = LocalizedWhen(localStart);
-                var clock = TranscriptExport.Clock(session.Duration.TotalSeconds);
-                var speakerCount = SpeakerLabels.ShownCount(session.Lines);
-                var countPart = speakerCount > 0
-                    ? L.F("发言人 · {0} 人", speakerCount)
-                    : L.F("{0} 句", session.Lines.Count);
-                var meta = $"{when} · {clock} · {countPart}";
-                var preview = BuildPreviewText(session);
-                card = new SessionCardItem(
-                    session.Id,
-                    localizedTitle,
-                    meta,
-                    preview,
-                    groupName,
-                    isLive,
-                    archived,
-                    L.Language,
-                    showCheck,
-                    isChecked);
-            }
-
-            filtered.Add(card);
-        }
-
         UpdateMergeBar();
-        currentItems = filtered;
-        adapter.Submit(filtered);
 
-        if (headerCountText != null)
+        var store = Model.Store;
+        var allSessions = store.All.ToList();
+        var groupNames = store.Groups.ToDictionary(g => g.Id, g => g.Name, StringComparer.Ordinal);
+        var liveId = store.LiveId ?? Model.LiveSessionId;
+        var query = searchQuery;
+        var scope = archiveScope;
+        var groupFilter = selectedGroupId;
+        var isMergeMode = mergeMode;
+        var checkedIds = isMergeMode ? mergeCheckedIds.ToHashSet(StringComparer.Ordinal) : null;
+        var lang = L.Language;
+        var totalCount = allSessions.Count;
+        var reqVer = ++listRefreshVersion;
+        var oldSnapshot = adapter.SnapshotItems();
+        var expectedGen = adapterGeneration;
+
+        _ = Task.Run(() =>
         {
-            var countText = L.F("{0} 场会议", filtered.Count);
-            headerCountText.Text = countText;
-        }
+            var filtered = new List<SessionCardItem>();
+            foreach (var raw in allSessions)
+            {
+                var archived = store.IsArchived(raw.Id);
+                if (!MatchesScope(scope, archived)) continue;
 
-        UpdateEmptyState(filtered.Count == 0, query);
+                var groupId = store.GroupOf(raw.Id);
+                if (!MatchesGroup(groupFilter, groupId)) continue;
+
+                var isLive = raw.Id == liveId;
+                var groupName = groupId != null && groupNames.TryGetValue(groupId, out var name) ? name : null;
+                var showCheck = isMergeMode && !isLive;
+                var isChecked = showCheck && checkedIds != null && checkedIds.Contains(raw.Id);
+
+                var card = BuildCardItem(raw, liveId, groupName, archived, lang, query, showCheck, isChecked);
+                if (card != null) filtered.Add(card);
+            }
+
+            var diff = DiffUtil.CalculateDiff(new SessionCardAdapter.CardDiffCallback(oldSnapshot, filtered));
+            Model.Ui(() =>
+            {
+                if (!IsAlive() || adapter == null || reqVer != listRefreshVersion || L.Language != lang)
+                    return;
+
+                lastSessionTotalCount = totalCount;
+                lastLiveSessionId = liveId;
+                lastListScope = scope;
+                lastListGroup = groupFilter;
+                lastListQuery = query;
+                lastListLang = lang;
+                lastMergeMode = isMergeMode;
+
+                currentItems = filtered;
+                if (expectedGen == adapterGeneration)
+                    adapter.SubmitWithDiff(filtered, diff);
+                else
+                    adapter.Submit(filtered);
+                adapterGeneration++;
+
+                if (headerCountText != null)
+                {
+                    headerCountText.Text = L.F("{0} 场会议", filtered.Count);
+                }
+
+                UpdateEmptyState(filtered.Count == 0, query);
+            });
+        });
     }
 
-    private bool MatchesScope(bool archived) => archiveScope switch
+    private SessionCardItem? BuildCardItem(
+        Session raw,
+        string? liveId,
+        string? groupName,
+        bool archived,
+        string lang,
+        string query,
+        bool showCheck,
+        bool isChecked)
+    {
+        var isLive = raw.Id == liveId;
+        if (query.Length == 0 && Model.Store.GetSummary(raw.Id) is { } summary)
+        {
+            var localizedTitle = summary.Renamed && !string.IsNullOrWhiteSpace(summary.Title)
+                ? summary.Title
+                : (summary.DisplayTitle is { Length: > 0 } dt ? dt : LocalizedDisplayTitle(raw));
+            var localStart = summary.StartedAt.ToLocalTime();
+            var when = LocalizedWhen(localStart);
+            var clock = TranscriptExport.Clock(summary.Duration.TotalSeconds);
+            var countPart = summary.SpeakerCount > 0
+                ? L.F("发言人 · {0} 人", summary.SpeakerCount)
+                : L.F("{0} 句", summary.LineCount);
+            var meta = $"{when} · {clock} · {countPart}";
+            var preview = summary.Preview?.Trim() ?? "";
+            return new SessionCardItem(
+                summary.Id,
+                localizedTitle,
+                meta,
+                preview,
+                groupName,
+                isLive,
+                archived,
+                lang,
+                showCheck,
+                isChecked);
+        }
+
+        var session = Model.Store.Snapshot(raw.Id) ?? raw;
+        var title = LocalizedDisplayTitle(session);
+        if (query.Length > 0
+            && !SessionSearch.Matches(session, query)
+            && !title.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var startLocal = session.StartedAt.ToLocalTime();
+        var whenText = LocalizedWhen(startLocal);
+        var clockText = TranscriptExport.Clock(session.Duration.TotalSeconds);
+        var speakerCount = SpeakerLabels.ShownCount(session.Lines);
+        var countText = speakerCount > 0
+            ? L.F("发言人 · {0} 人", speakerCount)
+            : L.F("{0} 句", session.Lines.Count);
+        var metaText = $"{whenText} · {clockText} · {countText}";
+        var previewText = BuildPreviewText(session);
+        return new SessionCardItem(
+            session.Id,
+            title,
+            metaText,
+            previewText,
+            groupName,
+            isLive,
+            archived,
+            lang,
+            showCheck,
+            isChecked);
+    }
+
+    private static bool MatchesScope(int scope, bool archived) => scope switch
     {
         ScopeAll => true,
         ScopeArchived => archived,
         _ => !archived,
     };
 
-    private bool MatchesGroup(string? groupId) => selectedGroupId switch
+    private static bool MatchesGroup(string groupFilter, string? groupId) => groupFilter switch
     {
         GroupFilterAll => true,
         GroupFilterUngrouped => string.IsNullOrEmpty(groupId),
-        _ => groupId == selectedGroupId,
+        _ => groupId == groupFilter,
     };
 
     private static string BuildPreviewText(Session session)
@@ -2497,6 +2621,7 @@ public sealed class RecordsFragment : Fragment
 
     private void CancelPendingRunnables()
     {
+        listRefreshVersion++;
         CancelSearchDebounce();
         CancelStoreRefresh();
     }
@@ -2604,11 +2729,26 @@ public sealed class RecordsFragment : Fragment
 
         public override int ItemCount => items.Count;
 
+        public List<SessionCardItem> SnapshotItems() => new(items);
+
         public void Submit(List<SessionCardItem> next)
         {
             var diff = DiffUtil.CalculateDiff(new CardDiffCallback(items, next));
             items = next;
             diff.DispatchUpdatesTo(this);
+        }
+
+        public void SubmitWithDiff(List<SessionCardItem> next, DiffUtil.DiffResult diff)
+        {
+            items = next;
+            diff.DispatchUpdatesTo(this);
+        }
+
+        public void UpdateItem(int index, SessionCardItem item)
+        {
+            if (index < 0 || index >= items.Count) return;
+            items[index] = item;
+            NotifyItemChanged(index);
         }
 
         public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
@@ -2737,7 +2877,7 @@ public sealed class RecordsFragment : Fragment
             }
         }
 
-        private sealed class CardDiffCallback(List<SessionCardItem> oldList, List<SessionCardItem> newList)
+        internal sealed class CardDiffCallback(List<SessionCardItem> oldList, List<SessionCardItem> newList)
             : DiffUtil.Callback
         {
             public override int OldListSize => oldList.Count;

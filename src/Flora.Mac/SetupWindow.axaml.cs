@@ -29,6 +29,8 @@ public partial class SetupWindow : Window
     private bool remoteKeyDirty;
     private bool remoteBusy;
     private bool asking;
+    private bool? savedTranslationOn;
+    private string? savedMachineTranslator;
 
     public SetupWindow() : this(null!) { }
 
@@ -54,6 +56,7 @@ public partial class SetupWindow : Window
         };
         Closed += (_, _) =>
         {
+            RestoreTryTranslation();
             model.Subtitle -= OnSubtitle;
             L.Changed -= LanguageChanged;
             download?.Cancel();
@@ -81,6 +84,7 @@ public partial class SetupWindow : Window
 
     private void Go(int to)
     {
+        if (page == 2 && to != 2) RestoreTryTranslation();
         page = Math.Clamp(to, 0, pages.Length - 1);
         for (var i = 0; i < pages.Length; i++) pages[i].IsVisible = i == page;
         BackBtn.IsVisible = page != 0;
@@ -502,12 +506,38 @@ public partial class SetupWindow : Window
 
     private async void Try_Click(object? sender, RoutedEventArgs e)
     {
-        await App.Instance.ToggleListening(showLive: false);
+        if (!model.IsListening)
+        {
+            if (!model.Settings.TranslationOn)
+            {
+                savedTranslationOn = false;
+                savedMachineTranslator = model.Settings.MachineTranslator;
+                if (model.Settings.MachineTranslator == MachineTranslators.Ai)
+                    model.Settings.MachineTranslator = MachineTranslators.Auto;
+                model.SetTranslation(true);
+            }
+            await App.Instance.ToggleListening(showLive: false);
+        }
+        else
+        {
+            await App.Instance.ToggleListening(showLive: false);
+            RestoreTryTranslation();
+        }
         UiText.Set(TryBtn, ContentProperty, () => model.IsListening ? L.T("停止收听") : L.T("开始收听"));
         TryBtn.Classes.Set("primary", !model.IsListening);
         TryBtn.Classes.Set("onair", model.IsListening);
         if (model.IsListening) UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("收听中…现在播放一段视频"));
         RenderPermissions();
+    }
+
+    private void RestoreTryTranslation()
+    {
+        if (savedTranslationOn is not { } origOn) return;
+        var origTranslator = savedMachineTranslator;
+        savedTranslationOn = null;
+        savedMachineTranslator = null;
+        if (origTranslator != null) model.Settings.MachineTranslator = origTranslator;
+        model.SetTranslation(origOn);
     }
 
     private void OnSubtitle(MeetingController.Subtitle s)

@@ -45,6 +45,7 @@ public sealed class SettingsFragment : Fragment
     private View? rowSync;
     private View? rowUiLang;
     private View? rowTheme;
+    private View? rowScreenPrivacy;
     private View? rowTargetLang;
     private View? rowNotesLang;
     private View? rowTranslator;
@@ -77,6 +78,9 @@ public sealed class SettingsFragment : Fragment
     private TextView? themeTitle;
     private TextView? themeSub;
     private TextView? themeValue;
+    private TextView? screenPrivacyTitle;
+    private TextView? screenPrivacySub;
+    private MaterialSwitch? screenPrivacySwitch;
     private TextView? targetLangTitle;
     private TextView? targetLangSub;
     private TextView? targetLangValue;
@@ -184,6 +188,7 @@ public sealed class SettingsFragment : Fragment
         rowSync = null;
         rowUiLang = null;
         rowTheme = null;
+        rowScreenPrivacy = null;
         rowTargetLang = null;
         rowNotesLang = null;
         rowTranslator = null;
@@ -216,6 +221,9 @@ public sealed class SettingsFragment : Fragment
         themeTitle = null;
         themeSub = null;
         themeValue = null;
+        screenPrivacyTitle = null;
+        screenPrivacySub = null;
+        screenPrivacySwitch = null;
         targetLangTitle = null;
         targetLangSub = null;
         targetLangValue = null;
@@ -371,6 +379,7 @@ public sealed class SettingsFragment : Fragment
         rowSync = root.FindViewById<View>(Resource.Id.settingsRowSync);
         rowUiLang = root.FindViewById<View>(Resource.Id.settingsRowUiLang);
         rowTheme = root.FindViewById<View>(Resource.Id.settingsRowTheme);
+        rowScreenPrivacy = root.FindViewById<View>(Resource.Id.settingsRowScreenPrivacy);
         rowTargetLang = root.FindViewById<View>(Resource.Id.settingsRowTargetLang);
         rowNotesLang = root.FindViewById<View>(Resource.Id.settingsRowNotesLang);
         rowTranslator = root.FindViewById<View>(Resource.Id.settingsRowTranslator);
@@ -403,6 +412,9 @@ public sealed class SettingsFragment : Fragment
         themeTitle = root.FindViewById<TextView>(Resource.Id.settingsThemeTitle);
         themeSub = root.FindViewById<TextView>(Resource.Id.settingsThemeSub);
         themeValue = root.FindViewById<TextView>(Resource.Id.settingsThemeValue);
+        screenPrivacyTitle = root.FindViewById<TextView>(Resource.Id.settingsScreenPrivacyTitle);
+        screenPrivacySub = root.FindViewById<TextView>(Resource.Id.settingsScreenPrivacySub);
+        screenPrivacySwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsScreenPrivacySwitch);
         targetLangTitle = root.FindViewById<TextView>(Resource.Id.settingsTargetLangTitle);
         targetLangSub = root.FindViewById<TextView>(Resource.Id.settingsTargetLangSub);
         targetLangValue = root.FindViewById<TextView>(Resource.Id.settingsTargetLangValue);
@@ -479,6 +491,17 @@ public sealed class SettingsFragment : Fragment
 
         if (rowUiLang != null) rowUiLang.Click += (_, _) => ShowUiLanguagePicker();
         if (rowTheme != null) rowTheme.Click += (_, _) => ShowThemePicker();
+        if (rowScreenPrivacy != null && screenPrivacySwitch != null)
+            rowScreenPrivacy.Click += (_, _) => screenPrivacySwitch.Checked = !screenPrivacySwitch.Checked;
+        if (screenPrivacySwitch != null)
+        {
+            screenPrivacySwitch.CheckedChange += (_, args) =>
+            {
+                if (suppressEvents) return;
+                Model.BlockScreenCapture = args.IsChecked;
+                if (Activity != null) Model.ApplyScreenSecurity(Activity);
+            };
+        }
         if (rowTargetLang != null) rowTargetLang.Click += (_, _) => ShowTargetLanguagePicker();
         if (rowNotesLang != null) rowNotesLang.Click += (_, _) => ShowNotesLanguagePicker();
         if (rowTranslator != null) rowTranslator.Click += (_, _) => ShowTranslatorPicker();
@@ -644,6 +667,9 @@ public sealed class SettingsFragment : Fragment
         if (themeSub != null) themeSub.Text = L.T("切换后立即生效，作用于主窗口、实时面板与悬浮字幕。");
         if (themeValue != null) themeValue.Text = AndroidTheme.ThemeLabel(s.Theme);
 
+        if (screenPrivacyTitle != null) screenPrivacyTitle.Text = ctx.GetString(Resource.String.settings_screen_privacy_title);
+        if (screenPrivacySub != null) screenPrivacySub.Text = ctx.GetString(Resource.String.settings_screen_privacy_sub);
+
         if (targetLangTitle != null) targetLangTitle.Text = L.T("字幕目标语言");
         if (targetLangSub != null) targetLangSub.Text = L.T("自动：外语译成你的系统语言；对方说你的语言时，译成你的第二语言。");
         if (targetLangValue != null)
@@ -705,6 +731,7 @@ public sealed class SettingsFragment : Fragment
             voiceLibraryValue.Text = L.F("{0} 人", Model.Voices.Count);
 
         suppressEvents = true;
+        if (screenPrivacySwitch != null) screenPrivacySwitch.Checked = Model.BlockScreenCapture;
         if (liveNotesSwitch != null) liveNotesSwitch.Checked = s.LiveNotes;
         if (redoSpeakersSwitch != null) redoSpeakersSwitch.Checked = s.RedoSpeakers;
         if (floatingSubSwitch != null) floatingSubSwitch.Checked = s.AndroidFloatingSubtitles && FloatingSubtitleOverlay.HasOverlayPermission(ctx);

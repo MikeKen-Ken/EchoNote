@@ -86,6 +86,33 @@ public sealed partial class AndroidAppModel
     private bool printsFailed;
     private Task? speakerDownload;
 
+    private const string PrivacyPrefsName = "flora_privacy_prefs";
+    private const string KeyBlockScreenCapture = "block_screen_capture";
+
+    /// Opt-in device-local preference mapping Android FLAG_SECURE across main and detail activities.
+    public bool BlockScreenCapture
+    {
+        get
+        {
+            var prefs = global::Android.App.Application.Context.GetSharedPreferences(PrivacyPrefsName, FileCreationMode.Private);
+            return prefs?.GetBoolean(KeyBlockScreenCapture, false) == true;
+        }
+        set
+        {
+            var prefs = global::Android.App.Application.Context.GetSharedPreferences(PrivacyPrefsName, FileCreationMode.Private);
+            prefs?.Edit()?.PutBoolean(KeyBlockScreenCapture, value)?.Apply();
+            Ui(() => StateChanged?.Invoke());
+        }
+    }
+
+    public void ApplyScreenSecurity(global::Android.App.Activity activity)
+    {
+        var window = activity.Window;
+        if (window == null) return;
+        if (BlockScreenCapture) window.AddFlags(global::Android.Views.WindowManagerFlags.Secure);
+        else window.ClearFlags(global::Android.Views.WindowManagerFlags.Secure);
+    }
+
     public AndroidAppModel()
     {
         Settings = AppSettings.Load();
@@ -98,6 +125,7 @@ public sealed partial class AndroidAppModel
         Models = new ModelStore { PreferChinaMirror = Settings.ChinaMirror };
         if (Settings.UseRemoteAsr && Models.IsVadReady) PrepareSpeakerModel();
         Ai = new AiClient { Provider = Settings.ActiveProvider };
+        Ai.Settings = () => Settings;
         Ai.Refresh();
 
         Translator = new TranslationService(Ai);

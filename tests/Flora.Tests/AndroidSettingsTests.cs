@@ -80,7 +80,7 @@ public class AndroidSettingsTests
             ["speakers"] = ["SpeakerVoicesTitle", "RedoSpeakersTitle", "SpeakerDisplayTitle", "SpeakerKeywordsTitle", "VoiceLibraryTitle"],
             ["recording"] = ["KeepAudioTitle", "SilenceEndTitle", "SilenceMinutesTitle", "BatteryTitle"],
             ["recognition"] = ["ModelsTitle", "MirrorTitle", "GlossaryTitle"],
-            ["general"] = ["UiLangTitle", "ThemeTitle", "UpdateTitle", "ExportLogTitle", "GitHubTitle"]
+            ["general"] = ["UiLangTitle", "ThemeTitle", "ScreenPrivacyTitle", "UpdateTitle", "ExportLogTitle", "GitHubTitle"]
         };
         static IEnumerable<string> Entries(XDocument document) => document.Descendants()
             .Select(e => (string?)e.Attribute(Android + "id"))

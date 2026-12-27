@@ -45,7 +45,7 @@ public sealed class MacAppModel
         if (Templates.All(t => t.Id != Settings.DefaultTemplateId))
         {
             Settings.DefaultTemplateId = NoteTemplates.DefaultId;
-            Settings.Save();
+            SaveSettingsNowCore();
         }
         StateChanged?.Invoke();
         Sync.RequestAutoSync(5000);
@@ -61,7 +61,7 @@ public sealed class MacAppModel
             if (Templates.All(t => t.Id != Settings.DefaultTemplateId))
             {
                 Settings.DefaultTemplateId = NoteTemplates.DefaultId;
-                Settings.Save();
+                SaveSettingsNowCore();
             }
             StateChanged?.Invoke();
         });
@@ -77,6 +77,11 @@ public sealed class MacAppModel
 
     private readonly SemaphoreSlim engineGate = new(1, 1);
     private readonly SemaphoreSlim listenGate = new(1, 1);
+    private readonly object settingsIoGate = new();
+    private readonly object settingsSaveGate = new();
+    private Timer? settingsSaveTimer;
+    private bool settingsSaveDirty;
+    private bool shuttingDown;
     private int engineEpoch;
     private Task? loading;
     private ListenEngine? listenEngine;
@@ -96,10 +101,10 @@ public sealed class MacAppModel
     {
         L.SetLanguage(Settings.UiLanguage);
         ReadingScale.Factor = Settings.ReadingScale;
-        // A recording kept for the after-meeting check outlives the app only if it crashed: drop it.
+        // Preserve any recordings left behind by a crash and repair truncated WAV headers safely.
         if (!preview)
         {
-            try { if (System.IO.Directory.Exists(Paths.Recordings)) System.IO.Directory.Delete(Paths.Recordings, true); } catch { }
+            RecoverOrphanedRecordings();
         }
         Ai.Provider = Settings.ActiveProvider;
         Ai.Settings = () => Settings;
@@ -336,7 +341,7 @@ public sealed class MacAppModel
             }
             Settings.UseRemoteAsr = useRemote;
             Settings.RemoteAsr = config.Clone();
-            Settings.Save();
+            SaveSettingsNowCore();
 
             if (useRemote && !Models.IsVadReady)
             {
@@ -379,7 +384,7 @@ public sealed class MacAppModel
             Settings.UseRemoteAsr = false;
             Settings.AsrModel = AsrModels.IdOf(nextModel);
             if (language != null) Settings.AsrLanguage = language;
-            Settings.Save();
+            SaveSettingsNowCore();
             await UnloadEnginesAsync();
             StateChanged?.Invoke();
             if (Models.IsReady(nextModel))
@@ -519,7 +524,7 @@ public sealed class MacAppModel
     {
         if (Settings.ListenMic == on) return;
         Settings.ListenMic = on;
-        Settings.Save();
+        SaveSettingsNowCore();
         if (micSwitch != null) micSwitch.On = on;
         Log.Debug($"listen: microphone {(on ? "on" : "off")}");
         StateChanged?.Invoke();
@@ -547,7 +552,7 @@ public sealed class MacAppModel
     {
         if (Settings.TranslationOn == on) return;
         Settings.TranslationOn = on;
-        Settings.Save();
+        SaveSettingsNowCore();
         if (on) Meeting?.TranslationResumed();
         StateChanged?.Invoke();
     }
@@ -778,17 +783,122 @@ public sealed class MacAppModel
         return removed;
     }
 
-    /// Reading text size (transcript lines and notes) for every open window; saved at once.
+    /// Repairs truncated RIFF/data headers on leftover crash WAV files without deleting recordings.
+    internal static int RecoverOrphanedRecordings(string? recordingsDir = null)
+    {
+        var dir = recordingsDir ?? Paths.Recordings;
+        if (!Directory.Exists(dir)) return 0;
+        var repaired = 0;
+        Span<byte> header = stackalloc byte[44];
+        Span<byte> size = stackalloc byte[4];
+        foreach (var path in Directory.EnumerateFiles(dir, "*.wav"))
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                if (fs.Length < 44) continue;
+                fs.ReadExactly(header);
+                if (!header[0..4].SequenceEqual("RIFF"u8)
+                    || !header[8..12].SequenceEqual("WAVE"u8)
+                    || !header[36..40].SequenceEqual("data"u8))
+                {
+                    continue;
+                }
+
+                var changed = false;
+                var dataLen = fs.Length - 44;
+                if ((dataLen & 1) != 0)
+                {
+                    // Trim a partial 16-bit PCM sample left by an abrupt crash.
+                    fs.SetLength(fs.Length - 1);
+                    dataLen--;
+                    changed = true;
+                }
+
+                var expectedData = (uint)Math.Min(uint.MaxValue, dataLen);
+                var expectedRiff = (uint)Math.Min(uint.MaxValue, 36 + dataLen);
+                var currentRiff = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[4..8]);
+                var currentData = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[40..44]);
+                if (currentRiff != expectedRiff || currentData != expectedData)
+                {
+                    fs.Seek(4, SeekOrigin.Begin);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(size, expectedRiff);
+                    fs.Write(size);
+                    fs.Seek(40, SeekOrigin.Begin);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(size, expectedData);
+                    fs.Write(size);
+                    changed = true;
+                }
+
+                if (changed)
+                {
+                    fs.Flush(flushToDisk: true);
+                    repaired++;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
+            {
+                // Skip files currently locked by another process or unreadable.
+            }
+        }
+        if (repaired > 0) Log.Debug($"recordings: repaired {repaired} orphaned wav header(s)");
+        return repaired;
+    }
+
+    private void SaveSettingsNowCore()
+    {
+        lock (settingsIoGate)
+        {
+            lock (settingsSaveGate)
+            {
+                settingsSaveDirty = false;
+                settingsSaveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            Settings.Save();
+        }
+    }
+
+    public void SaveSettingsDebounced(int delayMs = 200)
+    {
+        var due = Math.Max(0, delayMs);
+        lock (settingsSaveGate)
+        {
+            if (shuttingDown) return;
+            settingsSaveDirty = true;
+            settingsSaveTimer ??= new Timer(_ => FlushPendingSettingsSave(), null, Timeout.Infinite, Timeout.Infinite);
+            settingsSaveTimer.Change(due, Timeout.Infinite);
+        }
+    }
+
+    public void FlushPendingSettingsSave()
+    {
+        lock (settingsIoGate)
+        {
+            bool shouldSave;
+            lock (settingsSaveGate)
+            {
+                settingsSaveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                shouldSave = settingsSaveDirty;
+                settingsSaveDirty = false;
+            }
+            if (!shouldSave) return;
+            try { Settings.Save(); }
+            catch (Exception ex) { Log.Debug($"settings: debounced save failed ({ex.GetType().Name})"); }
+        }
+    }
+
+    /// Reading text size (transcript lines and notes) for every open window; debounced save.
     public void SetReadingScale(double value)
     {
         Settings.ReadingScale = AppSettings.ClampReadingScale(value);
         ReadingScale.Factor = Settings.ReadingScale;
-        SaveSettings();
+        SaveSettingsDebounced();
+        StateChanged?.Invoke();
     }
 
     public void SaveSettings()
     {
-        Settings.Save();
+        SaveSettingsDebounced();
         if (micSwitch != null) micSwitch.On = Settings.ListenMic;
         // The system mic changes only when 同声传译 or its routing did, not for every switch flipped.
         ApplySpeakKey(route: routedFor != (Settings.SpeakEnabled, Settings.SpeakRouteMic));
@@ -938,6 +1048,25 @@ public sealed class MacAppModel
     {
         if (Interlocked.Exchange(ref shutDown, 1) == 1) return;
         Log.Debug("app: shutting down");
+        Timer? timerToDispose;
+        lock (settingsIoGate)
+        {
+            bool shouldSave;
+            lock (settingsSaveGate)
+            {
+                shuttingDown = true;
+                timerToDispose = settingsSaveTimer;
+                settingsSaveTimer = null;
+                shouldSave = settingsSaveDirty;
+                settingsSaveDirty = false;
+            }
+            if (shouldSave)
+            {
+                try { Settings.Save(); }
+                catch (Exception ex) { Log.Debug($"settings: shutdown flush failed ({ex.GetType().Name})"); }
+            }
+        }
+        timerToDispose?.Dispose();
         Sync.Dispose();
         keyWatch?.Dispose();
         try { Routing.Restore(); }

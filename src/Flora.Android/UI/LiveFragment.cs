@@ -62,9 +62,16 @@ public sealed partial class LiveFragment : Fragment
 
     private AndroidAppModel Model => FloraApplication.CurrentModel;
 
+    private const int LiveLinesThrottleMs = 180;
     private readonly Handler tickHandler = new(Looper.MainLooper!);
     private Java.Lang.Runnable? watchdogRunnable;
     private Java.Lang.Runnable? tickRunnable;
+    private Java.Lang.Runnable? lineSyncRunnable;
+    private long lastLineSyncMs;
+    private long lineSyncVersion;
+    private long adapterGeneration;
+    private bool pendingLineScroll;
+    private bool pendingNotesRefresh;
     private ObjectAnimator? dotAnimator;
     private ActivityResultLauncher? permissionLauncher;
     private ActivityResultLauncher? snapshotPickerLauncher;
@@ -279,6 +286,7 @@ public sealed partial class LiveFragment : Fragment
     public override void OnStop()
     {
         isStarted = false;
+        CancelLineSync();
         SubscribeEvents(false);
         StopTickAndPulse();
         base.OnStop();
@@ -296,6 +304,7 @@ public sealed partial class LiveFragment : Fragment
 
     public override void OnDestroyView()
     {
+        CancelLineSync();
         StopTickAndPulse();
         activeDialog?.Dismiss();
         activeDialog = null;
@@ -641,7 +650,7 @@ public sealed partial class LiveFragment : Fragment
             livePauseBtn.Click += (_, _) => Model.TogglePaused();
 
         if (liveStopBtn != null)
-            liveStopBtn.Click += (_, _) => Model.StopMeeting(RequireContext());
+            liveStopBtn.Click += (_, _) => OnStopMeetingClicked();
 
         if (liveMicBtn != null)
             liveMicBtn.Click += (_, _) => Model.ToggleMicMuted();
@@ -887,7 +896,7 @@ public sealed partial class LiveFragment : Fragment
     private void OnLineChanged(string _) => Model.Ui(() =>
     {
         if (!isStarted || !Model.IsListening) return;
-        SyncLines(scrollIfNearBottom: true);
+        ScheduleLiveSync(scrollIfNearBottom: true, refreshNotes: false);
     });
 
     private void OnStoreChanged() => Model.Ui(() =>
@@ -895,14 +904,72 @@ public sealed partial class LiveFragment : Fragment
         if (!isStarted || !IsAdded || View == null) return;
         if (Model.IsListening)
         {
-            SyncLines(scrollIfNearBottom: false);
-            RenderNotes();
+            ScheduleLiveSync(scrollIfNearBottom: false, refreshNotes: true);
         }
         else
         {
             RenderReadyState();
         }
     });
+
+    private void ScheduleLiveSync(bool scrollIfNearBottom, bool refreshNotes)
+    {
+        pendingLineScroll |= scrollIfNearBottom;
+        pendingNotesRefresh |= refreshNotes;
+        if (lineSyncRunnable != null) return;
+
+        var now = SystemClock.UptimeMillis();
+        var elapsed = now - lastLineSyncMs;
+        // Always hold a short coalescing window so paired LineChanged + Store.Changed fire once.
+        var delay = elapsed >= LiveLinesThrottleMs ? 160 : Math.Max(50, LiveLinesThrottleMs - elapsed);
+        lineSyncRunnable = new Java.Lang.Runnable(() =>
+        {
+            lineSyncRunnable = null;
+            var doScroll = pendingLineScroll;
+            var doNotes = pendingNotesRefresh;
+            pendingLineScroll = false;
+            pendingNotesRefresh = false;
+            if (!isStarted || !IsAdded || View == null || !Model.IsListening) return;
+            lastLineSyncMs = SystemClock.UptimeMillis();
+            SyncLines(scrollIfNearBottom: doScroll, runInBackground: true);
+            if (doNotes) RenderNotes();
+        });
+        tickHandler.PostDelayed(lineSyncRunnable, delay);
+    }
+
+    private void CancelLineSync()
+    {
+        lineSyncVersion++;
+        pendingLineScroll = false;
+        pendingNotesRefresh = false;
+        if (lineSyncRunnable != null)
+        {
+            tickHandler.RemoveCallbacks(lineSyncRunnable);
+            lineSyncRunnable.Dispose();
+            lineSyncRunnable = null;
+        }
+    }
+
+    private void OnStopMeetingClicked()
+    {
+        if (!IsAdded || Context == null) return;
+        var elapsed = Model.Meeting?.IsListening == true ? Model.Meeting.ElapsedSeconds : 0;
+        if (elapsed > 30)
+        {
+            activeDialog?.Dismiss();
+            activeDialog = new MaterialAlertDialogBuilder(RequireContext())
+                .SetTitle(L.T("结束会议") + "？")!
+                .SetMessage($"{TranscriptExport.Clock(elapsed)} · {L.T("停止收听")}")!
+                .SetNegativeButton(L.T("继续记录"), (_, _) => { })!
+                .SetPositiveButton(L.T("结束会议"), (_, _) =>
+                {
+                    if (IsAdded && Context != null) Model.StopMeeting(RequireContext());
+                })!
+                .Show();
+            return;
+        }
+        Model.StopMeeting(RequireContext());
+    }
 
     private void OnNotesChanged() => Model.Ui(() =>
     {
@@ -1658,16 +1725,52 @@ public sealed partial class LiveFragment : Fragment
         }
     }
 
-    private void SyncLines(bool scrollIfNearBottom)
+    private void SyncLines(bool scrollIfNearBottom, bool runInBackground = false)
     {
         if (linesAdapter == null || liveLinesRecycler == null || linesLayoutManager == null) return;
 
         var wasNearBottom = scrollIfNearBottom && (autoFollow || IsNearBottom());
         var prevCount = linesAdapter.ItemCount;
+        var liveId = Model.LiveSessionId;
+        var showDst = Model.Settings.TranslationOn;
+        var primaryColor = ColorPrimary;
+        var fallbackColor = ColorSpeakerFallback;
+        var lang = L.Language;
+        var requestVersion = ++lineSyncVersion;
 
-        var session = Model.LiveSessionId is { } id ? Model.Store.Snapshot(id) : null;
-        var items = BuildLineItems(session);
-        linesAdapter.Submit(items);
+        if (!runInBackground || liveId == null)
+        {
+            var session = liveId is { } id ? Model.Store.Snapshot(id) : null;
+            var items = BuildLineItems(session, showDst, primaryColor, fallbackColor);
+            ApplyLineItems(items, diff: null, expectedGen: adapterGeneration, wasNearBottom, prevCount);
+            return;
+        }
+
+        var oldSnapshot = linesAdapter.SnapshotItems();
+        var expectedGen = adapterGeneration;
+        _ = Task.Run(() =>
+        {
+            var session = Model.Store.Snapshot(liveId);
+            var items = BuildLineItems(session, showDst, primaryColor, fallbackColor);
+            var diff = DiffUtil.CalculateDiff(new LiveLineAdapter.LineDiffCallback(oldSnapshot, items));
+            Model.Ui(() =>
+            {
+                if (!isStarted || !IsAdded || View == null || requestVersion != lineSyncVersion || L.Language != lang)
+                    return;
+                var stillNearBottom = scrollIfNearBottom && (autoFollow || IsNearBottom());
+                ApplyLineItems(items, expectedGen == adapterGeneration ? diff : null, expectedGen, stillNearBottom, linesAdapter?.ItemCount ?? prevCount);
+            });
+        });
+    }
+
+    private void ApplyLineItems(List<LiveLineItem> items, DiffUtil.DiffResult? diff, long expectedGen, bool wasNearBottom, int prevCount)
+    {
+        if (linesAdapter == null || liveLinesRecycler == null) return;
+        if (diff != null && expectedGen == adapterGeneration)
+            linesAdapter.SubmitWithDiff(items, diff);
+        else
+            linesAdapter.Submit(items);
+        adapterGeneration++;
 
         var hasDraft = liveDraftBar?.Visibility == ViewStates.Visible;
         if (liveLinesEmptyHint != null)
@@ -1681,14 +1784,13 @@ public sealed partial class LiveFragment : Fragment
         }
     }
 
-    private List<LiveLineItem> BuildLineItems(Session? session)
+    private List<LiveLineItem> BuildLineItems(Session? session, bool showDst, int primaryColor, int fallbackColor)
     {
         if (session == null || session.Lines.Count == 0) return [];
 
         var numbers = SpeakerLabels.Numbers(session);
         var names = SpeakerLabels.Names(session);
         var displayMode = Model.SpeakerDisplayFor(session);
-        var showDst = Model.Settings.TranslationOn;
         var localStart = session.StartedAt.ToLocalTime();
 
         var items = new List<LiveLineItem>(session.Lines.Count);
@@ -1703,10 +1805,10 @@ public sealed partial class LiveFragment : Fragment
                     ? SpeakerLabels.Format(speaker, names.GetValueOrDefault(speaker), displayMode, num => L.F("发言人 {0}", num))
                     : L.T("发言人");
             var color = isMe
-                ? ColorPrimary
+                ? primaryColor
                 : number is { } num
                     ? LiveNotesViewBuilder.SpeakerColor(num)
-                    : ColorSpeakerFallback;
+                    : fallbackColor;
             var renamable = !isMe && line.Voice != null && number != null;
             var dst = showDst ? (Model.Meeting?.Shown(line.Id) ?? line.Dst) : null;
             var fixes = line.Fixes;
@@ -2185,9 +2287,17 @@ public sealed partial class LiveFragment : Fragment
 
         public override int ItemCount => items.Count;
 
+        public List<LiveLineItem> SnapshotItems() => items;
+
         public void Submit(List<LiveLineItem> next)
         {
             var diff = DiffUtil.CalculateDiff(new LineDiffCallback(items, next));
+            items = next;
+            diff.DispatchUpdatesTo(this);
+        }
+
+        public void SubmitWithDiff(List<LiveLineItem> next, DiffUtil.DiffResult diff)
+        {
             items = next;
             diff.DispatchUpdatesTo(this);
         }
@@ -2303,7 +2413,7 @@ public sealed partial class LiveFragment : Fragment
             }
         }
 
-        private sealed class LineDiffCallback(List<LiveLineItem> oldList, List<LiveLineItem> newList)
+        internal sealed class LineDiffCallback(List<LiveLineItem> oldList, List<LiveLineItem> newList)
             : DiffUtil.Callback
         {
             public override int OldListSize => oldList.Count;

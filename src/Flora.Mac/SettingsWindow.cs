@@ -328,7 +328,7 @@ public sealed partial class SettingsWindow : Window
             SliderRow(opacityText, opacity, 4),
             Helper(L.T("调整实时面板和悬浮字幕的整体不透明度，方便透视查看背后的演示或会议画面。")),
             Switch(L.T("共享屏幕时，对对方隐藏实时面板和字幕"), s.HideFromCaptures, on => { s.HideFromCaptures = on; Save(); App.Instance.ApplyCapturable(); }, 10),
-            Helper(L.T("打开后截图、录屏和屏幕共享里都看不到它们，只有你自己看得到（窗口上会标「对方看不到」）。默认关闭，可以正常截图。")));
+            Helper("默认开启：" + L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）") + " · " + L.T("共享中可见")));
 
         // 发言人
         speakerKeywordsCount = new TextBlock { Foreground = Palette.Grey, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };

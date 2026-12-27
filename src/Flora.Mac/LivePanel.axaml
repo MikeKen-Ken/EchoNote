@@ -18,7 +18,7 @@
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="ClockText" Text="00:00" Foreground="{DynamicResource NightMuted}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                    <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0" IsVisible="False"
+                    <Border x:Name="Shared" Background="{DynamicResource NightPill}" BorderBrush="{DynamicResource NightBorder}" BorderThickness="1" CornerRadius="9" Padding="7,2" Margin="8,0,0,0" IsVisible="False"
                             ToolTip.Tip="{local:Loc '截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）'}" VerticalAlignment="Center">
                         <TextBlock x:Name="SharedText" Text="{local:Loc 对方看不到}" Foreground="{DynamicResource NightText}" FontSize="11" VerticalAlignment="Center"/>
                     </Border>
@@ -99,12 +99,36 @@
             </DockPanel>
 
             <Grid Grid.Row="3" Margin="4,0,4,6">
-                <ScrollViewer x:Name="LinesScroll" VerticalScrollBarVisibility="Auto" Padding="12,4,12,4">
-                    <LayoutTransformControl LayoutTransform="{x:Static local:ReadingScale.Transform}">
-                    <StackPanel>
-                        <ItemsControl x:Name="LinesList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="local:LineVM">
+                <Grid x:Name="LinesPane" RowDefinitions="*,Auto">
+                    <ListBox x:Name="LinesList" Grid.Row="0" Background="Transparent" BorderThickness="0" Padding="12,4,12,4"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0"/>
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="MinHeight" Value="0"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            </Style>
+                            <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                                <Setter Property="Background" Value="Transparent"/>
+                            </Style>
+                            <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+                                <Setter Property="Background" Value="Transparent"/>
+                            </Style>
+                            <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                                <Setter Property="Background" Value="Transparent"/>
+                            </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="local:LineVM">
+                                <LayoutTransformControl LayoutTransform="{x:Static local:ReadingScale.Transform}">
                                     <Grid Margin="0,0,0,14" ColumnDefinitions="3,*">
                                         <Rectangle Fill="{Binding WhoBrush}" RadiusX="1.5" RadiusY="1.5"/>
                                         <StackPanel Grid.Column="1" Margin="10,0,0,0">
@@ -120,21 +144,23 @@
                                             <SelectableTextBlock Text="{Binding Src}" Foreground="{DynamicResource NightMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <Border x:Name="LiveBox" IsVisible="False" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                </LayoutTransformControl>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="EmptyHint" Grid.Row="0" FontSize="13" Foreground="{DynamicResource NightFaint}" TextWrapping="Wrap" Margin="14,20,14,0"
+                               VerticalAlignment="Top" IsHitTestVisible="False"
+                               Text="{local:Loc 电脑里有人说话时，逐字稿会一句句出现在这里。}"/>
+                    <Border x:Name="LiveBox" Grid.Row="1" IsVisible="False" BorderBrush="{DynamicResource SubtitleBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="12,4,12,4">
+                        <LayoutTransformControl LayoutTransform="{x:Static local:ReadingScale.Transform}">
                             <StackPanel>
                                 <TextBlock x:Name="LiveWho" Text="{local:Loc 正在说…}" Foreground="{DynamicResource NightMuted}" FontSize="11"/>
                                 <TextBlock x:Name="LiveDst" Foreground="{DynamicResource NightText}" FontSize="15" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                 <TextBlock x:Name="LiveSrc" Foreground="{DynamicResource NightFaint}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
                             </StackPanel>
-                        </Border>
-                        <TextBlock x:Name="EmptyHint" FontSize="13" Foreground="{DynamicResource NightFaint}" TextWrapping="Wrap" Margin="2,16,2,0"
-                                   Text="{local:Loc 电脑里有人说话时，逐字稿会一句句出现在这里。}"/>
-                    </StackPanel>
-                    </LayoutTransformControl>
-                </ScrollViewer>
+                        </LayoutTransformControl>
+                    </Border>
+                </Grid>
                 <ScrollViewer x:Name="NotesScroll" VerticalScrollBarVisibility="Auto" Padding="14,4,14,4" IsVisible="False">
                     <LayoutTransformControl LayoutTransform="{x:Static local:ReadingScale.Transform}">
                         <ContentControl x:Name="NotesHost"/>

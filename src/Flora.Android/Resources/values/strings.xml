@@ -7,4 +7,6 @@
   <string name="shortcut_records_long">查看历史会议记录</string>
   <string name="widget_quick_record_name">拾声 · 一键开会</string>
   <string name="widget_quick_record_desc">点击直接开启会议录音或查看历史会议记录</string>
+  <string name="settings_screen_privacy_title">防录屏/投屏隐私保护</string>
+  <string name="settings_screen_privacy_sub">开启后阻止系统截屏、录屏和投屏显示主界面与会议详情（默认关闭）</string>
 </resources>

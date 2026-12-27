@@ -7,4 +7,6 @@
   <string name="shortcut_records_long">회의 기록 보기</string>
   <string name="widget_quick_record_name">EchoNote · 빠른 회의 시작</string>
   <string name="widget_quick_record_desc">눌러서 바로 회의 녹음을 시작하거나 기록을 확인합니다</string>
+  <string name="settings_screen_privacy_title">화면 캡처 및 공유 보호</string>
+  <string name="settings_screen_privacy_sub">켜면 메인 및 회의 상세 화면의 스크린샷·녹화·화면 공유를 차단합니다 (기본 꺼짐)</string>
 </resources>

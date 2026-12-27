@@ -7,4 +7,6 @@
   <string name="shortcut_records_long">会議記録一覧を開く</string>
   <string name="widget_quick_record_name">EchoNote · クイック録音</string>
   <string name="widget_quick_record_desc">タップして会議録音を開始、または会議記録を開きます</string>
+  <string name="settings_screen_privacy_title">画面キャプチャ・共有の保護</string>
+  <string name="settings_screen_privacy_sub">オンにするとメイン画面と会議詳細のスクショ・録画・画面共有を防ぎます（既定オフ）</string>
 </resources>

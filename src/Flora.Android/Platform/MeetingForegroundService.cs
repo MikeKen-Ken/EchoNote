@@ -396,10 +396,12 @@ public sealed class MeetingForegroundService : Service
     private Action<string>? activeFailedHandler;
     private bool subscribedToModelState;
     private bool micSilenced;
-    private bool durationTickScheduled;
     private bool isDrainingJobs;
     private bool isForeground;
     private long recordingStartElapsedMs;
+    private long pausedAtElapsedMs;
+    private long totalPausedMs;
+    private bool lastKnownPaused;
     private int lastStartId;
 
     public override IBinder? OnBind(Intent? intent) => null;
@@ -664,6 +666,9 @@ public sealed class MeetingForegroundService : Service
             {
                 phase = ServicePhase.Recording;
                 recordingStartElapsedMs = SystemClock.ElapsedRealtime();
+                pausedAtElapsedMs = 0;
+                totalPausedMs = 0;
+                lastKnownPaused = false;
                 micSilenced = Model.IsMicSilenced;
             }
         }
@@ -704,7 +709,6 @@ public sealed class MeetingForegroundService : Service
                     return;
                 }
                 UpdateRecordingNotification();
-                ScheduleDurationTick();
                 return;
             }
 
@@ -713,7 +717,6 @@ public sealed class MeetingForegroundService : Service
         }
 
         UpdateRecordingNotification();
-        ScheduleDurationTick();
     }
 
     private void HandleStopRecordingCommand(bool startedViaForegroundService)
@@ -1213,56 +1216,40 @@ public sealed class MeetingForegroundService : Service
         }
     }
 
-    private void ScheduleDurationTick()
-    {
-        if (durationTickScheduled) return;
-        durationTickScheduled = true;
-        mainHandler.PostDelayed(OnDurationTick, 1000);
-    }
-
-    private void StopDurationTick()
-    {
-        durationTickScheduled = false;
-        mainHandler.RemoveCallbacks(OnDurationTick);
-    }
-
-    private void OnDurationTick()
-    {
-        if (!durationTickScheduled) return;
-
-        bool isRecording;
-        lock (stateGate)
-        {
-            isRecording = phase == ServicePhase.Recording;
-        }
-
-        if (!isRecording)
-        {
-            durationTickScheduled = false;
-            return;
-        }
-
-        UpdateRecordingNotification();
-        mainHandler.PostDelayed(OnDurationTick, 1000);
-    }
+    private static void StopDurationTick() { }
 
     private void UpdateRecordingNotification()
     {
         bool silenced;
         long startMs;
+        var nowMs = SystemClock.ElapsedRealtime();
+        var paused = Model.IsPaused;
+        long fallbackElapsedMs;
         lock (stateGate)
         {
             if (phase is not (ServicePhase.StartingRecording or ServicePhase.Recording)) return;
             silenced = micSilenced;
             startMs = recordingStartElapsedMs;
+            if (paused && !lastKnownPaused)
+            {
+                lastKnownPaused = true;
+                pausedAtElapsedMs = nowMs;
+            }
+            else if (!paused && lastKnownPaused)
+            {
+                if (pausedAtElapsedMs > 0)
+                    totalPausedMs += Math.Max(0, nowMs - pausedAtElapsedMs);
+                pausedAtElapsedMs = 0;
+                lastKnownPaused = false;
+            }
+            var effectiveNow = paused && pausedAtElapsedMs > 0 ? pausedAtElapsedMs : nowMs;
+            fallbackElapsedMs = startMs > 0 ? Math.Max(0, effectiveNow - startMs - totalPausedMs) : 0;
         }
 
         var elapsed = Model.Meeting?.IsListening == true
             ? TimeSpan.FromSeconds(Model.Meeting.ElapsedSeconds)
-            : startMs > 0
-                ? TimeSpan.FromMilliseconds(Math.Max(0, SystemClock.ElapsedRealtime() - startMs))
-                : TimeSpan.Zero;
-        Notify(BuildRecordingNotification(elapsed, silenced, paused: Model.IsPaused, muted: Model.IsMicMuted));
+            : TimeSpan.FromMilliseconds(fallbackElapsedMs);
+        Notify(BuildRecordingNotification(elapsed, silenced, paused: paused, muted: Model.IsMicMuted));
     }
 
     private void EnsureNotificationChannel()
@@ -1367,19 +1354,32 @@ public sealed class MeetingForegroundService : Service
         var contentText = paused
             ? $"{duration} · {L.T("已暂停")}"
             : muted
-                ? $"{duration} · {L.T("已闭麦")}"
+                ? L.T("已闭麦")
                 : silenced
-                    ? $"{duration} · {L.T("麦克风被系统静音")}"
-                    : duration;
+                    ? L.T("麦克风被系统静音")
+                    : L.T("收听中");
 
-        return CreateBaseNotificationBuilder(
+        var builder = CreateBaseNotificationBuilder(
                 title: Brand.Name + (paused ? L.T(" · 已暂停") : L.T(" · 正在记录")),
                 text: contentText,
                 accentColorHex: paused || silenced ? "#D9822B" : muted ? "#D5484D" : "#22B07D",
                 category: NotificationCompat.CategoryService)
             .AddAction(0, paused ? L.T("继续") : L.T("暂停"), BuildServicePendingIntent(ActionTogglePause, RequestCodeTogglePause))!
-            .AddAction(0, L.T("结束会议"), BuildServicePendingIntent(ActionStopRecording, RequestCodeStop))!
-            .Build()!;
+            .AddAction(0, L.T("结束会议"), BuildServicePendingIntent(ActionStopRecording, RequestCodeStop))!;
+
+        // Use Android's native Chronometer while actively recording to eliminate 1 Hz Binder IPC wakeups.
+        if (paused)
+        {
+            builder.SetUsesChronometer(false)!.SetShowWhen(false);
+        }
+        else
+        {
+            var elapsedMs = Math.Max(0L, (long)Math.Round(elapsed.TotalMilliseconds));
+            var baseWhen = Java.Lang.JavaSystem.CurrentTimeMillis() - elapsedMs;
+            builder.SetShowWhen(true)!.SetUsesChronometer(true)!.SetWhen(baseWhen);
+        }
+
+        return builder.Build()!;
     }
 
     private Notification BuildPostProcessNotification()

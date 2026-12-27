@@ -7,4 +7,6 @@
   <string name="shortcut_records_long">View meeting records</string>
   <string name="widget_quick_record_name">EchoNote · Quick Record</string>
   <string name="widget_quick_record_desc">Tap to start a meeting recording or open meeting records</string>
+  <string name="settings_screen_privacy_title">Screen capture privacy</string>
+  <string name="settings_screen_privacy_sub">Block screenshots, screen recording, and casting on main and detail screens (off by default)</string>
 </resources>

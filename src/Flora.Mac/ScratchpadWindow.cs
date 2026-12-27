@@ -22,9 +22,11 @@ public sealed class ScratchpadWindow : Window
     private readonly TextBox editor;
     private readonly TextBlock charCount = new() { FontSize = 11.5, Foreground = Palette.Grey, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button clearBtn;
+    private readonly MacAppModel? model;
 
-    public ScratchpadWindow(Session session, Action<string> onSave)
+    public ScratchpadWindow(Session session, Action<string> onSave, MacAppModel? model = null)
     {
+        this.model = model;
         Title = L.T("随手记");
         Icon = Icons.Window();
         Width = 520;
@@ -158,12 +160,26 @@ public sealed class ScratchpadWindow : Window
             else if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Meta)) { e.Handled = true; CommitAndClose(); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         RefreshState();
-        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        void OnStateChanged() => Dispatcher.UIThread.Post(ApplyCapturable);
+        if (this.model != null) this.model.StateChanged += OnStateChanged;
+        Closed += (_, _) =>
         {
-            editor.Focus();
-            editor.CaretIndex = (editor.Text ?? "").Length;
-        }, DispatcherPriority.Loaded);
+            if (this.model != null) this.model.StateChanged -= OnStateChanged;
+        };
+        Opened += (_, _) =>
+        {
+            ApplyCapturable();
+            Dispatcher.UIThread.Post(() =>
+            {
+                editor.Focus();
+                editor.CaretIndex = (editor.Text ?? "").Length;
+            }, DispatcherPriority.Loaded);
+        };
     }
+
+    private IntPtr NativeHandle => TryGetPlatformHandle() is { HandleDescriptor: "NSWindow" } h ? h.Handle : IntPtr.Zero;
+
+    public void ApplyCapturable() => MacWindows.SetCapturable(NativeHandle, !(model?.Settings.HideFromCaptures ?? true));
 
     /// Opens it in front: the app may not be active (the live panel never takes the keyboard).
     public void ShowInFront(Window? owner)

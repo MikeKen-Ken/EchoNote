@@ -40,6 +40,8 @@ public sealed class AskMeetingWindow : Window
     private readonly TextBlock modelLabel = new() { FontSize = 11.5, Foreground = Palette.Grey, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button sendBtn;
     private Border? thinking;
+    private CancellationTokenSource? streamCts;
+    private bool isClosed;
     private bool groupScope;
     private bool busy;
 
@@ -280,6 +282,40 @@ public sealed class AskMeetingWindow : Window
         clearBtn.IsVisible = true;
         AppendUser(q);
         ShowThinking();
+        using var cts = new CancellationTokenSource();
+        streamCts = cts;
+        var streamed = new System.Text.StringBuilder();
+        SelectableTextBlock? streamBox = null;
+        Border? streamCard = null;
+        var uiDirty = 0;
+
+        void FlushStream()
+        {
+            Interlocked.Exchange(ref uiDirty, 0);
+            if (isClosed) return;
+            var snapshotText = "";
+            lock (streamed) snapshotText = streamed.ToString();
+            if (snapshotText.Length == 0) return;
+            if (streamBox == null)
+            {
+                RemoveThinking();
+                (streamCard, streamBox) = AppendStreamingAnswer(snapshotText);
+            }
+            else
+            {
+                streamBox.Text = snapshotText;
+            }
+            Dispatcher.UIThread.Post(chatScroll.ScrollToEnd, DispatcherPriority.Background);
+        }
+
+        void OnDelta(string delta)
+        {
+            if (string.IsNullOrEmpty(delta) || isClosed) return;
+            lock (streamed) streamed.Append(delta);
+            if (Interlocked.Exchange(ref uiDirty, 1) == 0)
+                Dispatcher.UIThread.Post(FlushStream, DispatcherPriority.Background);
+        }
+
         try
         {
             string answer;
@@ -287,7 +323,8 @@ public sealed class AskMeetingWindow : Window
             {
                 var sessions = GroupSessions();
                 if (sessions.Count == 0 && model.Store.Snapshot(SessionId) is { } single) sessions = [single];
-                answer = await MeetingQa.AskGroupAsync(model.Ai, sessions, groupName ?? "", q, history, model.Settings.SpeakerDisplay);
+                answer = await MeetingQa.AskGroupStreamAsync(
+                    model.Ai, sessions, groupName ?? "", q, OnDelta, history, model.Settings.SpeakerDisplay, cts.Token);
             }
             else
             {
@@ -297,15 +334,24 @@ public sealed class AskMeetingWindow : Window
                     ShowError(L.T("会议不存在或已被删除"));
                     return;
                 }
-                answer = await MeetingQa.AskSessionAsync(model.Ai, snap, q, history, model.Settings.SpeakerDisplay);
+                answer = await MeetingQa.AskSessionStreamAsync(
+                    model.Ai, snap, q, OnDelta, history, model.Settings.SpeakerDisplay, cts.Token);
             }
+            if (isClosed) return;
             RemoveThinking();
             history.Add(new QaTurn(q, answer, DateTime.UtcNow));
+            if (streamCard != null) chatPanel.Children.Remove(streamCard);
             AppendAnswer(answer);
+        }
+        catch (OperationCanceledException) when (isClosed || cts.IsCancellationRequested)
+        {
+            if (!isClosed) RemoveThinking();
         }
         catch (AiException ex)
         {
+            if (isClosed) return;
             RemoveThinking();
+            if (streamCard != null && streamed.Length == 0) chatPanel.Children.Remove(streamCard);
             ShowError(ex.Failure switch
             {
                 AiFailure.InvalidKey => L.T("AI 服务的 key 不可用，请到设置里检查。"),
@@ -316,16 +362,49 @@ public sealed class AskMeetingWindow : Window
         }
         catch (Exception ex)
         {
+            if (isClosed) return;
             RemoveThinking();
+            if (streamCard != null && streamed.Length == 0) chatPanel.Children.Remove(streamCard);
             Log.Debug($"qa: failed ({ex.GetType().Name})");
             ShowError(L.T("回答失败，请稍后再试。"));
         }
         finally
         {
+            if (ReferenceEquals(streamCts, cts)) streamCts = null;
             busy = false;
-            UpdateInput();
-            input.Focus();
+            if (!isClosed)
+            {
+                UpdateInput();
+                input.Focus();
+            }
         }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        isClosed = true;
+        try { streamCts?.Cancel(); } catch { }
+        base.OnClosed(e);
+    }
+
+    private (Border Card, SelectableTextBlock Body) AppendStreamingAnswer(string initial)
+    {
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var left = new StackPanel { Orientation = Orientation.Horizontal };
+        var b = Badges.Soft("✦", 22, 11, 6);
+        b.Margin = new Thickness(0, 0, 8, 0);
+        left.Children.Add(b);
+        left.Children.Add(new TextBlock { Text = model.Ai.Describe, FontSize = 12, FontWeight = FontWeight.Medium, Foreground = Palette.Grey, VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(left);
+        var body = new SelectableTextBlock { Text = initial, FontSize = 13.5, LineHeight = 22, TextWrapping = TextWrapping.Wrap };
+        var card = new Border
+        {
+            Background = Palette.Surface, BorderBrush = Badges.Subtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14, 14, 14, 4),
+            Padding = new Thickness(15, 12, 15, 13), Margin = new Thickness(0, 0, 32, 14),
+            Child = new StackPanel { Children = { head, body } },
+        };
+        chatPanel.Children.Add(card);
+        return (card, body);
     }
 
     private void ShowError(string message)

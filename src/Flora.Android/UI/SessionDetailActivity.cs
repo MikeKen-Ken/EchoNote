@@ -187,6 +187,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private bool waitingNotesResult;
     private int glossaryRevision;
     private string? notesRenderKey;
+    private string? cachedVideosSessionId;
+    private string? videosLoadingSessionId;
+    private PocketMedia[]? cachedVideos;
+    private int videosLoadGeneration;
     private NotesSearchSession? notesSearch;
     private readonly List<UnifiedSearchMatch> searchMatches = [];
     private int searchMatchIndex = -1;
@@ -195,6 +199,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        Model.ApplyScreenSecurity(this);
         SetContentView(Resource.Layout.activity_session_detail);
 
         sessionId = savedInstanceState?.GetString(StateSessionId)
@@ -274,6 +279,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
         base.OnStart();
         isStarted = true;
         notesRenderKey = null;
+        cachedVideosSessionId = null;
+        videosLoadingSessionId = null;
+        cachedVideos = null;
+        videosLoadGeneration++;
         audioProbeSessionId = null;
         SubscribeEvents(true);
         RefreshAll(allowSearchJump: !searchAutoSwitched && searchQuery.Length > 0);
@@ -282,6 +291,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     protected override void OnResume()
     {
         base.OnResume();
+        Model.ApplyScreenSecurity(this);
         if (isStarted) RefreshAll(allowSearchJump: false);
     }
 
@@ -308,6 +318,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     protected override void OnDestroy()
     {
         SubscribeEvents(false);
+        videosLoadGeneration++;
         audioProbeGeneration++;
         ReleaseAudioPlayer();
         activePopup?.Dismiss();
@@ -553,6 +564,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void OnModelStateChanged() => Model.Ui(() =>
     {
+        Model.ApplyScreenSecurity(this);
         if (IsAlive()) RefreshAll(allowSearchJump: false);
     });
 
@@ -1069,7 +1081,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
         var builtIn = tpl.BuiltIn;
         var isBusy = IsNotesBusyForSession();
         var notesRevision = Model.Store.GetNotesRevision(session.Id);
-        var videos = Model.Store.Videos(session.Id);
+        var videos = string.Equals(cachedVideosSessionId, session.Id, StringComparison.Ordinal) && cachedVideos != null
+            ? cachedVideos
+            : [];
         var snapshotCount = session.Snapshots?.Count ?? 0;
         var snapshotsKey = snapshotCount > 0
             ? string.Join(";", session.Snapshots!.Select(s => $"{s.Id}:{s.FileName}:{s.Caption}"))
@@ -1096,7 +1110,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
             session.Notes?.IsEmpty ?? true,
             session.Notes?.UpdatedAt?.Ticks ?? 0L);
 
-        if (key == notesRenderKey) return;
+        if (key == notesRenderKey)
+        {
+            if (!string.Equals(cachedVideosSessionId, session.Id, StringComparison.Ordinal))
+                EnsureVideosLoadedAsync(session.Id);
+            return;
+        }
         notesRenderKey = key;
         notesRenderGeneration++;
 
@@ -1128,6 +1147,42 @@ public sealed class SessionDetailActivity : AppCompatActivity
             button.Click += (_, _) => ShowVideo(video);
             notesContainer.AddView(button, index++);
         }
+
+        if (!string.Equals(cachedVideosSessionId, session.Id, StringComparison.Ordinal))
+            EnsureVideosLoadedAsync(session.Id);
+    }
+
+    private void EnsureVideosLoadedAsync(string targetId)
+    {
+        if (string.Equals(cachedVideosSessionId, targetId, StringComparison.Ordinal)
+            || string.Equals(videosLoadingSessionId, targetId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        videosLoadingSessionId = targetId;
+        var gen = ++videosLoadGeneration;
+        _ = Task.Run(() =>
+        {
+            PocketMedia[] loaded;
+            try { loaded = Model.Store.Videos(targetId); }
+            catch { loaded = []; }
+            Model.Ui(() =>
+            {
+                if (gen != videosLoadGeneration) return;
+                videosLoadingSessionId = null;
+                if (!IsAlive() || !string.Equals(sessionId, targetId, StringComparison.Ordinal)) return;
+                var hadVideos = cachedVideos is { Length: > 0 };
+                cachedVideosSessionId = targetId;
+                cachedVideos = loaded;
+                if (loaded.Length > 0 || hadVideos)
+                {
+                    notesRenderKey = null;
+                    if (Model.Store.Snapshot(targetId) is { } latest)
+                        RenderNotes(latest);
+                }
+            });
+        });
     }
 
     private View CreateUserNotesCard(string? userNotes)

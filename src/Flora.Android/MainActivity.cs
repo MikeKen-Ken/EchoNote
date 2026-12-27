@@ -78,6 +78,7 @@ public sealed class MainActivity : AppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        Model.ApplyScreenSecurity(this);
         SetContentView(Resource.Layout.activity_main);
 
         setupLauncher = RegisterForActivityResult(
@@ -452,6 +453,7 @@ public sealed class MainActivity : AppCompatActivity
     {
         base.OnResume();
         isResumed = true;
+        Model.ApplyScreenSecurity(this);
         Flora.App.Platform.PocketJobs.Kick(this, restore: true);
         ApplyLanguage();
         if (Model.Settings.OnboardingDone && Model.Models.Ready)
@@ -504,7 +506,11 @@ public sealed class MainActivity : AppCompatActivity
 
     private void OnLanguageChanged() => Model.Ui(ApplyLanguage);
 
-    private void OnModelStateChanged() => Model.Ui(ApplyLanguage);
+    private void OnModelStateChanged() => Model.Ui(() =>
+    {
+        Model.ApplyScreenSecurity(this);
+        ApplyLanguage();
+    });
 
     private void OnMeetingEnded(string sessionId) => Model.Ui(() =>
     {
