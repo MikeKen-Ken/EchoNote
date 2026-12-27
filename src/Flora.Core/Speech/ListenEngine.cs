@@ -39,6 +39,10 @@ public sealed class ListenEngine : IDisposable
     /// with no pause the VAD hands over both people at once.
     /// Gets the stretch and its recognition (with sentence ends).
     public Func<float[], Recognized, IReadOnlyList<int>>? Turns { get; set; }
+    /// Optional bypass for microphone text-LCS echo checks (defaults to IAudioEchoContext.IsHeadphoneOutput).
+    public Func<bool>? BypassTextEcho { get; set; }
+    /// Optional render endpoint latency in seconds for dynamic EchoCheck.CalibrateMaxLag.
+    public Func<double>? RenderLatencySeconds { get; set; }
     /// Seconds of audio processed since Start (the first channel's clock).
     public double FedSeconds => channels.Count == 0 ? 0 : Interlocked.Read(ref channels[0].Fed) / (double)Recognizer.SampleRate;
 
@@ -466,7 +470,8 @@ public sealed class ListenEngine : IDisposable
                 if (pcSaid.Length > 150) pcSaid = pcSaid[^150..];
             }
             // The PC's words back through the microphone are not someone talking: they never hold the line.
-            bool Talking(Channel o) => o.Partial.Length > 0 && !(o.Index == 1 && EchoCheck.IsEcho(o.Partial, pcSaid));
+            var bypassEcho = EchoCheck.ShouldBypass(PcSource, BypassTextEcho);
+            bool Talking(Channel o) => o.Partial.Length > 0 && !(o.Index == 1 && !bypassEcho && EchoCheck.IsEcho(o.Partial, pcSaid));
             if (showing != null && !channels.Contains(showing)) showing = null;
             var was = showing;
             if (showing == null || !Talking(showing)) showing = Talking(c) ? c : channels.FirstOrDefault(Talking);
@@ -488,7 +493,7 @@ public sealed class ListenEngine : IDisposable
         {
             var otherTalking = channels.Count > 1 && channels.Any(o => o != c && o.Partial.Length > 0);
             var every = otherTalking ? partialEvery * 2 : partialEvery;
-            if (c.Index == 1 && c.Partial.Length > 0 && EchoCheck.IsEcho(c.Partial, pcSaid))
+            if (c.Index == 1 && c.Partial.Length > 0 && !EchoCheck.ShouldBypass(PcSource, BypassTextEcho) && EchoCheck.IsEcho(c.Partial, pcSaid))
                 every = partialEvery * 5;
             return every;
         }
@@ -581,7 +586,7 @@ public sealed class ListenEngine : IDisposable
                 }
 
                 Interlocked.Add(ref c.QueuedSamples, -rawChunk.Length);
-                var chunk = SanitizeChunk(rawChunk);
+                var chunk = EchoCheck.SanitizeSamples(rawChunk);
                 if (!eventsClosed) Audio?.Invoke(c.Index, chunk);
                 for (var i = 0; i < chunk.Length; i++) history[(fed + i) % history.Length] = chunk[i];
                 fed += chunk.Length;
@@ -620,7 +625,7 @@ public sealed class ListenEngine : IDisposable
                     if (runStart < 0) runStart = Math.Max(consumed, fed - (long)(0.6 * rate));
                     if (fed - runStart >= (long)(maxSpeech * rate))
                     {
-                        var full = Slice(history, runStart, fed);
+                        var full = EchoCheck.SliceRing(history, runStart, fed);
                         long cutAt;
                         if (!recognizer.IsRemote && recognizer.CanDecodeSubsegments)
                         {
@@ -684,7 +689,7 @@ public sealed class ListenEngine : IDisposable
                                 Log.Debug($"listen: [{c.Index}] live line slid: {(fed - from) / (double)rate:0.0} s since {(keptTo > 0 ? "a clause end" : "it began")}, tokens {(lastHeard?.Tokens?.Length ?? -1)}");
                                 from = fed - PartialSeconds * rate;
                             }
-                            var slice = Slice(history, from, fed);
+                            var slice = EchoCheck.SliceRing(history, from, fed);
                             var r = recognizer.Recognize(slice);
                             lastHeard = r;
                             lastFrom = from;
@@ -708,7 +713,7 @@ public sealed class ListenEngine : IDisposable
                                 var predecoded = from == speechStart && kept.Length == 0
                                     ? TrimRecognizedHead(r, end.Chars, Math.Max(0, end.Seconds - 1e-4))
                                     : null;
-                                Finish(c, Slice(history, speechStart, cutAt), speechStart, cut: !sentence, predecoded: predecoded);
+                                Finish(c, EchoCheck.SliceRing(history, speechStart, cutAt), speechStart, cut: !sentence, predecoded: predecoded);
                                 consumed = Math.Max(consumed, cutAt);
                                 runStart = speechStart = cutAt;
                                 keptTo = -1;
@@ -769,37 +774,12 @@ public sealed class ListenEngine : IDisposable
         }
     }
 
-    /// Replaces non-finite samples (NaN/Infinity) with silence so a single bad decoder frame
-    /// can never poison Silero VAD's recurrent LSTM state for the rest of a recording.
-    private static float[] SanitizeChunk(float[] chunk)
-    {
-        var dirty = false;
-        for (var i = 0; i < chunk.Length; i++)
-        {
-            if (!float.IsFinite(chunk[i])) { dirty = true; break; }
-        }
-        if (!dirty) return chunk;
-        var clean = new float[chunk.Length];
-        for (var i = 0; i < chunk.Length; i++)
-        {
-            var v = chunk[i];
-            clean[i] = float.IsFinite(v) ? Math.Clamp(v, -1f, 1f) : 0f;
-        }
-        return clean;
-    }
-
-    private static float[] Slice(float[] history, long from, long to)
-    {
-        from = Math.Max(from, to - history.Length);
-        var n = (int)Math.Max(0, to - from);
-        var outp = new float[n];
-        for (var i = 0; i < n; i++) outp[i] = history[(from + i) % history.Length];
-        return outp;
-    }
-
     private readonly object pcTextGate = new();
     private readonly List<(long From, long To, string Text)> recentPcUtterances = [];
     private const int MaxRecentPcUtterances = 24;
+
+    private IAudioSource? PcSource => channels.Count > 0 ? channels[0].Source : null;
+    internal double CurrentMaxLag() => EchoCheck.CalibrateMaxLag(PcSource, RenderLatencySeconds);
 
     private void RecordPcUtterance(long from, long to, string text)
     {
@@ -807,7 +787,8 @@ public sealed class ListenEngine : IDisposable
         lock (pcTextGate)
         {
             recentPcUtterances.Add((from, to, text));
-            var minKeep = to - (long)(EchoCheck.MaxLag * Recognizer.SampleRate * 2.5);
+            var keepSeconds = Math.Max(EchoCheck.MaxDynamicLag, CurrentMaxLag()) * 2.5;
+            var minKeep = to - (long)(keepSeconds * Recognizer.SampleRate);
             recentPcUtterances.RemoveAll(u => u.To < minKeep);
             if (recentPcUtterances.Count > MaxRecentPcUtterances)
                 recentPcUtterances.RemoveRange(0, recentPcUtterances.Count - MaxRecentPcUtterances);
@@ -839,14 +820,16 @@ public sealed class ListenEngine : IDisposable
     /// the far side again, not someone in the room.
     private bool IsEcho(Channel c, long start, int length, string heard)
     {
-        if (c.Index == 0 || channels.Count < 2) return false;
+        if (c.Index == 0 || channels.Count < 2 || EchoCheck.ShouldBypass(PcSource, BypassTextEcho)) return false;
         var pc = channels[0];
         var rate = Recognizer.SampleRate;
-        var from = Math.Max(0, start - (long)(EchoCheck.MaxLag * rate));
+        var maxLag = CurrentMaxLag();
+        var from = Math.Max(0, start - (long)(maxLag * rate));
         var to = start + length + rate / 4;
+        var maxAllowedLagSamples = Math.Max(rate / 2, (long)((maxLag + 0.35) * rate));
         // Guard short utterances (< 8 letters) against false echo suppression from text-cache fast path.
         var allowTextCache = StableDraft.Letters(heard) >= 8;
-        if (allowTextCache && TryGetRecentPcText(from, to, rate / 2) is { } cachedText && EchoCheck.IsEcho(heard, cachedText))
+        if (allowTextCache && TryGetRecentPcText(from, to, maxAllowedLagSamples) is { } cachedText && EchoCheck.IsEcho(heard, cachedText))
         {
             Log.Debug($"listen: microphone {length / (double)rate:F1} s matched cached PC utterance, skipped duplicate ASR decode");
             return true;
@@ -867,12 +850,12 @@ public sealed class ListenEngine : IDisposable
         to = Math.Min(to, Interlocked.Read(ref pc.Fed));
         if (to - from > pc.History.Length || to - from < rate / 2) return false;
         // Re-check cached text after waiting for PC channel to catch up.
-        if (allowTextCache && TryGetRecentPcText(from, to, rate / 2) is { } lateCachedText && EchoCheck.IsEcho(heard, lateCachedText))
+        if (allowTextCache && TryGetRecentPcText(from, to, maxAllowedLagSamples) is { } lateCachedText && EchoCheck.IsEcho(heard, lateCachedText))
         {
             Log.Debug($"listen: microphone {length / (double)rate:F1} s matched caught-up PC utterance, skipped duplicate ASR decode");
             return true;
         }
-        var played = Slice(pc.History, from, to);
+        var played = EchoCheck.SliceRing(pc.History, from, to);
         if (!EchoCheck.Playing(played)) return false;
         var said = HeardText.Clean(recognizer.Recognize(played).Text);
         var overlap = EchoCheck.Overlap(heard, said);
@@ -932,6 +915,19 @@ public sealed class ListenEngine : IDisposable
 
     internal bool FinishForTest(float[] samples, Recognized? predecoded = null) =>
         Finish(new Channel(0, null!), samples, 0, cut: false, predecoded: predecoded);
+
+    internal bool IsEchoForTest(IAudioSource pcSource, float[] pcHistorySamples, long pcFedSamples, long micStart, int micLength, string heard,
+        (long From, long To, string Text)? cachedPcUtterance = null)
+    {
+        var pc = new Channel(0, pcSource) { WorkerExited = true };
+        Array.Copy(pcHistorySamples, 0, pc.History, 0, Math.Min(pcHistorySamples.Length, pc.History.Length));
+        Interlocked.Exchange(ref pc.Fed, pcFedSamples);
+        var mic = new Channel(1, pcSource);
+        channels = [pc, mic];
+        lock (pcTextGate) recentPcUtterances.Clear();
+        if (cachedPcUtterance is { } u) RecordPcUtterance(u.From, u.To, u.Text);
+        return IsEcho(mic, micStart, micLength, heard);
+    }
 
     public void Dispose()
     {

@@ -394,9 +394,12 @@ public sealed class MediaImportWindow : Window
                 if (cancellation?.Token == token && !token.IsCancellationRequested)
                     UiText.Set(status, "Text", () => L.T(message));
             });
+            Func<string, (string Text, IReadOnlyList<TermFix> Fixes)> fix =
+                text => model.Settings.GlossaryOn ? model.Glossary.FixWithDetails(text) : (text, []);
+            var glossaryContext = model.Settings.GlossaryOn ? model.Glossary.ContextPrompt() : null;
             var session = useQwen
                 ? await Task.Run(() => QwenImport.Recognize(path, model.Models, reporter, token, tempWav, stages.Report,
-                    distinguish, () => model.Say(L.T("声纹模型不可用，本次仅转写。"))), token)
+                    distinguish, () => model.Say(L.T("声纹模型不可用，本次仅转写。")), fix, glossaryContext), token)
                 : await Task.Run(() => WindowsMediaImport.Recognize(path, model.Recognizer!, model.Models,
                     model.Settings.SpeakerVoices, reporter, token, tempWav), token);
             if (title != null) session.Title = title;

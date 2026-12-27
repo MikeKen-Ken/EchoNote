@@ -22,7 +22,9 @@ public static class QwenImport
 
     public static async Task<Session> Recognize(string file, ModelStore models, IProgress<double>? progress,
         CancellationToken token, string? saveAudioWavPath = null, Action<string>? stage = null,
-        bool distinguishVoices = false, Action? speakersUnavailable = null)
+        bool distinguishVoices = false, Action? speakersUnavailable = null,
+        Func<string, (string Text, IReadOnlyList<TermFix> Fixes)>? fix = null,
+        string? glossaryContext = null)
     {
         if (!await Slot.WaitAsync(0, token).ConfigureAwait(false))
             throw new GpuBusyException(L.T("已有 Qwen 转写任务，请稍后再试。"));
@@ -51,6 +53,8 @@ public static class QwenImport
                 if (!distinguishVoices) speakersUnavailable?.Invoke();
             }
             using var lease = await QwenWorkerPool.Shared.AcquireAsync(installation, token, stage).ConfigureAwait(false);
+            lease.Fix = fix;
+            lease.Context = glossaryContext;
             stage?.Invoke("正在使用本机 GPU 转写…");
             try
             {
@@ -93,6 +97,14 @@ internal interface IQwenWorker : ISpeechRecognizer
     void MarkFaulted();
     Recognized Recognize(float[] samples, CancellationToken callToken);
     void Dispose(int gracefulWaitMs);
+    string? Context { get => null; set { } }
+    IReadOnlyList<Recognized> RecognizeBatch(IReadOnlyList<float[]> chunks, string language, CancellationToken callToken)
+    {
+        var results = new Recognized[chunks.Count];
+        for (var i = 0; i < chunks.Count; i++)
+            results[i] = Recognize(chunks[i], callToken);
+        return results;
+    }
 }
 
 /// Single-instance resident pool for the private Qwen3-ASR Python worker. Reuses the warm GPU
@@ -197,6 +209,8 @@ internal sealed class QwenWorkerPool
     {
         IQwenWorker? toDispose = null;
         var keep = reusable && !token.IsCancellationRequested && !worker.IsFaulted && worker.IsAlive;
+        worker.Fix = null;
+        worker.Context = null;
         lock (gate)
         {
             if (ReferenceEquals(activeWorker, worker)) activeWorker = null;
@@ -298,14 +312,16 @@ internal sealed class QwenWorkerPool
         idle?.Dispose();
     }
 
-    internal sealed class Lease(QwenWorkerPool pool, string key, IQwenWorker worker, CancellationToken token) : ISpeechRecognizer
+    internal sealed class Lease(QwenWorkerPool pool, string key, IQwenWorker worker, CancellationToken token) : IBatchSpeechRecognizer
     {
         private int released;
         private bool reusable;
 
         public AsrModel Model => worker.Model;
         public bool IsRemote => worker.IsRemote;
+        public int PreferredBatchSize => QwenWorker.DefaultBatchSize;
         public Func<string, (string Text, IReadOnlyList<TermFix> Fixes)>? Fix { get; set; }
+        public string? Context { get; set; }
 
         internal void MarkReusable() => reusable = true;
 
@@ -319,7 +335,29 @@ internal sealed class QwenWorkerPool
         {
             try
             {
+                worker.Fix = Fix;
+                worker.Context = Context;
                 return worker.Recognize(samples, token);
+            }
+            catch
+            {
+                Invalidate();
+                throw;
+            }
+        }
+
+        public IReadOnlyList<Recognized> RecognizeBatch(IReadOnlyList<float[]> chunks, string language = "auto", CancellationToken ct = default)
+        {
+            if (chunks.Count == 0) return [];
+            using var linked = ct.CanBeCanceled && token.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(token, ct)
+                : null;
+            var callToken = linked?.Token ?? (ct.CanBeCanceled ? ct : token);
+            try
+            {
+                worker.Fix = Fix;
+                worker.Context = Context;
+                return worker.RecognizeBatch(chunks, language, callToken);
             }
             catch
             {
@@ -338,10 +376,23 @@ internal sealed class QwenWorkerPool
 
 internal sealed class QwenWorker : IQwenWorker
 {
+    internal const int MinBatchSize = 8;
+    internal const int DefaultBatchSize = 12;
+    internal const int MaxBatchSize = 16;
+    internal const int MaxContextChars = 600;
+    private const int MaxBatchResponseLength = 1024 * 1024;
+
     public AsrModel Model => AsrModel.Qwen3Import;
     public bool IsRemote => false;
     public Func<string, (string Text, IReadOnlyList<TermFix> Fixes)>? Fix { get; set; }
-    private readonly Process process;
+    public string? Context { get; set; }
+    public int BatchSize { get; set; } = DefaultBatchSize;
+
+    private readonly Process? process;
+    private readonly TextWriter input;
+    private readonly TextReader output;
+    private readonly Action? onKill;
+    private readonly Func<bool>? customIsAlive;
     private readonly CancellationToken defaultCancellation;
     private int sequence;
     private int faulted;
@@ -350,6 +401,17 @@ internal sealed class QwenWorker : IQwenWorker
     internal QwenWorker(Process process, CancellationToken token)
     {
         this.process = process;
+        input = process.StandardInput;
+        output = process.StandardOutput;
+        defaultCancellation = token;
+    }
+
+    internal QwenWorker(TextWriter input, TextReader output, CancellationToken token, Action? onKill = null, Func<bool>? isAlive = null)
+    {
+        this.input = input ?? throw new ArgumentNullException(nameof(input));
+        this.output = output ?? throw new ArgumentNullException(nameof(output));
+        this.onKill = onKill;
+        customIsAlive = isAlive;
         defaultCancellation = token;
     }
 
@@ -360,6 +422,8 @@ internal sealed class QwenWorker : IQwenWorker
         get
         {
             if (Volatile.Read(ref disposed) != 0 || Volatile.Read(ref faulted) != 0) return false;
+            if (customIsAlive != null) return customIsAlive();
+            if (process == null) return true;
             try { return !process.HasExited; }
             catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { return false; }
         }
@@ -432,6 +496,34 @@ internal sealed class QwenWorker : IQwenWorker
         _ => L.T("本地 Qwen 转写失败，未切换到其他模型。")
     });
 
+    internal static string NormalizeContext(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var clean = string.Concat(raw.Trim().Select(c => char.IsControl(c) ? ' ' : c)).Trim();
+        return clean.Length <= MaxContextChars ? clean : clean[..MaxContextChars].TrimEnd();
+    }
+
+    internal static Recognized ApplyFix(Recognized raw, Func<string, (string Text, IReadOnlyList<TermFix> Fixes)>? fix)
+    {
+        if (fix == null || string.IsNullOrEmpty(raw.Text)) return raw;
+        var text = raw.Text;
+        IReadOnlyList<TermFix>? fixes = null;
+        try { (text, fixes) = fix(text); }
+        catch (Exception e) { Log.Debug($"glossary: fix failed {e.Message}"); }
+        return new Recognized(text, raw.Lang, raw.Tokens, raw.Times, fixes is { Count: > 0 } ? fixes : null);
+    }
+
+    private static string MapLanguage(string? tag, string text)
+    {
+        var code = tag switch
+        {
+            "Chinese" => "zh", "Cantonese" => "yue",
+            _ => Languages.WhisperSource.FirstOrDefault(lang =>
+                Languages.EnglishName(lang.Code).Equals(tag, StringComparison.OrdinalIgnoreCase))?.Code
+        };
+        return Languages.FromRecognizer(code, text, multilingual: true);
+    }
+
     internal static Recognized Decode(string? line, int expected)
     {
         if (string.IsNullOrEmpty(line) || line.Length > 65536) throw Failure();
@@ -450,13 +542,43 @@ internal sealed class QwenWorker : IQwenWorker
                 || result.ValueKind != JsonValueKind.String) throw Failure();
             string text = ReadString(result).Trim();
             string? tag = root.TryGetProperty("language", out var language) ? ReadString(language) : null;
-            var code = tag switch
+            return new(text, MapLanguage(tag, text));
+        }
+        catch (JsonException) { throw Failure(); }
+    }
+
+    internal static IReadOnlyList<Recognized> DecodeBatch(string? line, int expectedId, int expectedCount)
+    {
+        if (string.IsNullOrEmpty(line) || line.Length > MaxBatchResponseLength) throw Failure();
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw Failure();
+            if (root.TryGetProperty("error", out var error))
+                throw Failure(error.ValueKind == JsonValueKind.String ? ReadString(error) : null);
+            if (expectedId <= 0 || !root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number
+                || !id.TryGetInt32(out int actual) || expectedId != actual)
+                throw Failure();
+            if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array
+                || items.GetArrayLength() != expectedCount)
+                throw Failure();
+
+            var list = new Recognized[expectedCount];
+            var idx = 0;
+            foreach (var item in items.EnumerateArray())
             {
-                "Chinese" => "zh", "Cantonese" => "yue",
-                _ => Languages.WhisperSource.FirstOrDefault(lang =>
-                    Languages.EnglishName(lang.Code).Equals(tag, StringComparison.OrdinalIgnoreCase))?.Code
-            };
-            return new(text, Languages.FromRecognizer(code, text, multilingual: true));
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("text", out var result)
+                    || result.ValueKind != JsonValueKind.String)
+                    throw Failure();
+                string text = ReadString(result).Trim();
+                string? tag = item.TryGetProperty("language", out var language) && language.ValueKind != JsonValueKind.Null
+                    ? ReadString(language)
+                    : null;
+                list[idx++] = new Recognized(text, MapLanguage(tag, text));
+            }
+            return list;
         }
         catch (JsonException) { throw Failure(); }
     }
@@ -467,7 +589,7 @@ internal sealed class QwenWorker : IQwenWorker
         catch (InvalidOperationException) { throw Failure(); }
     }
 
-    private async Task<Recognized> Exchange(string? payload, int expected, CancellationToken callToken)
+    private async Task<string?> ExchangeRawAsync(string? payload, int expected, CancellationToken callToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(callToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(expected == 0 ? 180 : 300));
@@ -479,10 +601,13 @@ internal sealed class QwenWorker : IQwenWorker
         try
         {
             if (payload != null)
-                await process.StandardInput.WriteLineAsync(payload.AsMemory(), deadline.Token).ConfigureAwait(false);
-            string? response = await process.StandardOutput.ReadLineAsync(deadline.Token).ConfigureAwait(false);
+            {
+                await input.WriteLineAsync(payload.AsMemory(), deadline.Token).ConfigureAwait(false);
+                await input.FlushAsync(deadline.Token).ConfigureAwait(false);
+            }
+            string? response = await output.ReadLineAsync(deadline.Token).ConfigureAwait(false);
             deadline.Token.ThrowIfCancellationRequested();
-            return Decode(response, expected);
+            return response;
         }
         catch (Exception) when (deadline.IsCancellationRequested)
         {
@@ -504,6 +629,18 @@ internal sealed class QwenWorker : IQwenWorker
         }
     }
 
+    private async Task<Recognized> Exchange(string? payload, int expected, CancellationToken callToken)
+    {
+        var response = await ExchangeRawAsync(payload, expected, callToken).ConfigureAwait(false);
+        return Decode(response, expected);
+    }
+
+    private async Task<IReadOnlyList<Recognized>> ExchangeBatchAsync(string payload, int expectedId, int expectedCount, CancellationToken callToken)
+    {
+        var response = await ExchangeRawAsync(payload, expectedId, callToken).ConfigureAwait(false);
+        return DecodeBatch(response, expectedId, expectedCount);
+    }
+
     public Recognized Recognize(float[] samples) => Recognize(samples, defaultCancellation);
 
     public Recognized Recognize(float[] samples, CancellationToken callToken)
@@ -515,12 +652,63 @@ internal sealed class QwenWorker : IQwenWorker
             callToken.ThrowIfCancellationRequested();
         }
         int id = ++sequence;
-        var request = JsonSerializer.Serialize(new { id, audio = Convert.ToBase64String(MemoryMarshal.AsBytes(samples.AsSpan())) });
-        return Exchange(request, id, callToken).GetAwaiter().GetResult();
+        var context = NormalizeContext(Context);
+        var audio = Convert.ToBase64String(MemoryMarshal.AsBytes(samples.AsSpan()));
+        var request = string.IsNullOrEmpty(context)
+            ? JsonSerializer.Serialize(new { id, audio })
+            : JsonSerializer.Serialize(new { id, audio, context });
+        var raw = Exchange(request, id, callToken).GetAwaiter().GetResult();
+        return ApplyFix(raw, Fix);
+    }
+
+    public IReadOnlyList<Recognized> RecognizeBatch(IReadOnlyList<float[]> chunks, string language, CancellationToken callToken)
+    {
+        if (chunks.Count == 0) return [];
+        if (callToken.IsCancellationRequested)
+        {
+            MarkFaulted();
+            Kill();
+            callToken.ThrowIfCancellationRequested();
+        }
+
+        var batchSize = Math.Clamp(BatchSize, MinBatchSize, MaxBatchSize);
+        var context = NormalizeContext(Context);
+        var langParam = string.IsNullOrWhiteSpace(language) || language.Equals("auto", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : language.Trim();
+
+        var all = new Recognized[chunks.Count];
+        for (var offset = 0; offset < chunks.Count; offset += batchSize)
+        {
+            var count = Math.Min(batchSize, chunks.Count - offset);
+            var audios = new string[count];
+            for (var i = 0; i < count; i++)
+                audios[i] = Convert.ToBase64String(MemoryMarshal.AsBytes(chunks[offset + i].AsSpan()));
+
+            int id = ++sequence;
+            var request = JsonSerializer.Serialize(new
+            {
+                id,
+                audios,
+                context,
+                language = langParam,
+                batch_size = batchSize,
+            });
+            var decoded = ExchangeBatchAsync(request, id, count, callToken).GetAwaiter().GetResult();
+            for (var i = 0; i < count; i++)
+                all[offset + i] = ApplyFix(decoded[i], Fix);
+        }
+        return all;
     }
 
     private void Kill()
     {
+        if (onKill != null)
+        {
+            try { onKill(); } catch { }
+            return;
+        }
+        if (process == null) return;
         try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
         catch (Exception e) when (e is AggregateException or System.ComponentModel.Win32Exception or InvalidOperationException or ObjectDisposedException)
         {
@@ -538,8 +726,14 @@ internal sealed class QwenWorker : IQwenWorker
         try
         {
             var forceKill = Volatile.Read(ref faulted) != 0;
-            try { process.StandardInput.Close(); }
+            try { input.Close(); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+
+            if (process == null)
+            {
+                if (forceKill) Kill();
+                return;
+            }
 
             var exited = false;
             try { exited = process.HasExited; }
@@ -563,7 +757,7 @@ internal sealed class QwenWorker : IQwenWorker
         }
         finally
         {
-            try { process.Dispose(); } catch { }
+            try { process?.Dispose(); } catch { }
         }
     }
 }

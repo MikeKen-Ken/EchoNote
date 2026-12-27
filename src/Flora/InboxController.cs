@@ -175,9 +175,14 @@ internal sealed class InboxController : IDisposable
                 Session session;
                 if (QwenImport.IsAvailable())
                 {
+                    Func<string, (string Text, IReadOnlyList<TermFix> Fixes)> fix =
+                        text => model.Settings.GlossaryOn ? model.Glossary.FixWithDetails(text) : (text, []);
+                    var glossaryContext = model.Settings.GlossaryOn ? model.Glossary.ContextPrompt() : null;
                     session = await QwenImport.Recognize(Queue.Input(item), model.Models, null, token, wav,
                         distinguishVoices: Automation.Voices,
-                        speakersUnavailable: () => model.Say(L.T("声纹模型不可用，本次仅转写。")));
+                        speakersUnavailable: () => model.Say(L.T("声纹模型不可用，本次仅转写。")),
+                        fix: fix,
+                        glossaryContext: glossaryContext);
                 }
                 else if (model.Recognizer is { IsRemote: false } localRec)
                 {

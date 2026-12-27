@@ -179,6 +179,15 @@ public interface IAudioSource : IDisposable
     bool CanWait => false;
 }
 
+/// Optional endpoint audio context exposed by platform capture sources so echo suppression can
+/// bypass text-LCS checks when headphones/headsets are active and calibrate max lag from render
+/// endpoint latency when speakers are used.
+public interface IAudioEchoContext
+{
+    bool IsHeadphoneOutput { get; }
+    double RenderLatencySeconds { get; }
+}
+
 /// A finite audio source (such as a media file) that signals when decoding reaches the end.
 public interface IFiniteAudioSource : IAudioSource
 {
@@ -192,12 +201,14 @@ public interface IFiniteAudioSource : IAudioSource
 /// `MutePc`: PC loopback is silenced while it returns true (e.g. while speak-back monitoring plays
 /// our own translated voice to local speakers/headphones, preventing self-echo as a new speaker).
 /// Not a source to read samples from: Start/Stop only pass through.
-public sealed class BothEnds(IAudioSource pc, IAudioSource? mic, Func<bool>? muteMic = null, Func<bool>? mutePc = null) : IAudioSource
+public sealed class BothEnds(IAudioSource pc, IAudioSource? mic, Func<bool>? muteMic = null, Func<bool>? mutePc = null) : IAudioSource, IAudioEchoContext
 {
     public IAudioSource Pc { get; } = pc;
     public IAudioSource? Mic { get; } = mic;
     public Func<bool>? MuteMic { get; } = muteMic;
     public Func<bool>? MutePc { get; } = mutePc;
+    public bool IsHeadphoneOutput => (Pc as IAudioEchoContext)?.IsHeadphoneOutput ?? false;
+    public double RenderLatencySeconds => (Pc as IAudioEchoContext)?.RenderLatencySeconds ?? 0.0;
 #pragma warning disable CS0067 // the channels raise their own
     public event Action<float[]>? Samples;
     public event Action<string>? Failed;
@@ -210,13 +221,23 @@ public sealed class BothEnds(IAudioSource pc, IAudioSource? mic, Func<bool>? mut
 /// A source that can be closed and opened again mid-meeting (the microphone button on the panel and
 /// the subtitles). Closed, the device itself is let go, so Windows shows no microphone in use; put it
 /// under a `SteadySource` and the gap is heard as silence, keeping the channel on the wall clock.
-public sealed class SwitchableSource(Func<IAudioSource> open, bool on) : IAudioSource
+public sealed class SwitchableSource(Func<IAudioSource> open, bool on) : IAudioSource, IAudioEchoContext
 {
     public event Action<float[]>? Samples;
     public event Action<string>? Failed;
     private readonly object gate = new();
     private IAudioSource? inner;
     private bool started;
+
+    public bool IsHeadphoneOutput
+    {
+        get { lock (gate) return (inner as IAudioEchoContext)?.IsHeadphoneOutput ?? false; }
+    }
+
+    public double RenderLatencySeconds
+    {
+        get { lock (gate) return (inner as IAudioEchoContext)?.RenderLatencySeconds ?? 0.0; }
+    }
 
     public bool On
     {
@@ -279,10 +300,12 @@ public sealed class SwitchableSource(Func<IAudioSource> open, bool on) : IAudioS
 /// sample count would fall behind the microphone's (and a sentence cut off by a pause would never
 /// see the quiet that ends it). Silence fills any gap longer than `Slack`, on arrival and from a
 /// timer, so sample n is always about n / 16000 s after Start.
-public sealed class SteadySource(IAudioSource inner, Func<double>? clock = null) : IAudioSource
+public sealed class SteadySource(IAudioSource inner, Func<double>? clock = null) : IAudioSource, IAudioEchoContext
 {
     public event Action<float[]>? Samples;
     public event Action<string>? Failed;
+    public bool IsHeadphoneOutput => (inner as IAudioEchoContext)?.IsHeadphoneOutput ?? false;
+    public double RenderLatencySeconds => (inner as IAudioEchoContext)?.RenderLatencySeconds ?? 0.0;
     private const int Rate = 16000;
     /// How far behind the clock the source may run before silence is put in (0.25 s).
     public const int Slack = Rate / 4;
@@ -409,6 +432,50 @@ public static class EchoCheck
 {
     /// Seconds the speakers' sound may take to reach the microphone (output latency plus the room).
     public const double MaxLag = 0.4;
+    /// Maximum calibrated speaker-to-mic echo window when hardware render latency is elevated (e.g. Bluetooth/HDMI).
+    public const double MaxDynamicLag = 1.2;
+
+    /// Calibrates the speaker-to-mic echo window from the active render endpoint's stream latency.
+    public static double CalibrateMaxLag(double renderLatencySeconds)
+    {
+        if (!double.IsFinite(renderLatencySeconds) || renderLatencySeconds <= 0)
+            return MaxLag;
+        return Math.Clamp(MaxLag + renderLatencySeconds, MaxLag, MaxDynamicLag);
+    }
+
+    public static bool ShouldBypass(IAudioSource? pcSource, Func<bool>? overrideBypass = null) =>
+        overrideBypass?.Invoke() == true || (pcSource is IAudioEchoContext ctx && ctx.IsHeadphoneOutput);
+
+    public static double CalibrateMaxLag(IAudioSource? pcSource, Func<double>? overrideLatency = null) =>
+        CalibrateMaxLag(overrideLatency?.Invoke() ?? (pcSource is IAudioEchoContext ctx ? ctx.RenderLatencySeconds : 0.0));
+
+    /// Replaces non-finite samples (NaN/Infinity) with silence so a bad decoder frame cannot poison VAD.
+    internal static float[] SanitizeSamples(float[] chunk)
+    {
+        var dirty = false;
+        for (var i = 0; i < chunk.Length; i++)
+        {
+            if (!float.IsFinite(chunk[i])) { dirty = true; break; }
+        }
+        if (!dirty) return chunk;
+        var clean = new float[chunk.Length];
+        for (var i = 0; i < chunk.Length; i++)
+        {
+            var v = chunk[i];
+            clean[i] = float.IsFinite(v) ? Math.Clamp(v, -1f, 1f) : 0f;
+        }
+        return clean;
+    }
+
+    /// Reads `[from, to)` from a circular audio ring buffer.
+    internal static float[] SliceRing(float[] history, long from, long to)
+    {
+        from = Math.Max(from, to - history.Length);
+        var n = (int)Math.Max(0, to - from);
+        var outp = new float[n];
+        for (var i = 0; i < n; i++) outp[i] = history[(from + i) % history.Length];
+        return outp;
+    }
     /// Share of the microphone's words found, in order, in what the PC played, above which it is an echo.
     public const double Threshold = 0.6;
 
