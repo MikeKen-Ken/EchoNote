@@ -7938,4 +7938,121 @@ Bob: I will handle integration testing</value>
   <data name="将停止录音并自动整理最终纪要。" xml:space="preserve">
     <value>Recording will stop and final meeting notes will be generated automatically.</value>
   </data>
+  <data name="100% 本机召回" xml:space="preserve">
+    <value>100% Local Recall</value>
+  </data>
+  <data name="{0} [已确认]" xml:space="preserve">
+    <value>{0} [Confirmed]</value>
+  </data>
+  <data name="、已授权 MCP 并复制指令" xml:space="preserve">
+    <value>, MCP authorized &amp; prompt copied</value>
+  </data>
+  <data name="仅在当前分组本地召回，需手动勾选确认后才会注入 AI 参谋。" xml:space="preserve">
+    <value>Recalled locally within the selected group only. Items enter AI Coach only after you check and confirm them.</value>
+  </data>
+  <data name="会前建议关联记忆" xml:space="preserve">
+    <value>Pre-Meeting Suggested Memories</value>
+  </data>
+  <data name="会后收口" xml:space="preserve">
+    <value>Post-Meeting Closeout</value>
+  </data>
+  <data name="会后统一收口" xml:space="preserve">
+    <value>Post-Meeting Action Closeout</value>
+  </data>
+  <data name="候选术语（加入词库）" xml:space="preserve">
+    <value>Candidate Terms (Add to Glossary)</value>
+  </data>
+  <data name="关键决定与约束（沉淀至项目记忆）" xml:space="preserve">
+    <value>Key Decisions &amp; Constraints (Save to Project Memory)</value>
+  </data>
+  <data name="勾选后一键写入对应本地库；未点击确认前不会修改任何待办、词库、记忆或 MCP 授权。" xml:space="preserve">
+    <value>Check items and confirm to commit locally. Nothing in Todos, Glossary, Project Memory, or MCP access is modified until you confirm.</value>
+  </data>
+  <data name="历史" xml:space="preserve">
+    <value>History</value>
+  </data>
+  <data name="历史对照 · {0}" xml:space="preserve">
+    <value>Prior · {0}</value>
+  </data>
+  <data name="历史对照 · {0} ({1})" xml:space="preserve">
+    <value>Prior · {0} ({1})</value>
+  </data>
+  <data name="口径冲突雷达" xml:space="preserve">
+    <value>Consistency Radar</value>
+  </data>
+  <data name="口径冲突雷达 ({0})" xml:space="preserve">
+    <value>Consistency Radar ({0})</value>
+  </data>
+  <data name="复制 IDE MCP 指令" xml:space="preserve">
+    <value>Copy IDE MCP Prompt</value>
+  </data>
+  <data name="将此会议加入 meeting-access.json（允许 IDE MCP 只读查询）" xml:space="preserve">
+    <value>Authorize this meeting in meeting-access.json (read-only IDE MCP access)</value>
+  </data>
+  <data name="已复制 IDE MCP 指令" xml:space="preserve">
+    <value>IDE MCP prompt copied</value>
+  </data>
+  <data name="已确认 {0} 条背景（仅确认条目可进入 AI 参谋）" xml:space="preserve">
+    <value>Confirmed {0} context item(s) (only confirmed items enter AI Coach)</value>
+  </data>
+  <data name="已确认收口：待办 +{0}、词库 +{1}、记忆 +{2}{3}" xml:space="preserve">
+    <value>Closeout saved: Todos +{0}, Glossary +{1}, Memory +{2}{3}</value>
+  </data>
+  <data name="当前分组暂无匹配的本地记忆、待办或历史纪要。" xml:space="preserve">
+    <value>No matching local memories, open todos, or prior notes in this group.</value>
+  </data>
+  <data name="忽略此条提醒" xml:space="preserve">
+    <value>Dismiss alert</value>
+  </data>
+  <data name="提取待办（写入待办中心）" xml:space="preserve">
+    <value>Extracted Todos (Add to Todo Center)</value>
+  </data>
+  <data name="数值/预算口径冲突：此前为「{0}」，本场提到「{1}」" xml:space="preserve">
+    <value>Numeric/budget mismatch: previously "{0}", now "{1}"</value>
+  </data>
+  <data name="日期/排期口径冲突：此前为「{0}」，本场提到「{1}」" xml:space="preserve">
+    <value>Date/schedule mismatch: previously "{0}", now "{1}"</value>
+  </data>
+  <data name="暂不处理" xml:space="preserve">
+    <value>Skip for now</value>
+  </data>
+  <data name="未确认前不会进入 AI 参谋或云端提示词" xml:space="preserve">
+    <value>Nothing enters AI Coach or cloud prompts until confirmed</value>
+  </data>
+  <data name="未选分组" xml:space="preserve">
+    <value>No group selected</value>
+  </data>
+  <data name="本地授权范围 · 零外发" xml:space="preserve">
+    <value>Local Authorized Scope · Zero Egress</value>
+  </data>
+  <data name="本地筛选" xml:space="preserve">
+    <value>Filter Locally</value>
+  </data>
+  <data name="本场 {0}：{1}" xml:space="preserve">
+    <value>Current {0}: {1}</value>
+  </data>
+  <data name="此会议已在 meeting-access.json 授权列表中" xml:space="preserve">
+    <value>This meeting is already authorized in meeting-access.json</value>
+  </data>
+  <data name="目标项目分组" xml:space="preserve">
+    <value>Target Project Group</value>
+  </data>
+  <data name="确认勾选并注入 AI 参谋" xml:space="preserve">
+    <value>Confirm &amp; Inject to AI Coach</value>
+  </data>
+  <data name="确认并执行所选收口" xml:space="preserve">
+    <value>Confirm &amp; Commit Selected</value>
+  </data>
+  <data name="约束/承诺口径冲突：与已授权历史约定存在反向表述" xml:space="preserve">
+    <value>Constraint/commitment conflict: contradicts an authorized prior statement</value>
+  </data>
+  <data name="记忆" xml:space="preserve">
+    <value>Memory</value>
+  </data>
+  <data name="请先选择一个项目分组，仅在该分组本地记录内召回。" xml:space="preserve">
+    <value>Select a project group to recall strictly from that group's local records.</value>
+  </data>
+  <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
+    <value>Enter topic keywords to filter group memories locally…</value>
+  </data>
 </root>

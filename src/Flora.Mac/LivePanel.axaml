@@ -77,7 +77,8 @@
             </Border>
 
             <!-- Tabs, the notes' state, and the translation switch -->
-            <DockPanel Grid.Row="2" Margin="14,0,14,8">
+            <StackPanel Grid.Row="2" Margin="14,0,14,8" Spacing="6">
+            <DockPanel>
                 <CheckBox x:Name="TranslateSwitch" DockPanel.Dock="Right" Classes="nightSwitch" Content="{local:Loc 翻译}"
                               VerticalAlignment="Center" Margin="10,0,0,0" ToolTip.Tip="{local:Loc 把对方说的话译成你的语言}" Click="Translate_Click"/>
                 <TextBlock x:Name="NotesState" DockPanel.Dock="Right" Foreground="{DynamicResource NightMuted}" FontSize="12" VerticalAlignment="Center"/>
@@ -109,6 +110,26 @@
                     </Button>
                 </StackPanel>
             </DockPanel>
+            <Border x:Name="LiveRadarCard" IsVisible="False" Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}"
+                    BorderThickness="1" CornerRadius="12" Padding="10,8">
+                <StackPanel Spacing="6">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Right" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource WarnBorder}"
+                                BorderThickness="1" CornerRadius="999" Padding="6,1" VerticalAlignment="Center">
+                            <TextBlock Text="{local:Loc 本地授权范围 · 零外发}" FontSize="10" Foreground="{DynamicResource WarnText}"/>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Path Data="{x:Static local:Glyphs.Alert}" Stroke="{DynamicResource WarnText}" StrokeThickness="1.5"
+                                  StrokeLineCap="Round" StrokeJoin="Round" Width="13" Height="13" Stretch="Uniform"/>
+                            <TextBlock x:Name="RadarHeaderTitle" Text="{local:Loc 口径冲突雷达}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WarnText}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="RadarAlertsPanel" Spacing="5"/>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+            </StackPanel>
 
             <Grid x:Name="BodySplitGrid" Grid.Row="3" Margin="4,0,4,6" ColumnDefinitions="*,0">
                 <Grid Grid.Column="0">
@@ -210,6 +231,7 @@
                 </Grid>
                 <ScrollViewer x:Name="NotesScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="14,4,14,4" IsVisible="False">
                     <StackPanel MaxWidth="740">
+                        <ContentControl x:Name="LiveCloseoutHost"/>
                         <StackPanel x:Name="NotesShimmer" IsVisible="False" Margin="0,10,0,8">
                             <StackPanel.Transitions>
                                 <Transitions>
@@ -225,7 +247,8 @@
                 </ScrollViewer>
                 <!-- Opened from the menu bar before a meeting: nothing records until 开始会议. -->
                 <Border x:Name="ReadyPanel" Grid.Column="0" Background="Transparent" IsVisible="False">
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24,0,24,40">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20,12,20,28">
                         <Grid Width="84" Height="84" HorizontalAlignment="Center">
                             <Ellipse Fill="{DynamicResource PrimarySoft}" Opacity="0.65"/>
                             <Border Width="58" Height="58" CornerRadius="999" BorderBrush="{DynamicResource PrimarySoftBorder}" BorderThickness="1" Background="{DynamicResource PrimarySoft}">
@@ -234,9 +257,44 @@
                         </Grid>
                         <TextBlock Text="{local:Loc 准备好了就开始}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource NightText}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
                         <TextBlock x:Name="ReadyText" FontSize="12.5" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="300" Margin="0,8,0,10" LineHeight="20"/>
-                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="999" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,16" IsVisible="False">
+                        <Border x:Name="ReadyModelBadge" Background="{DynamicResource PrimarySoft}" CornerRadius="999" Padding="10,3" HorizontalAlignment="Center" Margin="0,0,0,12" IsVisible="False">
                             <TextBlock x:Name="ReadyModelText" FontSize="11.5" Foreground="{DynamicResource Primary}"/>
                         </Border>
+                        <StackPanel MaxWidth="360" HorizontalAlignment="Stretch" Margin="0,0,0,14" Spacing="8">
+                            <DockPanel>
+                                <TextBlock Text="{local:Loc 关联项目分组}" FontSize="11.5" Foreground="{DynamicResource NightMuted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="ReadyGroupBox" MinWidth="180" FontSize="12" SelectionChanged="ReadyGroup_Changed"/>
+                            </DockPanel>
+                            <Border x:Name="PreMeetingCard" IsVisible="False" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource NightBorder}"
+                                    BorderThickness="1" CornerRadius="12" Padding="10,9">
+                                <StackPanel Spacing="6">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource OnAirSoft}" BorderBrush="{DynamicResource OnAirBorder}"
+                                                BorderThickness="1" CornerRadius="999" Padding="6,1" VerticalAlignment="Center">
+                                            <TextBlock Text="{local:Loc 100% 本机召回}" FontSize="10" Foreground="{DynamicResource OnAirText}"/>
+                                        </Border>
+                                        <TextBlock Text="{local:Loc 会前建议关联记忆}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NightText}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <Button x:Name="PreMeetingQueryBtn" DockPanel.Dock="Right" Classes="night" Content="{local:Loc 本地筛选}"
+                                                Padding="8,4" Margin="6,0,0,0" FontSize="11" Click="PreMeetingQuery_Click"/>
+                                        <TextBox x:Name="PreMeetingSeedBox" Classes="night" FontSize="11.5" PlaceholderText="{local:Loc 输入会议主题关键词筛选本组记忆（纯本地）…}"
+                                                 KeyDown="PreMeetingSeed_KeyDown"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="PreMeetingEmptyHint" FontSize="11" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap" IsVisible="False"/>
+                                    <ScrollViewer MaxHeight="145" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="PreMeetingCandidatesPanel" Spacing="5"/>
+                                    </ScrollViewer>
+                                    <WrapPanel ItemSpacing="6" LineSpacing="4">
+                                        <Button x:Name="PreMeetingConfirmBtn" Classes="primary" Content="{local:Loc 确认勾选并注入 AI 参谋}"
+                                                Padding="9,4" FontSize="11" Click="PreMeetingConfirm_Click"/>
+                                        <Button x:Name="PreMeetingClearBtn" Classes="night" Content="{local:Loc 清空}"
+                                                Padding="8,4" FontSize="11" Click="PreMeetingClear_Click"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="PreMeetingStatusText" FontSize="11" Foreground="{DynamicResource NightMuted}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                         <Button x:Name="ReadyStartBtn" Classes="primary" Click="Start_Click" HorizontalAlignment="Center" Cursor="Hand" CornerRadius="8" Padding="30,10" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Ellipse Width="8" Height="8" Fill="{DynamicResource OnPrimaryText}" VerticalAlignment="Center" Margin="0,0,9,0"/>
@@ -244,6 +302,7 @@
                             </StackPanel>
                         </Button>
                     </StackPanel>
+                    </ScrollViewer>
                 </Border>
                 </Grid>
 

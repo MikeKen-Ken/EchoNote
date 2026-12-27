@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:Flora.App"
              xmlns:insp="clr-namespace:Flora.App.Workspaces.Inspector"
+             xmlns:proactive="clr-namespace:Flora.App.Workspaces.Proactive"
              Foreground="{DynamicResource Ink}" Background="{DynamicResource Ground}">
     <Grid>
         <Grid.ColumnDefinitions>
@@ -311,7 +312,7 @@
                                     <TextBlock DockPanel.Dock="Top" Text="{local:Loc Key='纪要'}" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                     <ScrollViewer x:Name="NotesScroll" VerticalScrollBarVisibility="Auto">
                                         <StackPanel Margin="0,0,6,0" MaxWidth="740">
-                                            <ContentPresenter x:Name="PreMeetingCardHost"/>
+                                            <proactive:PostMeetingCloseoutCard x:Name="DetailCloseoutCard" Visibility="Collapsed"/>
                                             <local:CoachHistoryView x:Name="FocusHistory"/>
                                             <local:SpeakerTimelineView x:Name="SpeechTimeline"/>
                                             <ContentControl x:Name="NotesHost" Margin="0,0,0,12"/>

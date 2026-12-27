@@ -1,0 +1,48 @@
+<UserControl x:Class="Flora.App.Workspaces.Proactive.ConsistencyRadarCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource NightText}">
+    <Border Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}"
+            BorderThickness="1" CornerRadius="12" Padding="11,9">
+        <StackPanel>
+            <DockPanel Margin="0,0,0,6">
+                <Border DockPanel.Dock="Right" Background="{DynamicResource NightRaised}" BorderBrush="{DynamicResource WarnBorder}"
+                        BorderThickness="1" CornerRadius="999" Padding="7,1" VerticalAlignment="Center">
+                    <TextBlock Text="{local:Loc Key='本地授权范围 · 零外发'}" FontSize="10" Foreground="{DynamicResource WarnText}"/>
+                </Border>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{x:Static local:FloraIcons.AlertGeometry}" Width="13" Height="13" Stretch="Uniform"
+                          Stroke="{DynamicResource WarnText}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="HeaderTitle" Text="{local:Loc Key='口径冲突雷达'}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource WarnText}"/>
+                </StackPanel>
+            </DockPanel>
+
+            <ItemsControl x:Name="AlertList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{DynamicResource Night}" BorderBrush="{DynamicResource WarnBorder}"
+                                BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,6">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="×" Style="{StaticResource NightIconBtn}"
+                                            Padding="5,1" FontSize="12" Click="DismissAlert_Click" Tag="{Binding Id}"
+                                            ToolTip="{local:Loc Key='忽略此条提醒'}" AutomationProperties.Name="{local:Loc Key='忽略此条提醒'}"/>
+                                    <TextBlock Text="{Binding ConflictReason}" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource WarnText}" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding CurrentLine}" FontSize="11.5" Foreground="{DynamicResource NightText}"
+                                           TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                <TextBlock Text="{Binding PriorSourceLine}" FontSize="10.5" Foreground="{DynamicResource NightFaint}"
+                                           TextWrapping="Wrap" Margin="0,2,0,1"/>
+                                <TextBlock Text="{Binding PriorQuote}" FontSize="11" Foreground="{DynamicResource NightMuted}"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</UserControl>

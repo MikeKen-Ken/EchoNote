@@ -7938,4 +7938,121 @@
   <data name="将停止录音并自动整理最终纪要。" xml:space="preserve">
     <value>將停止錄音並自動整理最終紀要。</value>
   </data>
+  <data name="100% 本机召回" xml:space="preserve">
+    <value>100% 本機召回</value>
+  </data>
+  <data name="{0} [已确认]" xml:space="preserve">
+    <value>{0} [已確認]</value>
+  </data>
+  <data name="、已授权 MCP 并复制指令" xml:space="preserve">
+    <value>、已授權 MCP 並複製指令</value>
+  </data>
+  <data name="仅在当前分组本地召回，需手动勾选确认后才会注入 AI 参谋。" xml:space="preserve">
+    <value>僅在目前分組本機召回，需手動勾選確認後才會注入 AI 參謀。</value>
+  </data>
+  <data name="会前建议关联记忆" xml:space="preserve">
+    <value>會前建議關聯記憶</value>
+  </data>
+  <data name="会后收口" xml:space="preserve">
+    <value>會後收口</value>
+  </data>
+  <data name="会后统一收口" xml:space="preserve">
+    <value>會後統一收口</value>
+  </data>
+  <data name="候选术语（加入词库）" xml:space="preserve">
+    <value>候選術語（加入詞庫）</value>
+  </data>
+  <data name="关键决定与约束（沉淀至项目记忆）" xml:space="preserve">
+    <value>關鍵決定與約束（沉澱至專案記憶）</value>
+  </data>
+  <data name="勾选后一键写入对应本地库；未点击确认前不会修改任何待办、词库、记忆或 MCP 授权。" xml:space="preserve">
+    <value>勾選後一鍵寫入對應本機庫；未點擊確認前不會修改任何待辦、詞庫、記憶或 MCP 授權。</value>
+  </data>
+  <data name="历史" xml:space="preserve">
+    <value>歷史</value>
+  </data>
+  <data name="历史对照 · {0}" xml:space="preserve">
+    <value>歷史對照 · {0}</value>
+  </data>
+  <data name="历史对照 · {0} ({1})" xml:space="preserve">
+    <value>歷史對照 · {0} ({1})</value>
+  </data>
+  <data name="口径冲突雷达" xml:space="preserve">
+    <value>口徑衝突雷達</value>
+  </data>
+  <data name="口径冲突雷达 ({0})" xml:space="preserve">
+    <value>口徑衝突雷達 ({0})</value>
+  </data>
+  <data name="复制 IDE MCP 指令" xml:space="preserve">
+    <value>複製 IDE MCP 指令</value>
+  </data>
+  <data name="将此会议加入 meeting-access.json（允许 IDE MCP 只读查询）" xml:space="preserve">
+    <value>將此會議加入 meeting-access.json（允許 IDE MCP 唯讀查詢）</value>
+  </data>
+  <data name="已复制 IDE MCP 指令" xml:space="preserve">
+    <value>已複製 IDE MCP 指令</value>
+  </data>
+  <data name="已确认 {0} 条背景（仅确认条目可进入 AI 参谋）" xml:space="preserve">
+    <value>已確認 {0} 條背景（僅確認條目可進入 AI 參謀）</value>
+  </data>
+  <data name="已确认收口：待办 +{0}、词库 +{1}、记忆 +{2}{3}" xml:space="preserve">
+    <value>已確認收口：待辦 +{0}、詞庫 +{1}、記憶 +{2}{3}</value>
+  </data>
+  <data name="当前分组暂无匹配的本地记忆、待办或历史纪要。" xml:space="preserve">
+    <value>目前分組暫無符合的本機記憶、待辦或歷史紀要。</value>
+  </data>
+  <data name="忽略此条提醒" xml:space="preserve">
+    <value>忽略此條提醒</value>
+  </data>
+  <data name="提取待办（写入待办中心）" xml:space="preserve">
+    <value>提取待辦（寫入待辦中心）</value>
+  </data>
+  <data name="数值/预算口径冲突：此前为「{0}」，本场提到「{1}」" xml:space="preserve">
+    <value>數值/預算口徑衝突：此前為「{0}」，本場提到「{1}」</value>
+  </data>
+  <data name="日期/排期口径冲突：此前为「{0}」，本场提到「{1}」" xml:space="preserve">
+    <value>日期/排期口徑衝突：此前為「{0}」，本場提到「{1}」</value>
+  </data>
+  <data name="暂不处理" xml:space="preserve">
+    <value>暫不處理</value>
+  </data>
+  <data name="未确认前不会进入 AI 参谋或云端提示词" xml:space="preserve">
+    <value>未確認前不會進入 AI 參謀或雲端提示詞</value>
+  </data>
+  <data name="未选分组" xml:space="preserve">
+    <value>未選分組</value>
+  </data>
+  <data name="本地授权范围 · 零外发" xml:space="preserve">
+    <value>本機授權範圍 · 零外發</value>
+  </data>
+  <data name="本地筛选" xml:space="preserve">
+    <value>本機篩選</value>
+  </data>
+  <data name="本场 {0}：{1}" xml:space="preserve">
+    <value>本場 {0}：{1}</value>
+  </data>
+  <data name="此会议已在 meeting-access.json 授权列表中" xml:space="preserve">
+    <value>此會議已在 meeting-access.json 授權列表中</value>
+  </data>
+  <data name="目标项目分组" xml:space="preserve">
+    <value>目標專案分組</value>
+  </data>
+  <data name="确认勾选并注入 AI 参谋" xml:space="preserve">
+    <value>確認勾選並注入 AI 參謀</value>
+  </data>
+  <data name="确认并执行所选收口" xml:space="preserve">
+    <value>確認並執行所選收口</value>
+  </data>
+  <data name="约束/承诺口径冲突：与已授权历史约定存在反向表述" xml:space="preserve">
+    <value>約束/承諾口徑衝突：與已授權歷史約定存在反向表述</value>
+  </data>
+  <data name="记忆" xml:space="preserve">
+    <value>記憶</value>
+  </data>
+  <data name="请先选择一个项目分组，仅在该分组本地记录内召回。" xml:space="preserve">
+    <value>請先選擇一個專案分組，僅在該分組本機記錄內召回。</value>
+  </data>
+  <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
+    <value>輸入會議主題關鍵詞篩選本組記憶（純本機）…</value>
+  </data>
 </root>

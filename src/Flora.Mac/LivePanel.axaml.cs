@@ -395,7 +395,9 @@ public partial class LivePanel : FloatingWindow
     public void ShowReady(bool show = true)
     {
         RenderFrom();
+        FillReadyGroups();
         ReadyPanel.IsVisible = true;
+        LiveCloseoutHost.Content = null;
         // Nothing behind the button: not the last meeting's transcript, not its notes.
         LinesPane.IsVisible = false;
         NotesScroll.IsVisible = false;
@@ -413,7 +415,9 @@ public partial class LivePanel : FloatingWindow
         StartBtn.IsVisible = false;
         ModeBtn.IsVisible = false;
         EndBanner.IsVisible = false;
+        RefreshRadarUi();
         SyncCoachDrawerVisibility();
+        ApplyCapturable();
         if (!show) return;
         Place();
         ShowNoFocusWindow();
@@ -451,7 +455,7 @@ public partial class LivePanel : FloatingWindow
     private async void Start_Click(object? sender, RoutedEventArgs e)
     {
         if (Model.IsListening) return;
-        await App.Instance.ToggleListening();
+        await StartMeetingWithPreMeetingSelectionAsync();
     }
 
     /// The meeting's view: a new meeting starts from an empty page.
@@ -466,10 +470,12 @@ public partial class LivePanel : FloatingWindow
             sessionId = Model.LiveSessionId;
             startedAt = DateTime.Now;
             lines.Clear();
+            LiveCloseoutHost.Content = null;
             LiveBox.IsVisible = false;
             EndBanner.IsVisible = false;
             TabLines.IsChecked = true;
             EmptyHint.IsVisible = true;
+            OnLiveSessionTransitioned(sessionId);
         }
         StopBtn.IsVisible = true;
         ModeBtn.IsVisible = true;
@@ -479,6 +485,7 @@ public partial class LivePanel : FloatingWindow
         ApplyOpacity();
         RenderNotes();
         RenderCoach(Model.CoachView);
+        RefreshRadarUi();
         Place();
         ShowNoFocusWindow();
     }
@@ -550,6 +557,9 @@ public partial class LivePanel : FloatingWindow
         StartBtn.IsVisible = true;
         LiveBox.IsVisible = false;
         EndBanner.IsVisible = false;
+        ResetPreMeetingStateOnStop();
+        RefreshRadarUi();
+        RefreshMacCloseoutCard(Model.LatestPostMeetingBundle);
         SyncCoachDrawerVisibility();
         // The notes are being rewritten over the whole meeting: show them.
         if (IsVisible && Model.Ai.HasKey) TabNotes.IsChecked = true;

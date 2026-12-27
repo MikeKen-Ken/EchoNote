@@ -299,6 +299,7 @@
                     <Grid>
                         <ScrollViewer x:Name="NotesScroll" VerticalScrollBarVisibility="Auto">
                             <StackPanel Margin="0,0,10,0" MaxWidth="740">
+                                <ContentControl x:Name="DetailCloseoutHost"/>
                                 <Border x:Name="UserNotesCard" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1.1" CornerRadius="12" Margin="0,0,0,12" Padding="16,12,14,12">
                                     <StackPanel>
                                         <DockPanel Margin="0,0,0,6">

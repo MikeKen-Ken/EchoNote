@@ -85,8 +85,10 @@ public partial class RecordsWindow : Window
         model.StateChanged += StateChanged;
         model.NotesChanged += OnNotesChanged;
         model.Glossary.Changed += GlossaryChanged;
+        WireProactive();
         Closed += (_, _) =>
         {
+            UnwireProactive();
             isClosed = true;
             snapshotsRenderGen++;
             searchTimer.Stop();
@@ -315,6 +317,7 @@ public partial class RecordsWindow : Window
             NotesHost.Content = BuildNotesContent(s, generating, notesErr, names, builtIn, displayMode);
         }
         if (!keepTab && switched) ShowTab(s.Notes is { IsEmpty: false });
+        RefreshDetailCloseoutCard(model.LatestPostMeetingBundle);
         QueueSearch();
     }
 

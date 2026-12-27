@@ -257,7 +257,7 @@ public partial class LiveMeetingPanel
         {
             var notes = chosen;
             if (notes.Length > 0 && (chosenMeeting != model.LiveSessionId || chosenTarget != AiClient.TargetId(model.Ai.Current)
-                || !ProjectContext.IsCurrent(new ProjectMemory(Paths.Roaming), model.Store, notes)))
+                || !model.IsCurrentCoachContext(notes)))
             {
                 SetBackground([]);
                 UiText.Set(BackgroundSummary, "Text", () => L.T("项目资料已变更，请重新选择。"));

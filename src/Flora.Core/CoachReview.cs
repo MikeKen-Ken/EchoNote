@@ -29,7 +29,7 @@ public static class ProjectContext
         try
         {
             var saved = memory.Read(notes[0].GroupId);
-            return notes.All(saved.Contains);
+            return notes.All(n => saved.Any(s => (s with { Customer = "" }) == (n with { Customer = "" })));
         }
         catch { return false; }
     }

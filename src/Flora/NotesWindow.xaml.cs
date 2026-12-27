@@ -67,6 +67,7 @@ public partial class LiveMeetingPanel : UserControl
         Theme.Changed += OnThemeChanged;
         host.Closed += (_, _) =>
         {
+            UnwireProactive();
             clock.Stop();
             storeRefreshTimer.Stop();
             rmsPollTimer.Stop();
@@ -103,6 +104,7 @@ public partial class LiveMeetingPanel : UserControl
         model.NotesChanged += RenderNotes;
         model.CoachChanged += RefreshCoach;
         RefreshCoach();
+        WireProactive();
         model.SpeakChanged += RenderSpeak;
         model.StateChanged += RenderSpeak;
         model.StateChanged += RenderMic;
@@ -531,39 +533,7 @@ public partial class LiveMeetingPanel : UserControl
         RenderReadyBrief();
     }
 
-    private void RenderReadyBrief()
-    {
-        if (ReadyBriefCard == null || ReadyBriefText == null) return;
-        if (string.IsNullOrEmpty(pendingReadyGroupId))
-        {
-            ReadyBriefCard.Visibility = Visibility.Collapsed;
-            ReadyBriefText.Text = "";
-            return;
-        }
-        var parts = new List<string>();
-        var last = model.Store.GetSummaries()
-            .FirstOrDefault(s => model.Store.GroupOf(s.Id) == pendingReadyGroupId && s.EndedAt != null);
-        if (last != null)
-        {
-            parts.Add(L.F("上场：{0}", last.DisplayTitle));
-            if (!string.IsNullOrWhiteSpace(last.Preview))
-                parts.Add(last.Preview!.Length > 100 ? last.Preview[..100] + "…" : last.Preview);
-        }
-        ProjectNote[] notes = [];
-        try { notes = new ProjectMemory(Paths.Roaming).Read(pendingReadyGroupId); }
-        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException) { }
-        var injected = Math.Min(notes.Length, ProjectContext.Limit);
-        if (injected > 0)
-            parts.Add(L.F("已加载 {0} 条项目记忆背景", injected));
-        if (parts.Count == 0)
-        {
-            ReadyBriefCard.Visibility = Visibility.Collapsed;
-            ReadyBriefText.Text = "";
-            return;
-        }
-        ReadyBriefText.Text = string.Join("\n", parts);
-        ReadyBriefCard.Visibility = Visibility.Visible;
-    }
+    private void RenderReadyBrief() => RenderReadyBriefCore();
 
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
@@ -571,30 +541,27 @@ public partial class LiveMeetingPanel : UserControl
         var chosenGroup = pendingReadyGroupId;
         var groupStillExists = !string.IsNullOrEmpty(chosenGroup)
             && model.Store.Groups.Any(g => g.Id == chosenGroup);
-        if (groupStillExists)
+        // Fail-closed: ONLY candidates explicitly confirmed by the user enter LiveCoach!
+        var bgNotes = groupStillExists
+            ? PreMeetingCard.ConfirmedNotes.Take(ProjectContext.Limit).ToArray()
+            : [];
+        model.SetPendingCoachBackground(bgNotes);
+        model.ArmPreMeetingLaunch(groupStillExists ? chosenGroup : null, bgNotes);
+        await ((App)Application.Current).ToggleListening();
+        if (model.IsListening && model.LiveSessionId is { } liveId)
         {
-            try
+            if (groupStillExists && model.Store.Groups.Any(g => g.Id == chosenGroup))
             {
-                var bgNotes = new ProjectMemory(Paths.Roaming).Read(chosenGroup!).Take(ProjectContext.Limit).ToArray();
-                model.SetPendingCoachBackground(bgNotes);
+                model.Store.MoveToGroup(liveId, chosenGroup);
+                model.UpdateLiveRadarScope(chosenGroup, bgNotes);
             }
-            catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException)
-            {
-                model.SetPendingCoachBackground(null);
-            }
+            SetBackground(bgNotes);
+            pendingReadyGroupId = null;
+            PreMeetingCard.ResetConfirmation();
         }
         else
         {
-            model.SetPendingCoachBackground(null);
-        }
-        await ((App)Application.Current).ToggleListening();
-        if (model.IsListening && model.LiveSessionId is { } liveId && groupStillExists && model.Store.Groups.Any(g => g.Id == chosenGroup))
-        {
-            model.Store.MoveToGroup(liveId, chosenGroup);
-        }
-        else if (!model.IsListening)
-        {
-            model.SetPendingCoachBackground(null);
+            model.ClearPreMeetingRecall();
         }
     }
 
@@ -624,12 +591,15 @@ public partial class LiveMeetingPanel : UserControl
             LiveSearchBox.Clear();
             if (LiveStarFilterToggle != null) LiveStarFilterToggle.IsChecked = false;
             RememberCoach.IsChecked = false;
+            SetBackground([]);
             CoachScroll.ScrollToTop();
             ResetLiveActivity(showBars: !model.IsPaused);
         }
         FocusHistory.ShowFor(model.Store, sessionId);
         FocusHistory.AllowReplay(false);
+        LiveCloseoutCard.Bind(model, null);
         RefreshCoach();
+        RefreshRadarUi();
         SyncCoachDrawerVisibility();
         StopBtn.Visibility = Visibility.Visible;
         ModeBtn.Visibility = Visibility.Visible;
@@ -690,7 +660,12 @@ public partial class LiveMeetingPanel : UserControl
         // Keep the latest saved point in sight even after the live coach is cleared.
         if (FocusHistory.IsVisible && !FocusHistory.Details.IsExpanded) NotesScroll.ScrollToTop();
         coachDrawerOpen = false;
+        pendingReadyGroupId = null;
+        PreMeetingCard.ResetConfirmation();
+        SetBackground([]);
         SyncCoachDrawerVisibility();
+        RefreshRadarUi();
+        RefreshCloseoutCardUi(model.LatestPostMeetingBundle);
     }
 
     private void Tick()

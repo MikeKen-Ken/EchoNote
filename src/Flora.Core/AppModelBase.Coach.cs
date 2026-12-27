@@ -23,7 +23,9 @@ public abstract partial class AppModelBase
     protected virtual int CoachTimerIntervalMs => 400;
 
     protected virtual bool CheckCoachContext(IReadOnlyList<ProjectNote> notes) =>
-        ProjectContext.IsCurrent(new ProjectMemory(Paths.Roaming), Store, notes);
+        CheckProactiveCoachContext(notes);
+
+    public bool IsCurrentCoachContext(IReadOnlyList<ProjectNote> notes) => CheckCoachContext(notes);
 
     private void WireCoach()
     {
@@ -111,6 +113,7 @@ public abstract partial class AppModelBase
         endingCoach = false;
         checkAutoCoach = allowAutoCoach && string.IsNullOrEmpty(resumeId);
         priorCoachLines = string.IsNullOrEmpty(resumeId) ? null : Store.LinesOf(resumeId).Select(l => l.Id).ToHashSet();
+        BeginProactiveForMeeting(resumeId);
     }
 
     protected internal void EndCoach()
@@ -121,6 +124,7 @@ public abstract partial class AppModelBase
         priorCoachLines = null;
         CoachTarget = null;
         StopCoachTimer();
+        EndProactiveForMeeting();
         coach.Context(null, false, null, "", false);
     }
 
@@ -155,6 +159,7 @@ public abstract partial class AppModelBase
                 coachRoomMic = Settings.AutoCoachRoom;
                 coachContextGroup = bg?.FirstOrDefault()?.GroupId;
                 coach.Enable(bg);
+                UpdateLiveRadarScope(coachContextGroup ?? Store.GroupOf(id), bg);
             }
         }
         ObserveCoach();
@@ -174,6 +179,7 @@ public abstract partial class AppModelBase
         coachRoomMic = room;
         coachContextGroup = background?.FirstOrDefault()?.GroupId;
         coach.Enable(background);
+        UpdateLiveRadarScope(coachContextGroup ?? (LiveSessionId is { } sid ? Store.GroupOf(sid) : null), background);
         if (remember && coach.View.Enabled) SaveAutoCoach(approved, room);
         ObserveCoach();
     }

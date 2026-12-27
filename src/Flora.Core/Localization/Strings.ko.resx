@@ -7938,4 +7938,121 @@
   <data name="将停止录音并自动整理最终纪要。" xml:space="preserve">
     <value>녹음을 중지하고 최종 회의록을 자동으로 정리합니다.</value>
   </data>
+  <data name="100% 本机召回" xml:space="preserve">
+    <value>100% 로컬 리콜</value>
+  </data>
+  <data name="{0} [已确认]" xml:space="preserve">
+    <value>{0} [확인됨]</value>
+  </data>
+  <data name="、已授权 MCP 并复制指令" xml:space="preserve">
+    <value>, MCP 승인 및 프롬프트 복사 완료</value>
+  </data>
+  <data name="仅在当前分组本地召回，需手动勾选确认后才会注入 AI 参谋。" xml:space="preserve">
+    <value>선택한 그룹 내에서만 로컬로 조회됩니다. 직접 선택하고 확인해야만 AI 코치에 전달됩니다.</value>
+  </data>
+  <data name="会前建议关联记忆" xml:space="preserve">
+    <value>회의 전 추천 연관 기억</value>
+  </data>
+  <data name="会后收口" xml:space="preserve">
+    <value>회의 후 마무리</value>
+  </data>
+  <data name="会后统一收口" xml:space="preserve">
+    <value>회의 후 통합 마무리</value>
+  </data>
+  <data name="候选术语（加入词库）" xml:space="preserve">
+    <value>후보 용어 (용어집에 추가)</value>
+  </data>
+  <data name="关键决定与约束（沉淀至项目记忆）" xml:space="preserve">
+    <value>주요 결정 및 제약 사항 (프로젝트 기억에 저장)</value>
+  </data>
+  <data name="勾选后一键写入对应本地库；未点击确认前不会修改任何待办、词库、记忆或 MCP 授权。" xml:space="preserve">
+    <value>항목을 선택하고 확인하면 로컬 저장소에 반영됩니다. 확인 전까지는 할 일, 용어집, 프로젝트 기억, MCP 권한이 변경되지 않습니다.</value>
+  </data>
+  <data name="历史" xml:space="preserve">
+    <value>기록</value>
+  </data>
+  <data name="历史对照 · {0}" xml:space="preserve">
+    <value>이전 기록 · {0}</value>
+  </data>
+  <data name="历史对照 · {0} ({1})" xml:space="preserve">
+    <value>이전 기록 · {0} ({1})</value>
+  </data>
+  <data name="口径冲突雷达" xml:space="preserve">
+    <value>일관성 레이더</value>
+  </data>
+  <data name="口径冲突雷达 ({0})" xml:space="preserve">
+    <value>일관성 레이더 ({0})</value>
+  </data>
+  <data name="复制 IDE MCP 指令" xml:space="preserve">
+    <value>IDE MCP 프롬프트 복사</value>
+  </data>
+  <data name="将此会议加入 meeting-access.json（允许 IDE MCP 只读查询）" xml:space="preserve">
+    <value>이 회의를 meeting-access.json에 추가 (IDE MCP 읽기 전용 조회 허용)</value>
+  </data>
+  <data name="已复制 IDE MCP 指令" xml:space="preserve">
+    <value>IDE MCP 프롬프트를 복사했습니다</value>
+  </data>
+  <data name="已确认 {0} 条背景（仅确认条目可进入 AI 参谋）" xml:space="preserve">
+    <value>{0}개 배경 항목 확인됨 (확인된 항목만 AI 코치에 전달)</value>
+  </data>
+  <data name="已确认收口：待办 +{0}、词库 +{1}、记忆 +{2}{3}" xml:space="preserve">
+    <value>마무리 반영 완료: 할 일 +{0}, 용어집 +{1}, 기억 +{2}{3}</value>
+  </data>
+  <data name="当前分组暂无匹配的本地记忆、待办或历史纪要。" xml:space="preserve">
+    <value>현재 그룹에 일치하는 로컬 기억, 미완료 할 일 또는 이전 회의록이 없습니다.</value>
+  </data>
+  <data name="忽略此条提醒" xml:space="preserve">
+    <value>이 알림 닫기</value>
+  </data>
+  <data name="提取待办（写入待办中心）" xml:space="preserve">
+    <value>추출된 할 일 (할 일 센터에 추가)</value>
+  </data>
+  <data name="数值/预算口径冲突：此前为「{0}」，本场提到「{1}」" xml:space="preserve">
+    <value>수치/예산 불일치: 이전 "{0}", 현재 "{1}"</value>
+  </data>
+  <data name="日期/排期口径冲突：此前为「{0}」，本场提到「{1}」" xml:space="preserve">
+    <value>날짜/일정 불일치: 이전 "{0}", 현재 "{1}"</value>
+  </data>
+  <data name="暂不处理" xml:space="preserve">
+    <value>나중에 처리</value>
+  </data>
+  <data name="未确认前不会进入 AI 参谋或云端提示词" xml:space="preserve">
+    <value>확인 전까지는 AI 코치나 클라우드 프롬프트에 전송되지 않습니다</value>
+  </data>
+  <data name="未选分组" xml:space="preserve">
+    <value>그룹 선택 안 됨</value>
+  </data>
+  <data name="本地授权范围 · 零外发" xml:space="preserve">
+    <value>로컬 승인 범위 · 외부 전송 없음</value>
+  </data>
+  <data name="本地筛选" xml:space="preserve">
+    <value>로컬 필터</value>
+  </data>
+  <data name="本场 {0}：{1}" xml:space="preserve">
+    <value>현재 {0}: {1}</value>
+  </data>
+  <data name="此会议已在 meeting-access.json 授权列表中" xml:space="preserve">
+    <value>이 회의는 이미 meeting-access.json에 승인되어 있습니다</value>
+  </data>
+  <data name="目标项目分组" xml:space="preserve">
+    <value>대상 프로젝트 그룹</value>
+  </data>
+  <data name="确认勾选并注入 AI 参谋" xml:space="preserve">
+    <value>선택 항목 확인 및 AI 코치에 반영</value>
+  </data>
+  <data name="确认并执行所选收口" xml:space="preserve">
+    <value>선택 항목 확인 및 저장</value>
+  </data>
+  <data name="约束/承诺口径冲突：与已授权历史约定存在反向表述" xml:space="preserve">
+    <value>제약/약속 충돌: 승인된 이전 합의와 상반되는 표현이 감지되었습니다</value>
+  </data>
+  <data name="记忆" xml:space="preserve">
+    <value>기억</value>
+  </data>
+  <data name="请先选择一个项目分组，仅在该分组本地记录内召回。" xml:space="preserve">
+    <value>프로젝트 그룹을 선택하면 해당 그룹의 로컬 기록 내에서만 조회합니다.</value>
+  </data>
+  <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
+    <value>회의 주제 키워드로 그룹 기억 로컬 필터링…</value>
+  </data>
 </root>

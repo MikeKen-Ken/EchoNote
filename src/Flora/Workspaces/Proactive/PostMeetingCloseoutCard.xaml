@@ -1,0 +1,90 @@
+<UserControl x:Class="Flora.App.Workspaces.Proactive.PostMeetingCloseoutCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}">
+    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource PrimarySoftBorder}"
+            BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,0,12">
+        <StackPanel>
+            <DockPanel Margin="0,0,0,6">
+                <Button DockPanel.Dock="Right" Content="{local:Loc Key='暂不处理'}" Style="{StaticResource GhostBtn}"
+                        FontSize="11.5" Padding="6,2" Click="DismissBtn_Click"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{x:Static local:FloraIcons.CheckGeometry}" Width="13" Height="13" Stretch="Uniform"
+                          Stroke="{DynamicResource Primary}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="{local:Loc Key='会后统一收口'}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                </StackPanel>
+            </DockPanel>
+            <TextBlock Text="{local:Loc Key='勾选后一键写入对应本地库；未点击确认前不会修改任何待办、词库、记忆或 MCP 授权。'}"
+                       FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+            <!-- Todos -->
+            <StackPanel x:Name="TodosSection" Margin="0,0,0,8" Visibility="Collapsed">
+                <TextBlock Text="{local:Loc Key='提取待办（写入待办中心）'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" Margin="0,0,0,4"/>
+                <ItemsControl x:Name="TodosList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanToggle}" Margin="0,2">
+                                <TextBlock Text="{Binding Label}" FontSize="12" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- Glossary Terms -->
+            <StackPanel x:Name="TermsSection" Margin="0,0,0,8" Visibility="Collapsed">
+                <TextBlock Text="{local:Loc Key='候选术语（加入词库）'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" Margin="0,0,0,4"/>
+                <ItemsControl x:Name="TermsList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" Margin="0,2">
+                                <TextBlock Text="{Binding Label}" FontSize="12" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- Project Memory -->
+            <StackPanel x:Name="MemoriesSection" Margin="0,0,0,8" Visibility="Collapsed">
+                <DockPanel Margin="0,0,0,4">
+                    <ComboBox x:Name="TargetGroupBox" DockPanel.Dock="Right" MinWidth="130" Height="24" FontSize="11"
+                              AutomationProperties.Name="{local:Loc Key='目标项目分组'}"/>
+                    <TextBlock Text="{local:Loc Key='关键决定与约束（沉淀至项目记忆）'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ItemsControl x:Name="MemoriesList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" Margin="0,2">
+                                <TextBlock Text="{Binding Label}" FontSize="12" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- MCP Auth & IDE Prompt -->
+            <Border x:Name="McpSection" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+                    BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10" Visibility="Collapsed">
+                <StackPanel>
+                    <CheckBox x:Name="AuthorizeMcpCheck" Margin="0,0,0,6">
+                        <TextBlock x:Name="AuthorizeMcpLabel" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <TextBox x:Name="IdePromptPreview" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="76"
+                             VerticalScrollBarVisibility="Auto" FontSize="11" Padding="6,4"
+                             Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" Foreground="{DynamicResource Muted}"/>
+                </StackPanel>
+            </Border>
+
+            <WrapPanel VerticalAlignment="Center">
+                <Button x:Name="ConfirmBtn" Content="{local:Loc Key='确认并执行所选收口'}" Style="{StaticResource PrimaryBtn}"
+                        Padding="12,5" FontSize="12" Margin="0,0,8,4" Click="ConfirmBtn_Click"/>
+                <Button x:Name="CopyPromptBtn" Content="{local:Loc Key='复制 IDE MCP 指令'}" Style="{StaticResource Btn}"
+                        Padding="10,5" FontSize="12" Margin="0,0,8,4" Click="CopyPromptBtn_Click"/>
+                <TextBlock x:Name="ResultText" FontSize="11.5" Foreground="{DynamicResource OnAirText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </WrapPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

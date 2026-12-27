@@ -117,10 +117,12 @@ public partial class RecordsLiveWorkspace : UserControl
         };
         audioPlayer.PlaybackRate = (float)AppSettings.ClampPlaybackRate(model.Settings.AudioPlaybackRate);
         UpdateAudioSpeedButton();
+        model.PostMeetingBundleChanged += OnDetailPostMeetingBundleChanged;
     }
 
     internal void CleanupTimersAndAudio()
     {
+        if (model != null) model.PostMeetingBundleChanged -= OnDetailPostMeetingBundleChanged;
         inMeetingSearchTimer.Stop();
         audioTimer.Stop();
         toastTimer.Stop();
@@ -152,6 +154,8 @@ public partial class RecordsLiveWorkspace : UserControl
             LiveHost.Visibility = Visibility.Collapsed;
             LibraryBody.Visibility = Visibility.Visible;
             ViewModel.IsLiveMode = false;
+            ViewModel.PreMeetingMemoryCardVisible = false;
+            ViewModel.ConsistencyRadarVisible = false;
             host.RefreshCapture();
         }
         else LibraryBody.Visibility = Visibility.Visible;
@@ -296,7 +300,19 @@ public partial class RecordsLiveWorkspace : UserControl
             if (switched || mediaId != id) RenderMedia(id);
         }
         RenderNotesAndSelectors(s, displayMode);
+        RefreshDetailCloseoutCard(model.LatestPostMeetingBundle);
         if (ViewModel.InspectorOpen) BindActiveInspector();
+    }
+
+    private void OnDetailPostMeetingBundleChanged(PostMeetingCloseoutBundle? bundle) =>
+        Dispatcher.BeginInvoke(() => RefreshDetailCloseoutCard(bundle));
+
+    private void RefreshDetailCloseoutCard(PostMeetingCloseoutBundle? bundle)
+    {
+        if (model != null && bundle != null && string.Equals(bundle.SessionId, selected, StringComparison.Ordinal))
+            DetailCloseoutCard.Bind(model, bundle);
+        else
+            DetailCloseoutCard.Bind(model!, null);
     }
 
     private void RenderNotesAndSelectors(Session s, SpeakerDisplayMode displayMode)

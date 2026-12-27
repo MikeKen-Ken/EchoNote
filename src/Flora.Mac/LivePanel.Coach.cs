@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Flora.Localization;
 
@@ -16,6 +18,15 @@ public partial class LivePanel
     private bool hasUnreadCoach;
     private string? lastSeenCoachSignature;
     private double savedWidthBeforeCoach = 400;
+    private bool fillingReadyGroups;
+    private string? pendingReadyGroupId;
+    private readonly Dictionary<string, CheckBox> preMeetingCheckBoxes = new(StringComparer.Ordinal);
+    private ProjectNote[] confirmedPreMeetingNotes = [];
+    private string? confirmedForSessionId;
+    private string? confirmedTargetId;
+    private bool startingFromReadyPanel;
+
+    private sealed record MacGroupOption(string? Id, string Name);
 
     private void WireCoachAndShortcuts()
     {
@@ -27,12 +38,24 @@ public partial class LivePanel
         LiveSearchBox.GotFocus += (_, _) => AllowKey(true);
         LiveSearchBox.LostFocus += (_, _) => AllowKey(false);
         LiveSearchBox.AddHandler(PointerPressedEvent, (_, _) => AllowKey(true), RoutingStrategies.Tunnel);
+        PreMeetingSeedBox.GotFocus += (_, _) => AllowKey(true);
+        PreMeetingSeedBox.LostFocus += (_, _) => AllowKey(false);
+        PreMeetingSeedBox.AddHandler(PointerPressedEvent, (_, _) => AllowKey(true), RoutingStrategies.Tunnel);
 
         Model.CoachChanged += OnCoachChanged;
+        Model.PreMeetingRecallChanged += OnMacPreMeetingRecallChanged;
+        Model.RadarChanged += OnMacRadarChanged;
+        Model.PostMeetingBundleChanged += OnMacPostMeetingBundleChanged;
         AddHandler(KeyDownEvent, OnLivePanelKeyDown, RoutingStrategies.Tunnel);
     }
 
-    private void UnwireCoach() => Model.CoachChanged -= OnCoachChanged;
+    private void UnwireCoach()
+    {
+        Model.CoachChanged -= OnCoachChanged;
+        Model.PreMeetingRecallChanged -= OnMacPreMeetingRecallChanged;
+        Model.RadarChanged -= OnMacRadarChanged;
+        Model.PostMeetingBundleChanged -= OnMacPostMeetingBundleChanged;
+    }
 
     private void OnCoachChanged() => Dispatcher.UIThread.Post(() =>
     {
@@ -167,8 +190,287 @@ public partial class LivePanel
         };
     }
 
-    private void CoachEnable_Click(object? sender, RoutedEventArgs e) =>
-        Model.EnableCoach(CoachRoomCheck.IsChecked == true, remember: RememberCoachCheck.IsChecked == true);
+    private void CoachEnable_Click(object? sender, RoutedEventArgs e)
+    {
+        var currentTarget = AiClient.TargetId(Model.Ai.Current);
+        var bg = confirmedPreMeetingNotes;
+        if (bg.Length > 0 && (confirmedForSessionId != Model.LiveSessionId || confirmedTargetId != currentTarget || !Model.IsCurrentCoachContext(bg)))
+        {
+            confirmedPreMeetingNotes = [];
+            confirmedForSessionId = null;
+            confirmedTargetId = null;
+            bg = [];
+        }
+        Model.EnableCoach(CoachRoomCheck.IsChecked == true, background: bg.Length > 0 ? bg : null, remember: RememberCoachCheck.IsChecked == true);
+    }
+
+    private void FillReadyGroups()
+    {
+        fillingReadyGroups = true;
+        try
+        {
+            var prev = pendingReadyGroupId;
+            var options = new List<MacGroupOption> { new(null, L.T("不关联分组")) };
+            foreach (var g in Model.Store.Groups)
+                options.Add(new(g.Id, g.Name));
+            ReadyGroupBox.ItemsSource = options;
+            var match = options.FirstOrDefault(o => string.Equals(o.Id, prev, StringComparison.Ordinal)) ?? options[0];
+            pendingReadyGroupId = match.Id;
+            ReadyGroupBox.SelectedItem = match;
+        }
+        finally
+        {
+            fillingReadyGroups = false;
+        }
+        RenderPreMeetingGroupState();
+    }
+
+    private void ReadyGroup_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (fillingReadyGroups) return;
+        pendingReadyGroupId = (ReadyGroupBox.SelectedItem as MacGroupOption)?.Id;
+        RenderPreMeetingGroupState();
+    }
+
+    private void RenderPreMeetingGroupState()
+    {
+        confirmedPreMeetingNotes = [];
+        if (string.IsNullOrEmpty(pendingReadyGroupId))
+        {
+            PreMeetingCard.IsVisible = false;
+            Model.ClearPreMeetingRecall();
+            ApplyCapturable();
+            return;
+        }
+        PreMeetingCard.IsVisible = true;
+        ApplyCapturable();
+        _ = Model.LoadPreMeetingCandidatesAsync(pendingReadyGroupId, PreMeetingSeedBox.Text);
+    }
+
+    private void PreMeetingQuery_Click(object? sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(pendingReadyGroupId))
+            _ = Model.LoadPreMeetingCandidatesAsync(pendingReadyGroupId, PreMeetingSeedBox.Text);
+    }
+
+    private void PreMeetingSeed_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        PreMeetingQuery_Click(sender, e);
+    }
+
+    private void OnMacPreMeetingRecallChanged() => Dispatcher.UIThread.Post(RenderPreMeetingCandidatesUi);
+
+    private void RenderPreMeetingCandidatesUi()
+    {
+        if (isClosed) return;
+        PreMeetingCandidatesPanel.Children.Clear();
+        preMeetingCheckBoxes.Clear();
+
+        var candidates = Model.PreMeetingCandidates;
+        PreMeetingEmptyHint.IsVisible = candidates.Count == 0;
+        PreMeetingEmptyHint.Text = string.IsNullOrEmpty(pendingReadyGroupId)
+            ? L.T("请先选择一个项目分组，仅在该分组本地记录内召回。")
+            : L.T("当前分组暂无匹配的本地记忆、待办或历史纪要。");
+
+        foreach (var cand in candidates)
+        {
+            var cb = new CheckBox
+            {
+                IsChecked = false,
+                Content = new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        new TextBlock { Text = $"[{cand.Kind}] {cand.Title}", FontSize = 11.5, FontWeight = FontWeight.SemiBold, Foreground = Palette.NightText, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = cand.Snippet, FontSize = 11, Foreground = Palette.NightMuted, TextWrapping = TextWrapping.Wrap, MaxLines = 2 },
+                    },
+                },
+            };
+            cb.IsCheckedChanged += (_, _) => UpdatePreMeetingButtonsUi();
+            preMeetingCheckBoxes[cand.Id] = cb;
+            PreMeetingCandidatesPanel.Children.Add(new Border
+            {
+                Background = Palette.Night,
+                BorderBrush = Palette.NightBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 6),
+                Child = cb,
+            });
+        }
+        UpdatePreMeetingButtonsUi();
+        ApplyCapturable();
+    }
+
+    private void PreMeetingConfirm_Click(object? sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(pendingReadyGroupId)) return;
+        var ids = preMeetingCheckBoxes.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToArray();
+        confirmedPreMeetingNotes = Model.ConfirmPreMeetingCandidates(pendingReadyGroupId, ids);
+        UpdatePreMeetingButtonsUi();
+    }
+
+    private void PreMeetingClear_Click(object? sender, RoutedEventArgs e)
+    {
+        foreach (var cb in preMeetingCheckBoxes.Values) cb.IsChecked = false;
+        confirmedPreMeetingNotes = !string.IsNullOrEmpty(pendingReadyGroupId)
+            ? Model.ConfirmPreMeetingCandidates(pendingReadyGroupId, [])
+            : [];
+        UpdatePreMeetingButtonsUi();
+    }
+
+    private void UpdatePreMeetingButtonsUi()
+    {
+        var any = preMeetingCheckBoxes.Count > 0;
+        var checkedCnt = preMeetingCheckBoxes.Values.Count(c => c.IsChecked == true);
+        PreMeetingConfirmBtn.IsEnabled = any && checkedCnt > 0;
+        PreMeetingClearBtn.IsEnabled = any && (checkedCnt > 0 || confirmedPreMeetingNotes.Length > 0);
+        PreMeetingStatusText.Foreground = confirmedPreMeetingNotes.Length > 0 ? Palette.OnAirText : Palette.NightMuted;
+        PreMeetingStatusText.Text = confirmedPreMeetingNotes.Length > 0
+            ? L.F("已确认 {0} 条背景（仅确认条目可进入 AI 参谋）", confirmedPreMeetingNotes.Length)
+            : L.T("未确认前不会进入 AI 参谋或云端提示词");
+    }
+
+    private void OnLiveSessionTransitioned(string? liveId)
+    {
+        if (startingFromReadyPanel && !string.IsNullOrEmpty(liveId))
+        {
+            confirmedForSessionId = liveId;
+            confirmedTargetId = AiClient.TargetId(Model.Ai.Current);
+            pendingReadyGroupId = null;
+            return;
+        }
+        if (confirmedForSessionId != liveId)
+        {
+            confirmedPreMeetingNotes = [];
+            confirmedForSessionId = null;
+            confirmedTargetId = null;
+            pendingReadyGroupId = null;
+        }
+    }
+
+    private void ResetPreMeetingStateOnStop()
+    {
+        confirmedPreMeetingNotes = [];
+        confirmedForSessionId = null;
+        confirmedTargetId = null;
+        pendingReadyGroupId = null;
+        preMeetingCheckBoxes.Clear();
+        PreMeetingCandidatesPanel.Children.Clear();
+    }
+
+    private async Task StartMeetingWithPreMeetingSelectionAsync()
+    {
+        var chosenGroup = pendingReadyGroupId;
+        var groupStillExists = !string.IsNullOrEmpty(chosenGroup)
+            && Model.Store.Groups.Any(g => string.Equals(g.Id, chosenGroup, StringComparison.Ordinal));
+        // Fail-closed: ONLY candidates explicitly confirmed by the user enter LiveCoach!
+        var bgNotes = groupStillExists
+            ? confirmedPreMeetingNotes.Take(ProjectContext.Limit).ToArray()
+            : [];
+        Model.ArmPreMeetingLaunch(groupStillExists ? chosenGroup : null, bgNotes);
+        startingFromReadyPanel = true;
+        try
+        {
+            await App.Instance.ToggleListening();
+        }
+        finally
+        {
+            startingFromReadyPanel = false;
+        }
+        if (Model.IsListening && Model.LiveSessionId is { } liveId)
+        {
+            if (groupStillExists && Model.Store.Groups.Any(g => string.Equals(g.Id, chosenGroup, StringComparison.Ordinal)))
+            {
+                Model.Store.MoveToGroup(liveId, chosenGroup);
+                Model.UpdateLiveRadarScope(chosenGroup, bgNotes);
+            }
+            confirmedPreMeetingNotes = bgNotes;
+            confirmedForSessionId = liveId;
+            confirmedTargetId = AiClient.TargetId(Model.Ai.Current);
+            pendingReadyGroupId = null;
+        }
+        else
+        {
+            confirmedPreMeetingNotes = [];
+            confirmedForSessionId = null;
+            confirmedTargetId = null;
+            Model.ClearPreMeetingRecall();
+        }
+    }
+
+    private void OnMacRadarChanged() => Dispatcher.UIThread.Post(RefreshRadarUi);
+
+    private void RefreshRadarUi()
+    {
+        if (isClosed) return;
+        var alerts = Model.ConsistencyRadar.Alerts;
+        var show = Model.IsListening && !ReadyPanel.IsVisible && alerts.Count > 0;
+        LiveRadarCard.IsVisible = show;
+        RadarAlertsPanel.Children.Clear();
+        RadarHeaderTitle.Text = alerts.Count > 0 ? L.F("口径冲突雷达 ({0})", alerts.Count) : L.T("口径冲突雷达");
+
+        foreach (var alert in alerts)
+        {
+            var dismiss = new Button { Content = "×", Classes = { "nightIcon" }, Padding = new Thickness(5, 1), FontSize = 11.5 };
+            var alertId = alert.Id;
+            dismiss.Click += (_, _) => Model.ConsistencyRadar.DismissAlert(alertId);
+
+            var header = new DockPanel();
+            DockPanel.SetDock(dismiss, Dock.Right);
+            header.Children.Add(dismiss);
+            header.Children.Add(new TextBlock
+            {
+                Text = alert.ConflictReason,
+                FontSize = 11.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = Palette.WarnText,
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            var priorHeader = alert.PriorAt is { } pat
+                ? L.F("历史对照 · {0} ({1})", alert.PriorSessionTitle, TranscriptExport.Clock(pat))
+                : L.F("历史对照 · {0}", alert.PriorSessionTitle);
+
+            RadarAlertsPanel.Children.Add(new Border
+            {
+                Background = Palette.Night,
+                BorderBrush = Palette.WarnBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 6),
+                Child = new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        header,
+                        new TextBlock { Text = L.F("本场 {0}：{1}", TranscriptExport.Clock(alert.CurrentAt), alert.CurrentQuote), FontSize = 11, Foreground = Palette.NightText, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = priorHeader, FontSize = 10.5, Foreground = Palette.NightFaint, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = alert.PriorQuote, FontSize = 10.5, Foreground = Palette.NightMuted, TextWrapping = TextWrapping.Wrap },
+                    },
+                },
+            });
+        }
+        ApplyCapturable();
+    }
+
+    private void OnMacPostMeetingBundleChanged(PostMeetingCloseoutBundle? bundle) =>
+        Dispatcher.UIThread.Post(() => RefreshMacCloseoutCard(bundle));
+
+    private void RefreshMacCloseoutCard(PostMeetingCloseoutBundle? bundle)
+    {
+        if (isClosed) return;
+        if (Model.IsListening || ReadyPanel.IsVisible || bundle == null || !string.Equals(bundle.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            LiveCloseoutHost.Content = null;
+            return;
+        }
+        LiveCloseoutHost.Content = RecordsWindow.BuildMacCloseoutCard(this, Model, bundle);
+    }
 
     private void CoachRefresh_Click(object? sender, RoutedEventArgs e) => Model.RefreshFocus();
     private void CoachAsk_Click(object? sender, RoutedEventArgs e) => Model.AskCoach();

@@ -17,6 +17,7 @@ public sealed class AppModelOptions
     public VoiceLibrary? Voices { get; init; }
     public List<NoteTemplate>? MyTemplates { get; init; }
     public Action<AppSettings>? ConfigureSettings { get; init; }
+    public string? ProfileDir { get; init; }
 }
 
 /// Shared application state and Core engine orchestration across Windows, macOS, and Android.
@@ -55,10 +56,14 @@ public abstract partial class AppModelBase
 
     protected readonly SemaphoreSlim engineGate = new(1, 1);
     protected readonly CancellationTokenSource shutdownCts = new();
+    private readonly string profileDir;
     private int shutDownOnce;
+
+    protected string ProfileDirectory => profileDir;
 
     protected AppModelBase(AppModelOptions? options = null)
     {
+        profileDir = string.IsNullOrWhiteSpace(options?.ProfileDir) ? Paths.Roaming : options.ProfileDir;
         Settings = options?.Settings ?? AppSettings.Load();
         options?.ConfigureSettings?.Invoke(Settings);
 
@@ -115,6 +120,7 @@ public abstract partial class AppModelBase
 
         WireCoreEvents();
         WireCoach();
+        WireProactive();
     }
 
     private void WireCoreEvents()
@@ -123,6 +129,7 @@ public abstract partial class AppModelBase
         Sync.Changed += () => Ui(RaiseStateChanged);
         Notes.Changed += () => Ui(() =>
         {
+            OnNotesChangedProactive();
             RaiseNotesChanged();
             if (!IsListening) Sync.RequestAutoSync(6000);
         });
@@ -519,7 +526,7 @@ public abstract partial class AppModelBase
     protected virtual void OnMeetingSubtitle(MeetingController.Subtitle subtitle) => RaiseSubtitle(subtitle);
     protected virtual void OnMeetingStateChanged() => RaiseStateChanged();
     protected virtual void OnMeetingEndPending(MeetingEndWatch.Pending? pending) => RaiseEndPending(pending);
-    protected virtual void OnMeetingEnded(string sessionId) { }
+    protected virtual void OnMeetingEnded(string sessionId) => OnMeetingEndedProactive(sessionId);
 
     protected void WireMeetingEvents(MeetingController meeting, Func<string, string?[], string?>? archiveAudio = null)
     {
