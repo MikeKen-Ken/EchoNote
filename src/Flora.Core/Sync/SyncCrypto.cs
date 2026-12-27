@@ -146,9 +146,14 @@ public static class SyncCodec
     }
 
     public static byte[] Decode(byte[] payload, byte[]? key) =>
-        DecodeWithAad(payload, key, associatedData: null, maxDecompressedBytes: MaxDecompressedBytes);
+        DecodeWithAad(payload, key, associatedData: null, maxDecompressedBytes: MaxDecompressedBytes, requireEncrypted: false);
 
-    public static byte[] DecodeWithAad(byte[] payload, byte[]? key, string? associatedData = null, int maxDecompressedBytes = MaxDecompressedBytes)
+    public static byte[] DecodeWithAad(
+        byte[] payload,
+        byte[]? key,
+        string? associatedData = null,
+        int maxDecompressedBytes = MaxDecompressedBytes,
+        bool requireEncrypted = false)
     {
         ArgumentNullException.ThrowIfNull(payload);
         byte[] compressed;
@@ -169,6 +174,12 @@ public static class SyncCodec
         }
         else
         {
+            if (requireEncrypted)
+            {
+                if (key == null)
+                    throw new SyncTransportException(SyncFailure.PassphraseRequired, "Encrypted sync payload is required.");
+                throw new SyncTransportException(SyncFailure.CorruptData, "Plaintext sync payload rejected while E2EE is required.");
+            }
             compressed = payload;
         }
 

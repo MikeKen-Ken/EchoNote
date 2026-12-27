@@ -33,6 +33,10 @@ public sealed class S3Transport : ISyncTransport
         HttpMessageHandler? handler = null)
     {
         endpointUri = new Uri(endpointUrl.Trim().TrimEnd('/'), UriKind.Absolute);
+        if (endpointUri.Scheme is not ("http" or "https"))
+            throw new SyncTransportException(SyncFailure.NotConfigured, "S3 endpoint must use https:// (or http:// for local LAN).");
+        if (endpointUri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && !SyncSettings.IsAllowedCleartextHost(endpointUri.Host))
+            throw new SyncTransportException(SyncFailure.NotConfigured, "Plaintext HTTP is not allowed for public S3 endpoints.");
         this.bucket = bucket.Trim().Trim('/');
         this.region = string.IsNullOrWhiteSpace(region) ? "us-east-1" : region.Trim();
         this.prefix = (prefix ?? "").Trim().Replace('\\', '/').Trim('/');
@@ -222,7 +226,14 @@ public sealed class S3Transport : ISyncTransport
         if (extraHeaders != null)
         {
             foreach (var (k, v) in extraHeaders)
+            {
                 req.Headers.TryAddWithoutValidation(k, v);
+                if (k.Equals("If-Match", StringComparison.OrdinalIgnoreCase)
+                    || k.Equals("If-None-Match", StringComparison.OrdinalIgnoreCase))
+                {
+                    headersToSign[k.ToLowerInvariant()] = v.Trim();
+                }
+            }
         }
 
         if (payload != null)

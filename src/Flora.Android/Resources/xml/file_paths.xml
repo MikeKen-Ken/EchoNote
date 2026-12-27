@@ -2,5 +2,6 @@
 <paths>
   <cache-path name="exports" path="exports/" />
   <cache-path name="updates" path="updates/" />
-  <files-path name="flora_files" path="Flora/" />
+  <files-path name="flora_sessions" path="Flora/Sessions/" />
+  <files-path name="flora_exports" path="Flora/Exports/" />
 </paths>

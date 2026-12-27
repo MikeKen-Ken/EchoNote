@@ -40,6 +40,8 @@ public sealed class PairingAiData
 public sealed class PairingPayload
 {
     public int Version { get; set; } = 1;
+    /// UTC timestamp when the pairing bundle was exported (used for expiration window checks).
+    public DateTime? ExportedAtUtc { get; set; }
     public PairingSyncData? Sync { get; set; }
     public PairingAiData? Ai { get; set; }
 }
@@ -50,14 +52,29 @@ public sealed class PairingPayload
 public static class ConfigPairing
 {
     public const string Prefix = "HYP1:";
+    public const int MaxDecompressedBytes = 2 * 1024 * 1024;
+    public const int DefaultStrongPinLength = 12;
+    public static readonly TimeSpan DefaultMaxAge = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan MaxFutureSkew = TimeSpan.FromMinutes(5);
+    private const string StrongPinAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     private const int SaltSize = 16;
     private const int NonceSize = 12;
     private const int TagSize = 16;
     private const int KeySize = 32;
     private const int Pbkdf2Iterations = 100_000;
 
-    /// Generates a cryptographically random 6-digit numeric PIN.
+    /// Generates a cryptographically random 6-digit numeric PIN (compatible with legacy numeric-only mobile inputs).
     public static string GeneratePin() => RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+
+    /// Generates a high-entropy alphanumeric pairing code (default 12 chars over a 32-char unambiguous alphabet = 60 bits).
+    public static string GenerateStrongPin(int length = DefaultStrongPinLength)
+    {
+        if (length < 8) throw new ArgumentOutOfRangeException(nameof(length), "Strong PIN must be at least 8 characters.");
+        Span<char> chars = length <= 64 ? stackalloc char[length] : new char[length];
+        for (var i = 0; i < length; i++)
+            chars[i] = StrongPinAlphabet[RandomNumberGenerator.GetInt32(StrongPinAlphabet.Length)];
+        return new string(chars);
+    }
 
     public static bool LooksLikePairingCode(string? text) =>
         !string.IsNullOrWhiteSpace(text) && text.Trim().StartsWith(Prefix, StringComparison.Ordinal);
@@ -65,7 +82,7 @@ public static class ConfigPairing
     /// Builds a pairing payload from the current device's settings and OS-protected secrets (AIKey / SyncSecrets).
     public static PairingPayload BuildPayload(AppSettings settings, bool includeSync, bool includeAi)
     {
-        var payload = new PairingPayload { Version = 1 };
+        var payload = new PairingPayload { Version = 1, ExportedAtUtc = DateTime.UtcNow };
 
         if (includeSync)
         {
@@ -111,37 +128,78 @@ public static class ConfigPairing
     }
 
     /// Encrypts `payload` with `pin` (minimum 4 chars) into a compact "HYP1:..." string suitable for QR or copy-paste.
-    public static string Encode(PairingPayload payload, string pin)
+    /// Automatically stamps <see cref="PairingPayload.ExportedAtUtc"/> if not already provided.
+    public static string Encode(PairingPayload payload, string pin) =>
+        EncodeInternal(payload, pin, stampTimestampIfMissing: true);
+
+    internal static string EncodeInternal(PairingPayload payload, string pin, bool stampTimestampIfMissing)
     {
+        ArgumentNullException.ThrowIfNull(payload);
         var cleanPin = (pin ?? "").Trim();
         if (cleanPin.Length < 4) throw new ArgumentException("PIN must be at least 4 characters.", nameof(pin));
 
-        var json = JsonSerializer.SerializeToUtf8Bytes(payload, Json.Options);
+        var toSerialize = payload;
+        if (stampTimestampIfMissing && payload.ExportedAtUtc == null)
+        {
+            toSerialize = new PairingPayload
+            {
+                Version = payload.Version,
+                ExportedAtUtc = DateTime.UtcNow,
+                Sync = payload.Sync,
+                Ai = payload.Ai,
+            };
+        }
+
+        var json = JsonSerializer.SerializeToUtf8Bytes(toSerialize, Json.Options);
         var compressed = Compress(json);
+        return EncryptCompressed(compressed, cleanPin);
+    }
+
+    internal static string EncryptCompressed(byte[] compressed, string cleanPin)
+    {
         var salt = RandomNumberGenerator.GetBytes(SaltSize);
         var nonce = RandomNumberGenerator.GetBytes(NonceSize);
         var key = DeriveKey(cleanPin, salt);
-        var cipher = new byte[compressed.Length];
-        var tag = new byte[TagSize];
+        try
+        {
+            var cipher = new byte[compressed.Length];
+            var tag = new byte[TagSize];
 
-        using (var aes = new AesGcm(key, TagSize))
-            aes.Encrypt(nonce, compressed, cipher, tag);
+            using (var aes = new AesGcm(key, TagSize))
+                aes.Encrypt(nonce, compressed, cipher, tag);
 
-        var raw = new byte[SaltSize + NonceSize + TagSize + cipher.Length];
-        Buffer.BlockCopy(salt, 0, raw, 0, SaltSize);
-        Buffer.BlockCopy(nonce, 0, raw, SaltSize, NonceSize);
-        Buffer.BlockCopy(tag, 0, raw, SaltSize + NonceSize, TagSize);
-        Buffer.BlockCopy(cipher, 0, raw, SaltSize + NonceSize + TagSize, cipher.Length);
-        return Prefix + ToBase64Url(raw);
+            var raw = new byte[SaltSize + NonceSize + TagSize + cipher.Length];
+            Buffer.BlockCopy(salt, 0, raw, 0, SaltSize);
+            Buffer.BlockCopy(nonce, 0, raw, SaltSize, NonceSize);
+            Buffer.BlockCopy(tag, 0, raw, SaltSize + NonceSize, TagSize);
+            Buffer.BlockCopy(cipher, 0, raw, SaltSize + NonceSize + TagSize, cipher.Length);
+            return Prefix + ToBase64Url(raw);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
     }
 
-    /// Decrypts a "HYP1:..." code with `pin`. Returns null on invalid code, tampering, or wrong PIN.
-    public static PairingPayload? Decode(string? code, string? pin)
+    /// Decrypts a "HYP1:..." code with `pin` enforcing the default 15-minute expiry window
+    /// (allowing legacy payloads without <see cref="PairingPayload.ExportedAtUtc"/> for backward compatibility).
+    /// Returns null on invalid code, tampering, expiry, oversized decompression, or wrong PIN.
+    public static PairingPayload? Decode(string? code, string? pin) =>
+        Decode(code, pin, maxAge: DefaultMaxAge, allowMissingTimestamp: true, utcNow: null);
+
+    /// Decrypts a "HYP1:..." code with explicit expiry policy controls.
+    public static PairingPayload? Decode(
+        string? code,
+        string? pin,
+        TimeSpan? maxAge,
+        bool allowMissingTimestamp = true,
+        DateTime? utcNow = null)
     {
         var cleanCode = (code ?? "").Trim();
         var cleanPin = (pin ?? "").Trim();
         if (!cleanCode.StartsWith(Prefix, StringComparison.Ordinal) || cleanPin.Length < 4) return null;
 
+        byte[]? key = null;
         try
         {
             var raw = FromBase64Url(cleanCode[Prefix.Length..]);
@@ -152,14 +210,30 @@ public static class ConfigPairing
             var tag = raw.AsSpan(SaltSize + NonceSize, TagSize);
             var cipher = raw.AsSpan(SaltSize + NonceSize + TagSize);
 
-            var key = DeriveKey(cleanPin, salt);
+            key = DeriveKey(cleanPin, salt);
             var compressed = new byte[cipher.Length];
             using (var aes = new AesGcm(key, TagSize))
                 aes.Decrypt(nonce, cipher, tag, compressed);
 
-            var json = Decompress(compressed);
+            var json = Decompress(compressed, MaxDecompressedBytes);
             var payload = JsonSerializer.Deserialize<PairingPayload>(json, Json.Options);
             if (payload == null || payload.Version != 1 || (payload.Sync == null && payload.Ai == null)) return null;
+
+            if (payload.ExportedAtUtc is { } exportedAt)
+            {
+                if (maxAge is { } window)
+                {
+                    var now = (utcNow ?? DateTime.UtcNow).ToUniversalTime();
+                    var expUtc = exportedAt.ToUniversalTime();
+                    if (now - expUtc > window || expUtc - now > MaxFutureSkew)
+                        return null;
+                }
+            }
+            else if (!allowMissingTimestamp)
+            {
+                return null;
+            }
+
             return payload;
         }
         catch
@@ -167,68 +241,101 @@ public static class ConfigPairing
             // Never log payload or PIN details on failure.
             return null;
         }
+        finally
+        {
+            if (key != null) CryptographicOperations.ZeroMemory(key);
+        }
     }
 
     /// Applies a decrypted pairing payload into settings and OS-protected secret storage (`AIKey` / `SyncSecrets`).
+    /// Verifies secret storage and settings persistence return values and throws <see cref="IOException"/> on failure.
     public static (bool SyncApplied, bool AiApplied) Apply(PairingPayload payload, AppSettings settings, AiClient ai, bool persist = true)
     {
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(ai);
+
+        var syncCandidate = payload.Sync is { } s && !string.IsNullOrWhiteSpace(s.ServerUrl) && !string.IsNullOrWhiteSpace(s.Username)
+            ? s
+            : null;
+        var aiCandidate = payload.Ai is { } a && !string.IsNullOrWhiteSpace(a.BaseUrl) && !string.IsNullOrWhiteSpace(a.Model)
+            ? a
+            : null;
+
+        // Validate and persist OS-protected secrets before mutating in-memory settings.
+        if (syncCandidate != null)
+        {
+            if (!string.IsNullOrWhiteSpace(syncCandidate.Password) && !SyncSecrets.SavePassword(syncCandidate.Password))
+                throw new IOException("Failed to save cloud sync password to secure storage.");
+            if (syncCandidate.EncryptEnabled && !string.IsNullOrWhiteSpace(syncCandidate.Passphrase) && !SyncSecrets.SavePassphrase(syncCandidate.Passphrase))
+                throw new IOException("Failed to save cloud sync passphrase to secure storage.");
+        }
+
+        AiProvider? existingProvider = null;
+        AiProvider? newProvider = null;
+        if (aiCandidate != null)
+        {
+            existingProvider = settings.Providers.FirstOrDefault(p =>
+                string.Equals(p.Preset, aiCandidate.Preset, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(p.BaseUrl.TrimEnd('/'), aiCandidate.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(p.Model, aiCandidate.Model, StringComparison.OrdinalIgnoreCase));
+
+            var targetId = existingProvider?.Id;
+            if (existingProvider == null)
+            {
+                newProvider = new AiProvider
+                {
+                    Preset = aiCandidate.Preset,
+                    Name = string.IsNullOrWhiteSpace(aiCandidate.Name) ? ProviderPreset.Find(aiCandidate.Preset).Name : aiCandidate.Name,
+                    BaseUrl = aiCandidate.BaseUrl,
+                    Model = aiCandidate.Model,
+                };
+                targetId = newProvider.Id;
+            }
+
+            if (!string.IsNullOrWhiteSpace(aiCandidate.ApiKey) && !AIKey.Save(targetId!, aiCandidate.ApiKey))
+                throw new IOException("Failed to save AI API key to secure storage.");
+        }
+
         var syncApplied = false;
         var aiApplied = false;
 
-        if (payload.Sync is { } sync && !string.IsNullOrWhiteSpace(sync.ServerUrl) && !string.IsNullOrWhiteSpace(sync.Username))
+        if (syncCandidate != null)
         {
-            settings.Sync.Preset = sync.Preset;
-            settings.Sync.ServerUrl = sync.ServerUrl;
-            settings.Sync.RemoteFolder = sync.RemoteFolder;
-            settings.Sync.Username = sync.Username;
-            settings.Sync.Bucket = sync.Bucket;
-            settings.Sync.Region = sync.Region;
-            settings.Sync.PathStyle = sync.PathStyle;
-            settings.Sync.AutoSync = sync.AutoSync;
-            settings.Sync.EncryptEnabled = sync.EncryptEnabled;
+            settings.Sync.Preset = syncCandidate.Preset;
+            settings.Sync.ServerUrl = syncCandidate.ServerUrl;
+            settings.Sync.RemoteFolder = syncCandidate.RemoteFolder;
+            settings.Sync.Username = syncCandidate.Username;
+            settings.Sync.Bucket = syncCandidate.Bucket;
+            settings.Sync.Region = syncCandidate.Region;
+            settings.Sync.PathStyle = syncCandidate.PathStyle;
+            settings.Sync.AutoSync = syncCandidate.AutoSync;
+            settings.Sync.EncryptEnabled = syncCandidate.EncryptEnabled;
             settings.Sync.Enabled = true;
             settings.Sync.EnsureDeviceId();
-
-            if (!string.IsNullOrWhiteSpace(sync.Password))
-                SyncSecrets.SavePassword(sync.Password);
-            if (sync.EncryptEnabled && !string.IsNullOrWhiteSpace(sync.Passphrase))
-                SyncSecrets.SavePassphrase(sync.Passphrase);
             syncApplied = true;
         }
 
-        if (payload.Ai is { } aiData && !string.IsNullOrWhiteSpace(aiData.BaseUrl) && !string.IsNullOrWhiteSpace(aiData.Model))
+        if (aiCandidate != null)
         {
-            var existing = settings.Providers.FirstOrDefault(p =>
-                string.Equals(p.Preset, aiData.Preset, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(p.BaseUrl.TrimEnd('/'), aiData.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
-                && string.Equals(p.Model, aiData.Model, StringComparison.OrdinalIgnoreCase));
-
-            if (existing == null)
+            if (newProvider != null)
             {
-                existing = new AiProvider
-                {
-                    Preset = aiData.Preset,
-                    Name = string.IsNullOrWhiteSpace(aiData.Name) ? ProviderPreset.Find(aiData.Preset).Name : aiData.Name,
-                    BaseUrl = aiData.BaseUrl,
-                    Model = aiData.Model,
-                };
-                settings.Providers.Add(existing);
+                settings.Providers.Add(newProvider);
+                settings.ActiveProviderId = newProvider.Id;
             }
-            else if (!string.IsNullOrWhiteSpace(aiData.Name))
+            else if (existingProvider != null)
             {
-                existing.Name = aiData.Name;
+                if (!string.IsNullOrWhiteSpace(aiCandidate.Name))
+                    existingProvider.Name = aiCandidate.Name;
+                settings.ActiveProviderId = existingProvider.Id;
             }
-
-            if (!string.IsNullOrWhiteSpace(aiData.ApiKey))
-                AIKey.Save(existing.Id, aiData.ApiKey);
-
-            settings.ActiveProviderId = existing.Id;
             aiApplied = true;
         }
 
         if (syncApplied || aiApplied)
         {
-            if (persist) settings.Save();
+            if (persist && !settings.TrySave())
+                throw new IOException("Failed to save updated settings.");
             if (aiApplied) ai.Refresh();
         }
         return (syncApplied, aiApplied);
@@ -330,12 +437,23 @@ public static class ConfigPairing
         return ms.ToArray();
     }
 
-    private static byte[] Decompress(byte[] compressed)
+    internal static byte[] Decompress(byte[] compressed, int maxBytes = MaxDecompressedBytes)
     {
-        using var src = new MemoryStream(compressed);
+        if (maxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        using var src = new MemoryStream(compressed, writable: false);
         using var gz = new GZipStream(src, CompressionMode.Decompress);
         using var dst = new MemoryStream();
-        gz.CopyTo(dst);
+        var buffer = new byte[16 * 1024];
+        long total = 0;
+        while (true)
+        {
+            var read = gz.Read(buffer, 0, buffer.Length);
+            if (read <= 0) break;
+            total += read;
+            if (total > maxBytes)
+                throw new InvalidDataException($"Decompressed pairing payload exceeded limit ({maxBytes} bytes).");
+            dst.Write(buffer, 0, read);
+        }
         return dst.ToArray();
     }
 

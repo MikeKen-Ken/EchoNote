@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -37,6 +38,18 @@ public sealed class SyncEngine : IDisposable
     private readonly CancellationTokenSource disposeCts = new();
     private readonly object statusGate = new();
     private readonly object transportGate = new();
+    private readonly object stateFileGate = new();
+    private readonly object localChangeGate = new();
+    private readonly Dictionary<string, DateTime> pendingLocalDeletions = new(StringComparer.Ordinal);
+    private readonly string? storeRootDir;
+    private readonly string? glossaryFilePath;
+    private readonly string? glossaryScopesPath;
+    private readonly string? voicesFilePath;
+    private readonly string? templatesFilePath;
+    private volatile bool applyingSyncedCommit;
+    private int glossaryMemDirty;
+    private int orgMemDirty;
+    private int voicesMemDirty;
     private ISyncTransport? reusableTransport;
     private string? reusableTransportKey;
     private string? cachedManifestFingerprint;
@@ -50,12 +63,14 @@ public sealed class SyncEngine : IDisposable
     // Lightweight metadata+SHA256 cache only (never retains byte[] payloads across syncs).
     private readonly Dictionary<string, CachedSessionHash> sessionHashCache = new(StringComparer.Ordinal);
     private int sessionSerializeCount;
+    private int metadataSerializeCount;
     private SyncStatus status = new(SyncState.Idle);
     private Timer? debounceTimer;
     private int gateUsers;
     private bool disposed;
 
     internal int SessionSerializeCountForTest => Volatile.Read(ref sessionSerializeCount);
+    internal int MetadataSerializeCountForTest => Volatile.Read(ref metadataSerializeCount);
     internal int CachedHashCountForTest => sessionHashCache.Count;
 
     public event Action? Changed;
@@ -89,9 +104,74 @@ public sealed class SyncEngine : IDisposable
         this.transportFactory = transportFactory ?? CreateWebDavTransport;
         statePath = stateFilePath ?? Path.Combine(Paths.Roaming, "sync-state.json");
 
+        try { storeRootDir = Path.GetDirectoryName(store.Folder("20260101-000000-0000")); }
+        catch { storeRootDir = null; }
+        glossaryFilePath = typeof(Glossary).GetField("path", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(glossary) as string;
+        if (!string.IsNullOrEmpty(glossaryFilePath))
+        {
+            var glDir = Path.GetDirectoryName(glossaryFilePath);
+            if (!string.IsNullOrEmpty(glDir))
+                glossaryScopesPath = Path.Combine(glDir, Path.GetFileNameWithoutExtension(glossaryFilePath) + "-groups.json");
+        }
+        if (voices != null)
+            voicesFilePath = typeof(VoiceLibrary).GetField("path", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(voices) as string;
+        var stateDir = Path.GetDirectoryName(statePath);
+        templatesFilePath = !string.IsNullOrEmpty(stateDir) ? Path.Combine(stateDir, "templates.json") : null;
+
+        store.SessionDeleted += OnLocalSessionDeleted;
+        store.Changed += OnStoreChanged;
+        glossary.Changed += OnGlossaryChanged;
+        if (voices != null) voices.Changed += OnVoicesChanged;
+
         var initial = LoadState();
         if (initial.LastSyncAt is { } last)
             status = new(SyncState.Idle, LastSyncAt: last);
+    }
+
+    private void OnStoreChanged()
+    {
+        if (!applyingSyncedCommit)
+            Volatile.Write(ref orgMemDirty, 1);
+    }
+
+    private void OnGlossaryChanged()
+    {
+        if (!applyingSyncedCommit)
+            Volatile.Write(ref glossaryMemDirty, 1);
+    }
+
+    private void OnVoicesChanged()
+    {
+        if (!applyingSyncedCommit)
+            Volatile.Write(ref voicesMemDirty, 1);
+    }
+
+    private void OnLocalSessionDeleted(string id)
+    {
+        if (applyingSyncedCommit || string.IsNullOrEmpty(id)) return;
+        lock (statusGate)
+        {
+            if (disposed) return;
+        }
+        var deletedAt = DateTime.UtcNow;
+        lock (localChangeGate)
+            pendingLocalDeletions.TryAdd(id, deletedAt);
+
+        TryPersistLocalDeletion(id, deletedAt);
+    }
+
+    private void TryPersistLocalDeletion(string id, DateTime deletedAt)
+    {
+        lock (stateFileGate)
+        {
+            if (!File.Exists(statePath)) return;
+            var state = LoadStateLocked();
+            if (!state.KnownSessions.ContainsKey(id)) return;
+            state.DeletedAtUtc ??= new(StringComparer.Ordinal);
+            if (state.DeletedAtUtc.ContainsKey(id)) return;
+            state.DeletedAtUtc[id] = deletedAt;
+            SaveStateLocked(state);
+        }
     }
 
     private static string ComputeSecretHash(string? value)
@@ -391,11 +471,21 @@ public sealed class SyncEngine : IDisposable
         }
     }
 
-    private SyncManifest ParseManifestBlob(SyncBlobResult manifestBlob, byte[]? key, DateTime now, string fingerprint, out string? remoteManifestETag, out bool forceReencrypt, out bool manifestMissing)
+    private SyncManifest ParseManifestBlob(
+        SyncBlobResult manifestBlob,
+        byte[]? key,
+        DateTime now,
+        string fingerprint,
+        bool requireEncrypted,
+        out string? remoteManifestETag,
+        out bool forceReencrypt,
+        out bool manifestMissing,
+        out bool allowPlaintextBlobMigration)
     {
         remoteManifestETag = null;
         forceReencrypt = false;
         manifestMissing = false;
+        allowPlaintextBlobMigration = false;
 
         if (manifestBlob.Status == SyncBlobStatus.NotFound)
         {
@@ -405,15 +495,26 @@ public sealed class SyncEngine : IDisposable
         }
         if (manifestBlob.Status == SyncBlobStatus.Ok && manifestBlob.Data is { Length: > 0 })
         {
-            var plainManifest = SyncCodec.DecodeWithAad(manifestBlob.Data, key, ManifestPath);
+            var wasEncrypted = SyncCodec.IsEncrypted(manifestBlob.Data);
+            var plainManifest = SyncCodec.DecodeWithAad(manifestBlob.Data, key, ManifestPath, requireEncrypted: requireEncrypted);
             var parsed = Deserialize<SyncManifest>(plainManifest);
+            if (key != null && !wasEncrypted)
+            {
+                if (parsed.Encrypted)
+                    throw new SyncTransportException(SyncFailure.CorruptData, "Plaintext remote manifest claims encrypted flag.");
+                forceReencrypt = true;
+                allowPlaintextBlobMigration = true;
+            }
+            else if (key != null && !parsed.Encrypted)
+            {
+                forceReencrypt = true;
+            }
+
             remoteManifestETag = manifestBlob.ETag;
             if (!string.IsNullOrEmpty(remoteManifestETag))
                 SetManifestCache(fingerprint, remoteManifestETag, parsed);
             else
                 ClearManifestCache();
-            if (key != null && !parsed.Encrypted)
-                forceReencrypt = true;
             return parsed;
         }
 
@@ -434,17 +535,29 @@ public sealed class SyncEngine : IDisposable
         bool Downloaded = false,
         bool Deleted = false,
         bool ManifestChanged = false,
-        CachedSessionHash? UpdatedHashCache = null);
+        CachedSessionHash? UpdatedHashCache = null,
+        bool CacheableAfterUpsert = false);
 
     private async Task<SyncResult> RunSyncCoreAsync(SyncSettings cfg, string? passphrase, ISyncTransport transport, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var state = LoadState();
-        var fingerprint = $"{cfg.Preset}|{cfg.NormalizedServerUrl()}|{cfg.Bucket.Trim()}|{cfg.EffectiveRegion()}|{cfg.NormalizedFolder()}|{cfg.Username.Trim()}|{cfg.EncryptEnabled}";
+        var remoteTarget = $"{cfg.Preset}|{cfg.NormalizedServerUrl()}|{cfg.Bucket.Trim()}|{cfg.EffectiveRegion()}|{cfg.NormalizedFolder()}|{cfg.Username.Trim()}";
+        var fingerprint = $"{remoteTarget}|{cfg.EncryptEnabled}";
+        var sameRemoteTarget = !string.IsNullOrEmpty(state.RemoteFingerprint)
+            && state.RemoteFingerprint.StartsWith(remoteTarget + "|", StringComparison.Ordinal);
+        var previouslyEstablishedE2ee = state.E2eeEstablished && sameRemoteTarget;
         if (!string.Equals(state.RemoteFingerprint, fingerprint, StringComparison.Ordinal))
         {
             // Switched remote target or encryption mode: reset ETag/known tracking without deleting any local data.
-            state = new LocalSyncState { RemoteFingerprint = fingerprint };
+            // Preserve E2eeEstablished on the same remote target to permanently prevent plaintext downgrade,
+            // and keep disk-backed SessionHashCache since local session hashes do not depend on remote config.
+            state = new LocalSyncState
+            {
+                RemoteFingerprint = fingerprint,
+                E2eeEstablished = previouslyEstablishedE2ee,
+                SessionHashCache = state.SessionHashCache ?? new(StringComparer.Ordinal),
+            };
             ClearManifestCache();
             ClearE2eeCache();
         }
@@ -456,8 +569,11 @@ public sealed class SyncEngine : IDisposable
                 ClearE2eeCache();
         }
 
+        if (state.E2eeEstablished && !cfg.EncryptEnabled)
+            throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE was previously established for this remote target; plaintext downgrade is prohibited.");
+
         // 1. Resolve optional E2EE key and check remote encryption header.
-        var key = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, transport, ct).ConfigureAwait(false);
+        var (key, createdE2eeHeaderThisSync) = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, state.E2eeEstablished, transport, ct).ConfigureAwait(false);
         var tentativeUploads = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -475,6 +591,9 @@ public sealed class SyncEngine : IDisposable
                     if (manifestBlob.Status == SyncBlobStatus.NotModified && !hasLocalDiff)
                     {
                         state.LastSyncAt = now;
+                        if (key != null) state.E2eeEstablished = true;
+                        UpdatePersistedSessionHashCache(state, local.Sessions, cacheableUpsertIds: null);
+                        UpdatePersistedMetadataHashCache(state, local.MetadataCacheEntries);
                         SaveState(state);
                         return new(true, Summary: new(0, 0, 0, false, true));
                     }
@@ -483,6 +602,8 @@ public sealed class SyncEngine : IDisposable
                     string? remoteManifestETag = null;
                     bool forceReencrypt = false;
                     bool manifestMissing = false;
+                    bool allowPlaintextBlobMigration = false;
+                    var requireEncryptedManifest = state.E2eeEstablished || (key != null && !createdE2eeHeaderThisSync);
 
                     if (manifestBlob.Status == SyncBlobStatus.NotModified)
                     {
@@ -502,13 +623,15 @@ public sealed class SyncEngine : IDisposable
                         {
                             // Cold cache (e.g. after app restart): pull full manifest once so we can merge cleanly.
                             manifestBlob = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
-                            remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, out remoteManifestETag, out forceReencrypt, out manifestMissing);
+                            remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, requireEncryptedManifest, out remoteManifestETag, out forceReencrypt, out manifestMissing, out allowPlaintextBlobMigration);
                         }
                     }
                     else
                     {
-                        remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, out remoteManifestETag, out forceReencrypt, out manifestMissing);
+                        remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, requireEncryptedManifest, out remoteManifestETag, out forceReencrypt, out manifestMissing, out allowPlaintextBlobMigration);
                     }
+
+                    var requireEncryptedBlobs = state.E2eeEstablished || (key != null && !allowPlaintextBlobMigration);
 
                     var nextManifest = new SyncManifest
                     {
@@ -595,7 +718,7 @@ public sealed class SyncEngine : IDisposable
                                 var remoteEntry = remEntry;
                                 ioWork.Add(async batchToken =>
                                 {
-                                    var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, batchToken).ConfigureAwait(false);
+                                    var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, requireEncryptedBlobs, batchToken).ConfigureAwait(false);
                                     if (pulled == null || !CanUpsertSynced(pulled)) return null;
                                     var pulledMeta = ComputeSessionMeta(pulled, remoteEntry.UpdatedAt);
                                     return new SessionReconcileOutcome(
@@ -607,7 +730,8 @@ public sealed class SyncEngine : IDisposable
                                             store.UpsertSynced(pulled);
                                             sessionHashCache.Remove(sessionId);
                                         },
-                                        Downloaded: true);
+                                        Downloaded: true,
+                                        CacheableAfterUpsert: HasOnlyValidSnapshots(pulled));
                                 });
                             }
                             else if (remEntry == null)
@@ -710,7 +834,7 @@ public sealed class SyncEngine : IDisposable
                             var remoteEntry = remEntry!;
                             ioWork.Add(async batchToken =>
                             {
-                                var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, batchToken).ConfigureAwait(false);
+                                var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, requireEncryptedBlobs, batchToken).ConfigureAwait(false);
                                 if (pulled == null || !CanUpsertSynced(pulled)) return null;
                                 var pulledMeta = ComputeSessionMeta(pulled, remoteEntry.UpdatedAt);
                                 return new SessionReconcileOutcome(
@@ -721,7 +845,8 @@ public sealed class SyncEngine : IDisposable
                                         store.UpsertSynced(pulled);
                                         sessionHashCache.Remove(sessionId);
                                     },
-                                    Downloaded: true);
+                                    Downloaded: true,
+                                    CacheableAfterUpsert: HasOnlyValidSnapshots(pulled));
                             });
                         }
                         else if (locItem != null && remoteExists)
@@ -731,12 +856,12 @@ public sealed class SyncEngine : IDisposable
                                 if (forceReencrypt)
                                 {
                                     var sessionId = id;
-                                    var localUpdatedAt = locItem.UpdatedAt;
+                                    var preservedUpdatedAt = remEntry.UpdatedAt;
                                     var oldRemotePath = remEntry.Path;
                                     local.PendingUploadPayloads.TryGetValue(sessionId, out var stagedPayload);
                                     ioWork.Add(async batchToken =>
                                     {
-                                        var loaded = LoadSerializedUpload(sessionId, localUpdatedAt, stagedPayload);
+                                        var loaded = LoadSerializedUpload(sessionId, preservedUpdatedAt, stagedPayload);
                                         if (loaded == null) return null;
                                         var path = SessionRemotePath(loaded.Id, loaded.StartedAtUtc, loaded.Sha256, key != null);
                                         await UploadBytesAsync(transport, path, loaded.Bytes, key, batchToken).ConfigureAwait(false);
@@ -746,12 +871,12 @@ public sealed class SyncEngine : IDisposable
                                             : null;
                                         return new SessionReconcileOutcome(
                                             sessionId,
-                                            SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, now),
+                                            SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, preservedUpdatedAt),
                                             NextManifestEntry: new SyncSessionEntry
                                             {
                                                 Id = sessionId,
                                                 Path = path,
-                                                UpdatedAt = now,
+                                                UpdatedAt = preservedUpdatedAt,
                                                 Sha256 = loaded.Sha256,
                                                 Deleted = false,
                                             },
@@ -781,12 +906,12 @@ public sealed class SyncEngine : IDisposable
                                         : null;
                                     return new SessionReconcileOutcome(
                                         sessionId,
-                                        SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, now),
+                                        SetLocalSession: new LocalSessionMeta(sessionId, loaded.Sha256, loaded.UpdatedAt),
                                         NextManifestEntry: new SyncSessionEntry
                                         {
                                             Id = sessionId,
                                             Path = path,
-                                            UpdatedAt = now,
+                                            UpdatedAt = loaded.UpdatedAt,
                                             Sha256 = loaded.Sha256,
                                             Deleted = false,
                                         },
@@ -806,7 +931,7 @@ public sealed class SyncEngine : IDisposable
                                 var remoteEntry = remEntry;
                                 ioWork.Add(async batchToken =>
                                 {
-                                    var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, batchToken).ConfigureAwait(false);
+                                    var pulled = await DownloadSessionAsync(transport, remoteEntry.Path, remoteEntry.Sha256, key, requireEncryptedBlobs, batchToken).ConfigureAwait(false);
                                     if (pulled == null) return null;
 
                                     Session merged;
@@ -836,9 +961,13 @@ public sealed class SyncEngine : IDisposable
                                                 store.UpsertSynced(merged);
                                                 sessionHashCache.Remove(sessionId);
                                             },
-                                            Downloaded: true);
+                                            Downloaded: true,
+                                            CacheableAfterUpsert: HasOnlyValidSnapshots(merged));
                                     }
-                                    var mergedItem = SerializeSession(merged, now);
+                                    var mergedUpdatedAt = now > localUpdatedAt && now > remoteEntry.UpdatedAt
+                                        ? now
+                                        : (localUpdatedAt >= remoteEntry.UpdatedAt ? localUpdatedAt : remoteEntry.UpdatedAt);
+                                    var mergedItem = SerializeSession(merged, mergedUpdatedAt);
                                     var path = SessionRemotePath(merged.Id, merged.StartedAt, mergedItem.Sha256, key != null);
                                     await UploadBytesAsync(transport, path, mergedItem.Bytes, key, batchToken).ConfigureAwait(false);
                                     RecordUpload(path);
@@ -847,12 +976,12 @@ public sealed class SyncEngine : IDisposable
                                         : null;
                                     return new SessionReconcileOutcome(
                                         sessionId,
-                                        SetLocalSession: new LocalSessionMeta(sessionId, mergedItem.Sha256, now),
+                                        SetLocalSession: new LocalSessionMeta(sessionId, mergedItem.Sha256, mergedUpdatedAt),
                                         NextManifestEntry: new SyncSessionEntry
                                         {
                                             Id = sessionId,
                                             Path = path,
-                                            UpdatedAt = now,
+                                            UpdatedAt = mergedUpdatedAt,
                                             Sha256 = mergedItem.Sha256,
                                             Deleted = false,
                                         },
@@ -863,7 +992,8 @@ public sealed class SyncEngine : IDisposable
                                             sessionHashCache.Remove(sessionId);
                                         },
                                         Uploaded: true,
-                                        ManifestChanged: true);
+                                        ManifestChanged: true,
+                                        CacheableAfterUpsert: HasOnlyValidSnapshots(merged));
                                 });
                             }
                         }
@@ -872,6 +1002,7 @@ public sealed class SyncEngine : IDisposable
                     // Release per-sync staged payloads after capturing any needed references for this batch.
                     local.PendingUploadPayloads.Clear();
 
+                    var cacheableUpsertIds = new HashSet<string>(StringComparer.Ordinal);
                     if (ioWork.Count > 0)
                     {
                         using var ioLimiter = new SemaphoreSlim(MaxSessionConcurrency, MaxSessionConcurrency);
@@ -899,6 +1030,8 @@ public sealed class SyncEngine : IDisposable
                             if (outcome == null) continue;
                             if (outcome.UpdatedHashCache != null)
                                 sessionHashCache[outcome.Id] = outcome.UpdatedHashCache;
+                            if (outcome.CacheableAfterUpsert)
+                                cacheableUpsertIds.Add(outcome.Id);
                             if (outcome.RemoveLocalSession)
                                 local.Sessions.Remove(outcome.Id);
                             if (outcome.SetLocalSession != null)
@@ -929,26 +1062,26 @@ public sealed class SyncEngine : IDisposable
 
                     // 4. Reconcile glossary, custom templates, and session organization (stage local writes until manifest commit).
                     var metaUpdated = false;
-                    var (glChanged, glRef, glHash, glIds, glDeleted, glApply, glOldPath) = await SyncGlossaryAsync(transport, key, local, remoteManifest.Glossary, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
+                    var (glChanged, glRef, glHash, glIds, glDeleted, glApply, glOldPath) = await SyncGlossaryAsync(transport, key, requireEncryptedBlobs, local, remoteManifest.Glossary, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
                     if (glApply != null) pendingLocalCommits.Add(glApply);
                     if (glOldPath != null) pendingRemoteDeletes.Add(glOldPath);
                     if (glChanged) { nextManifest.Glossary = glRef; manifestChanged = true; metaUpdated = true; }
                     else if (glRef != null) nextManifest.Glossary = glRef;
 
-                    var (tplChanged, tplRef, tplHash, tplIds, tplDeleted, tplApply, tplOldPath) = await SyncTemplatesAsync(transport, key, local, remoteManifest.Templates, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
+                    var (tplChanged, tplRef, tplHash, tplIds, tplDeleted, tplApply, tplOldPath) = await SyncTemplatesAsync(transport, key, requireEncryptedBlobs, local, remoteManifest.Templates, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
                     if (tplApply != null) pendingLocalCommits.Add(tplApply);
                     if (tplOldPath != null) pendingRemoteDeletes.Add(tplOldPath);
                     if (tplChanged) { nextManifest.Templates = tplRef; manifestChanged = true; metaUpdated = true; }
                     else if (tplRef != null) nextManifest.Templates = tplRef;
 
-                    var (orgChanged, orgRef, orgHash, orgGroupIds, orgDeletedGroups, orgApply, orgOldPath) = await SyncOrganizationAsync(transport, key, local, remoteManifest.Organization, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
+                    var (orgChanged, orgRef, orgHash, orgGroupIds, orgDeletedGroups, orgSessions, orgClearedSessions, orgApply, orgOldPath) = await SyncOrganizationAsync(transport, key, requireEncryptedBlobs, local, remoteManifest.Organization, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false);
                     if (orgApply != null) pendingLocalCommits.Add(orgApply);
                     if (orgOldPath != null) pendingRemoteDeletes.Add(orgOldPath);
                     if (orgChanged) { nextManifest.Organization = orgRef; manifestChanged = true; metaUpdated = true; }
                     else if (orgRef != null) nextManifest.Organization = orgRef;
 
                     var (voicesChanged, voicesRef, voicesHash, voiceIds, deletedVoiceIds, voicesApply, voicesOldPath) = voices != null
-                        ? await SyncVoicesAsync(transport, key, local, remoteManifest.Voices, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false)
+                        ? await SyncVoicesAsync(transport, key, requireEncryptedBlobs, local, remoteManifest.Voices, state, now, forceReencrypt, RecordUpload, ct).ConfigureAwait(false)
                         : (false, remoteManifest.Voices, state.KnownVoicesHash ?? "", state.KnownVoiceIds, state.DeletedVoiceIds, (Action?)null, (string?)null);
                     if (voicesApply != null) pendingLocalCommits.Add(voicesApply);
                     if (voicesOldPath != null) pendingRemoteDeletes.Add(voicesOldPath);
@@ -981,7 +1114,7 @@ public sealed class SyncEngine : IDisposable
                             {
                                 try
                                 {
-                                    var fresh = Deserialize<SyncManifest>(SyncCodec.DecodeWithAad(check.Data, key, ManifestPath));
+                                    var fresh = Deserialize<SyncManifest>(SyncCodec.DecodeWithAad(check.Data, key, ManifestPath, requireEncrypted: key != null || state.E2eeEstablished));
                                     SetManifestCache(fingerprint, finalETag, fresh);
                                 }
                                 catch
@@ -997,8 +1130,16 @@ public sealed class SyncEngine : IDisposable
                     }
 
                     // 6. Manifest commit succeeded: apply staged local mutations and clean up obsolete/superseded blobs.
-                    foreach (var commit in pendingLocalCommits)
-                        commit();
+                    applyingSyncedCommit = true;
+                    try
+                    {
+                        foreach (var commit in pendingLocalCommits)
+                            commit();
+                    }
+                    finally
+                    {
+                        applyingSyncedCommit = false;
+                    }
 
                     var referencedPaths = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var entry in nextManifest.Sessions.Values)
@@ -1030,13 +1171,21 @@ public sealed class SyncEngine : IDisposable
 
                     // 7. Persist updated local sync state.
                     state.RemoteFingerprint = fingerprint;
+                    if (key != null) state.E2eeEstablished = true;
                     state.LastManifestETag = finalETag;
                     state.LastSyncAt = now;
                     state.KnownSessions = local.Sessions.ToDictionary(
                         kv => kv.Key,
                         kv => new LocalSyncItem { Sha256 = kv.Value.Sha256, UpdatedAt = kv.Value.UpdatedAt },
                         StringComparer.Ordinal);
-                    state.DeletedSessions = PruneTombstones(local.DeletedSessions, now);
+                    var prunedDeleted = PruneTombstones(local.DeletedSessions, now);
+                    state.DeletedSessions = prunedDeleted;
+                    state.DeletedAtUtc = new Dictionary<string, DateTime>(prunedDeleted, StringComparer.Ordinal);
+                    lock (localChangeGate)
+                    {
+                        foreach (var delId in prunedDeleted.Keys)
+                            pendingLocalDeletions.Remove(delId);
+                    }
 
                     state.KnownGlossaryHash = glHash;
                     state.KnownGlossaryIds = glIds;
@@ -1049,6 +1198,8 @@ public sealed class SyncEngine : IDisposable
                     state.KnownOrgHash = orgHash;
                     state.KnownGroupIds = orgGroupIds;
                     state.DeletedGroupIds = PruneTombstones(orgDeletedGroups, now);
+                    state.KnownOrgSessions = orgSessions;
+                    state.ClearedOrgSessions = PruneTombstones(orgClearedSessions, now);
 
                     if (voices != null)
                     {
@@ -1056,6 +1207,9 @@ public sealed class SyncEngine : IDisposable
                         state.KnownVoiceIds = voiceIds;
                         state.DeletedVoiceIds = PruneTombstones(deletedVoiceIds, now);
                     }
+
+                    UpdatePersistedSessionHashCache(state, local.Sessions, cacheableUpsertIds);
+                    RefreshPostCommitMetadataHashCache(state, local, glHash, tplHash, orgHash, voicesHash);
 
                     SaveState(state);
                     return new(true, Summary: new(uploadedSessions, downloadedSessions, deletedSessions, metaUpdated, false));
@@ -1127,7 +1281,13 @@ public sealed class SyncEngine : IDisposable
         return key;
     }
 
-    private async Task<byte[]?> ResolveEncryptionKeyAsync(SyncSettings cfg, string? passphrase, string fingerprint, ISyncTransport transport, CancellationToken ct)
+    private async Task<(byte[]? Key, bool CreatedHeaderThisSync)> ResolveEncryptionKeyAsync(
+        SyncSettings cfg,
+        string? passphrase,
+        string fingerprint,
+        bool e2eeEstablished,
+        ISyncTransport transport,
+        CancellationToken ct)
     {
         var passphraseHash = ComputeSecretHash(passphrase);
         var canUseCached =
@@ -1149,7 +1309,7 @@ public sealed class SyncEngine : IDisposable
             {
                 if (!string.IsNullOrEmpty(headerBlob.ETag))
                     cachedE2eeETag = headerBlob.ETag;
-                return SyncCodec.DeriveKey(passphrase!, cachedE2eeSalt);
+                return (SyncCodec.DeriveKey(passphrase!, cachedE2eeSalt), false);
             }
             headerBlob = await transport.GetAsync(E2eeHeaderPath, null, ct).ConfigureAwait(false);
         }
@@ -1161,11 +1321,22 @@ public sealed class SyncEngine : IDisposable
                 SetE2eeCache(fingerprint, headerBlob.ETag, passphraseHash, salt, check);
             else
                 ClearE2eeCache();
-            return key;
+            return (key, false);
         }
 
         ClearE2eeCache();
-        if (!cfg.EncryptEnabled) return null;
+        if (e2eeEstablished)
+        {
+            if (!cfg.EncryptEnabled || string.IsNullOrWhiteSpace(passphrase))
+                throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE was previously established for this sync folder.");
+
+            // If meta/e2ee.json vanished while manifest.dat still exists, refuse silent downgrade or re-keying.
+            var manifestProbe = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
+            if (manifestProbe.Status != SyncBlobStatus.NotFound)
+                throw new SyncTransportException(SyncFailure.CorruptData, "Remote E2EE header missing while manifest still exists.");
+        }
+
+        if (!cfg.EncryptEnabled) return (null, false);
         if (string.IsNullOrWhiteSpace(passphrase))
             throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE passphrase is empty.");
 
@@ -1189,18 +1360,19 @@ public sealed class SyncEngine : IDisposable
                 var winnerKey = ResolveExistingE2eeHeader(cfg, passphrase, winningBlob.Data, out var winnerSalt, out var winnerCheck);
                 if (!string.IsNullOrEmpty(winningBlob.ETag))
                     SetE2eeCache(fingerprint, winningBlob.ETag, passphraseHash, winnerSalt, winnerCheck);
-                return winnerKey;
+                return (winnerKey, false);
             }
             throw new SyncTransportException(SyncFailure.ConflictRetryExhausted, "Concurrent E2EE header initialization conflict.");
         }
         if (!string.IsNullOrEmpty(put.ETag))
             SetE2eeCache(fingerprint, put.ETag, passphraseHash, newSalt, newHeader.Check);
-        return newKey;
+        return (newKey, !e2eeEstablished);
     }
 
     private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncGlossaryAsync(
         ISyncTransport transport,
         byte[]? key,
+        bool requireEncrypted,
         LocalSnapshot local,
         SyncBlobRef? remoteRef,
         LocalSyncState state,
@@ -1219,12 +1391,13 @@ public sealed class SyncEngine : IDisposable
         SyncGlossaryPayload? remotePayload = null;
         if (remoteExists)
         {
-            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
             if (plain is { Length: > 0 })
                 remotePayload = Deserialize<SyncGlossaryPayload>(plain);
         }
 
-        var merged = MergeGlossary(local.Glossary, remotePayload, localModified, remoteModified);
+        var localGlossary = local.GetGlossary();
+        var merged = MergeGlossary(localGlossary, remotePayload, localModified, remoteModified);
         var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
         var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
 
@@ -1321,6 +1494,7 @@ public sealed class SyncEngine : IDisposable
     private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncTemplatesAsync(
         ISyncTransport transport,
         byte[]? key,
+        bool requireEncrypted,
         LocalSnapshot local,
         SyncBlobRef? remoteRef,
         LocalSyncState state,
@@ -1339,12 +1513,13 @@ public sealed class SyncEngine : IDisposable
         SyncTemplatesPayload? remotePayload = null;
         if (remoteExists)
         {
-            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
             if (plain is { Length: > 0 })
                 remotePayload = Deserialize<SyncTemplatesPayload>(plain);
         }
 
-        var merged = MergeTemplates(local.Templates, remotePayload, localModified, remoteModified);
+        var localTemplates = local.GetTemplates();
+        var merged = MergeTemplates(localTemplates, remotePayload, localModified, remoteModified);
         var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
         var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
 
@@ -1398,9 +1573,10 @@ public sealed class SyncEngine : IDisposable
         return new SyncTemplatesPayload { Templates = merged, DeletedIds = deleted };
     }
 
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> GroupIds, Dictionary<string, DateTime> DeletedGroups, Action? ApplyLocal, string? OldPath)> SyncOrganizationAsync(
+    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> GroupIds, Dictionary<string, DateTime> DeletedGroups, Dictionary<string, SyncOrganizationEntry> Sessions, Dictionary<string, DateTime> ClearedSessions, Action? ApplyLocal, string? OldPath)> SyncOrganizationAsync(
         ISyncTransport transport,
         byte[]? key,
+        bool requireEncrypted,
         LocalSnapshot local,
         SyncBlobRef? remoteRef,
         LocalSyncState state,
@@ -1414,17 +1590,21 @@ public sealed class SyncEngine : IDisposable
         var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownOrgHash, StringComparison.Ordinal);
 
         if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.OrgHash, local.GroupIds, local.DeletedGroupIds, null, null);
+        {
+            var existingCleared = state.ClearedOrgSessions ?? new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            return (false, remoteRef, local.OrgHash, local.GroupIds, local.DeletedGroupIds, state.KnownOrgSessions, existingCleared, null, null);
+        }
 
         SyncOrganizationPayload? remotePayload = null;
         if (remoteExists)
         {
-            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
             if (plain is { Length: > 0 })
                 remotePayload = Deserialize<SyncOrganizationPayload>(plain);
         }
 
-        var merged = MergeOrganization(local.Organization, remotePayload, localModified, remoteModified);
+        var localOrg = local.GetOrganization();
+        var merged = MergeOrganization(localOrg, remotePayload, localModified, remoteModified, state.KnownOrgSessions);
         var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
         var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
 
@@ -1452,14 +1632,16 @@ public sealed class SyncEngine : IDisposable
         }
 
         var finalGroupIds = merged.Groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalGroupIds, merged.DeletedGroupIds, applyLocal, oldPath);
+        var finalCleared = merged.ClearedSessions ?? new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        return (needsUpload || remoteModified, finalRef, mergedHash, finalGroupIds, merged.DeletedGroupIds, merged.Sessions, finalCleared, applyLocal, oldPath);
     }
 
-    private static SyncOrganizationPayload MergeOrganization(
+    internal static SyncOrganizationPayload MergeOrganization(
         SyncOrganizationPayload local,
         SyncOrganizationPayload? remote,
         bool localModified,
-        bool remoteModified)
+        bool remoteModified,
+        IReadOnlyDictionary<string, SyncOrganizationEntry>? knownSessions = null)
     {
         if (remote == null) return local;
 
@@ -1490,23 +1672,166 @@ public sealed class SyncEngine : IDisposable
         }
 
         var validGroupIds = groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
-        var sessions = new Dictionary<string, SyncOrganizationEntry>(StringComparer.Ordinal);
-        var first = localModified && !remoteModified ? remote.Sessions : local.Sessions;
-        var second = localModified && !remoteModified ? local.Sessions : remote.Sessions;
+        string? MapGroup(string? gid) =>
+            gid != null && idToCanonicalId.TryGetValue(gid, out var cid) && validGroupIds.Contains(cid)
+                ? cid
+                : null;
 
-        foreach (var src in new[] { first, second })
+        var clearedSessions = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        if (local.ClearedSessions != null)
+            foreach (var (sid, at) in local.ClearedSessions)
+                clearedSessions[sid] = at;
+        if (remote.ClearedSessions != null)
+            foreach (var (sid, at) in remote.ClearedSessions)
+                if (!clearedSessions.TryGetValue(sid, out var existing) || at > existing)
+                    clearedSessions[sid] = at;
+
+        static DateTime? MaxTime(DateTime? a, DateTime? b) =>
+            a == null ? b : b == null ? a : (a >= b ? a : b);
+
+        var allSessionIds = local.Sessions.Keys
+            .Concat(remote.Sessions.Keys)
+            .Concat(clearedSessions.Keys)
+            .Distinct(StringComparer.Ordinal);
+
+        var sessions = new Dictionary<string, SyncOrganizationEntry>(StringComparer.Ordinal);
+        foreach (var sid in allSessionIds)
         {
-            foreach (var (sid, entry) in src)
+            var hasL = local.Sessions.TryGetValue(sid, out var l);
+            var hasR = remote.Sessions.TryGetValue(sid, out var r);
+            SyncOrganizationEntry? k = null;
+            var hasK = knownSessions != null && knownSessions.TryGetValue(sid, out k);
+            var hasCleared = clearedSessions.TryGetValue(sid, out var clearedAt);
+            var lGroup = MapGroup(l?.GroupId);
+            var rGroup = MapGroup(r?.GroupId);
+            var kGroup = MapGroup(k?.GroupId);
+
+            SyncOrganizationEntry? chosen = null;
+
+            if (localModified && !remoteModified)
             {
-                var mappedGroup = entry.GroupId != null && idToCanonicalId.TryGetValue(entry.GroupId, out var cid) && validGroupIds.Contains(cid)
-                    ? cid
-                    : null;
-                if (mappedGroup == null && !entry.Archived)
+                if (hasL)
                 {
-                    sessions.Remove(sid);
-                    continue;
+                    chosen = new SyncOrganizationEntry
+                    {
+                        GroupId = lGroup,
+                        Archived = l!.Archived,
+                        UpdatedAt = l.UpdatedAt,
+                        ArchivedAt = l.ArchivedAt,
+                    };
                 }
-                sessions[sid] = new SyncOrganizationEntry { GroupId = mappedGroup, Archived = entry.Archived };
+                else if (hasR && !hasK && !hasCleared)
+                {
+                    // Remote entry unknown to local (e.g. first sync).
+                    chosen = new SyncOrganizationEntry
+                    {
+                        GroupId = rGroup,
+                        Archived = r!.Archived,
+                        UpdatedAt = r.UpdatedAt,
+                        ArchivedAt = r.ArchivedAt,
+                    };
+                }
+            }
+            else if (!localModified && remoteModified)
+            {
+                if (hasR)
+                {
+                    chosen = new SyncOrganizationEntry
+                    {
+                        GroupId = rGroup,
+                        Archived = r!.Archived,
+                        UpdatedAt = r.UpdatedAt,
+                        ArchivedAt = r.ArchivedAt,
+                    };
+                }
+                else if (hasL && !hasK && !hasCleared)
+                {
+                    chosen = new SyncOrganizationEntry
+                    {
+                        GroupId = lGroup,
+                        Archived = l!.Archived,
+                        UpdatedAt = l.UpdatedAt,
+                        ArchivedAt = l.ArchivedAt,
+                    };
+                }
+            }
+            else
+            {
+                // Both sides modified (or first-time merge): 3-way + per-session timestamp resolution.
+                if (hasL && !hasR)
+                {
+                    var localChanged = !hasK || !string.Equals(lGroup, kGroup, StringComparison.Ordinal) || l!.Archived != k!.Archived;
+                    var remoteCleared = hasCleared || hasK;
+                    if (!remoteCleared || (localChanged && l!.UpdatedAt is { } lu && (!hasCleared || lu > clearedAt)))
+                    {
+                        chosen = new SyncOrganizationEntry
+                        {
+                            GroupId = lGroup,
+                            Archived = l!.Archived,
+                            UpdatedAt = l.UpdatedAt,
+                            ArchivedAt = l.ArchivedAt,
+                        };
+                    }
+                }
+                else if (!hasL && hasR)
+                {
+                    var remoteChanged = !hasK || !string.Equals(rGroup, kGroup, StringComparison.Ordinal) || r!.Archived != k!.Archived;
+                    var localCleared = hasCleared || hasK;
+                    if (!localCleared || (remoteChanged && r!.UpdatedAt is { } ru && (!hasCleared || ru > clearedAt)))
+                    {
+                        chosen = new SyncOrganizationEntry
+                        {
+                            GroupId = rGroup,
+                            Archived = r!.Archived,
+                            UpdatedAt = r.UpdatedAt,
+                            ArchivedAt = r.ArchivedAt,
+                        };
+                    }
+                }
+                else if (hasL && hasR)
+                {
+                    var lGroupChanged = !hasK || !string.Equals(lGroup, kGroup, StringComparison.Ordinal);
+                    var rGroupChanged = !hasK || !string.Equals(rGroup, kGroup, StringComparison.Ordinal);
+                    string? finalGroup;
+                    if (lGroupChanged && !rGroupChanged) finalGroup = lGroup;
+                    else if (rGroupChanged && !lGroupChanged) finalGroup = rGroup;
+                    else if (l!.UpdatedAt is { } lu && r!.UpdatedAt is { } ru && lu != ru) finalGroup = lu > ru ? lGroup : rGroup;
+                    else finalGroup = rGroup ?? lGroup;
+
+                    var lArchChanged = !hasK || l!.Archived != k!.Archived;
+                    var rArchChanged = !hasK || r!.Archived != k!.Archived;
+                    bool finalArchived;
+                    if (lArchChanged && !rArchChanged) finalArchived = l!.Archived;
+                    else if (rArchChanged && !lArchChanged) finalArchived = r!.Archived;
+                    else
+                    {
+                        var lArchAt = l!.ArchivedAt ?? l.UpdatedAt;
+                        var rArchAt = r!.ArchivedAt ?? r.UpdatedAt;
+                        if (lArchAt is { } la && rArchAt is { } ra && la != ra)
+                            finalArchived = la > ra ? l.Archived : r.Archived;
+                        else if (lArchAt != null && rArchAt == null)
+                            finalArchived = l.Archived;
+                        else if (rArchAt != null && lArchAt == null)
+                            finalArchived = r.Archived;
+                        else
+                            finalArchived = r.Archived;
+                    }
+
+                    chosen = new SyncOrganizationEntry
+                    {
+                        GroupId = finalGroup,
+                        Archived = finalArchived,
+                        UpdatedAt = MaxTime(l!.UpdatedAt, r!.UpdatedAt),
+                        ArchivedAt = MaxTime(l.ArchivedAt ?? l.UpdatedAt, r.ArchivedAt ?? r.UpdatedAt),
+                    };
+                }
+            }
+
+            if (chosen != null && (chosen.GroupId != null || chosen.Archived))
+            {
+                sessions[sid] = chosen;
+                if (hasCleared && chosen.UpdatedAt is { } cu && cu > clearedAt)
+                    clearedSessions.Remove(sid);
             }
         }
 
@@ -1515,12 +1840,14 @@ public sealed class SyncEngine : IDisposable
             Groups = groups,
             Sessions = sessions,
             DeletedGroupIds = deletedGroups,
+            ClearedSessions = clearedSessions.Count > 0 ? clearedSessions : null,
         };
     }
 
     private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncVoicesAsync(
         ISyncTransport transport,
         byte[]? key,
+        bool requireEncrypted,
         LocalSnapshot local,
         SyncBlobRef? remoteRef,
         LocalSyncState state,
@@ -1539,12 +1866,13 @@ public sealed class SyncEngine : IDisposable
         SyncVoicesPayload? remotePayload = null;
         if (remoteExists)
         {
-            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, ct).ConfigureAwait(false);
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
             if (plain is { Length: > 0 })
                 remotePayload = Deserialize<SyncVoicesPayload>(plain);
         }
 
-        var merged = MergeVoices(local.Voices, remotePayload, localModified, remoteModified);
+        var localVoices = local.GetVoices();
+        var merged = MergeVoices(localVoices, remotePayload, localModified, remoteModified);
         var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
         var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
 
@@ -1620,11 +1948,316 @@ public sealed class SyncEngine : IDisposable
         };
     }
 
+    internal const string UserNotesConflictSeparator = "\n\n--- [同步冲突 · 另一端笔记] ---\n";
+
+    private static TranscriptLine CloneLine(TranscriptLine src) => new()
+    {
+        Id = src.Id,
+        T = src.T,
+        Speaker = src.Speaker,
+        ManualSpeaker = src.ManualSpeaker,
+        ManualText = src.ManualText,
+        ManualSpeakerAt = src.ManualSpeakerAt,
+        ManualTextAt = src.ManualTextAt,
+        ViaMicrophone = src.ViaMicrophone,
+        Src = src.Src,
+        Dst = src.Dst,
+        SrcLang = src.SrcLang,
+        DstLang = src.DstLang,
+        Voice = src.Voice,
+        End = src.End,
+        Fixes = src.Fixes?.Select(f => new LineFix { From = f.From, To = f.To }).ToList(),
+        Starred = src.Starred,
+    };
+
+    private static NoteItem CloneNoteItem(NoteItem src) => new()
+    {
+        Text = src.Text,
+        Owner = src.Owner,
+        Due = src.Due,
+        Support = src.Support,
+        T = src.T,
+        Done = src.Done,
+        Sources = [.. src.Sources],
+    };
+
+    private static NoteTopic CloneNoteTopic(NoteTopic src) => new()
+    {
+        Start = src.Start,
+        Title = src.Title,
+        Summary = src.Summary,
+        Points = [.. src.Points],
+        PointTimes = src.PointTimes == null ? null : [.. src.PointTimes],
+        PointSources = src.PointSources.Select(s => new HashSet<int>(s)).ToList(),
+        Fishbone = src.Fishbone == null ? null : new Fishbone
+        {
+            Question = src.Fishbone.Question,
+            Branches = src.Fishbone.Branches.Select(b => new FishboneBranch
+            {
+                Label = b.Label,
+                Detail = b.Detail,
+                T = b.T,
+                Support = b.Support,
+            }).ToList(),
+        },
+    };
+
+    private static NoteTerm CloneNoteTerm(NoteTerm src) => new()
+    {
+        Name = src.Name,
+        Note = src.Note,
+        Heard = [.. src.Heard],
+    };
+
+    private static Session CloneSessionStructure(Session src) => new()
+    {
+        Id = src.Id,
+        Title = src.Title,
+        StartedAt = src.StartedAt,
+        EndedAt = src.EndedAt,
+        HasAudio = src.HasAudio,
+        AudioStart = src.AudioStart,
+        AutomaticNotesDisabled = src.AutomaticNotesDisabled,
+        Notes = src.Notes?.DeepClone(),
+        Renamed = src.Renamed,
+        TemplateId = src.TemplateId,
+        VoiceNames = src.VoiceNames == null ? null : new Dictionary<string, string>(src.VoiceNames, StringComparer.Ordinal),
+        VoiceGuesses = src.VoiceGuesses == null ? null : new Dictionary<string, VoiceGuess>(src.VoiceGuesses, StringComparer.Ordinal),
+        SpeakerDisplay = src.SpeakerDisplay,
+        UserNotes = src.UserNotes,
+        VoiceVectors = src.VoiceVectors == null
+            ? null
+            : src.VoiceVectors.ToDictionary(kv => kv.Key, kv => (float[])kv.Value.Clone(), StringComparer.Ordinal),
+        Snapshots = src.Snapshots?.Select(x => new MeetingSnapshot
+        {
+            Id = x.Id,
+            T = x.T,
+            FileName = x.FileName,
+            Caption = x.Caption,
+            CreatedAt = x.CreatedAt,
+        }).ToList(),
+    };
+
+    private static string? MergeUserNotesConservative(string? primaryNotes, string? secondaryNotes)
+    {
+        var p = primaryNotes?.Trim();
+        var s = secondaryNotes?.Trim();
+        if (string.IsNullOrEmpty(p)) return string.IsNullOrEmpty(s) ? primaryNotes : secondaryNotes;
+        if (string.IsNullOrEmpty(s)) return primaryNotes;
+        if (string.Equals(p, s, StringComparison.Ordinal)) return primaryNotes;
+        if (p.Contains(s, StringComparison.Ordinal)) return primaryNotes;
+        if (s.Contains(p, StringComparison.Ordinal)) return secondaryNotes;
+        return p + UserNotesConflictSeparator + s;
+    }
+
+    private static void MergeNoteItemsConservative(List<NoteItem> target, List<NoteItem> source, bool isTodo)
+    {
+        if (source.Count == 0) return;
+        var byText = new Dictionary<string, NoteItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in target)
+        {
+            var key = item.Text?.Trim();
+            if (!string.IsNullOrEmpty(key))
+                byText.TryAdd(key, item);
+        }
+        foreach (var item in source)
+        {
+            var key = item.Text?.Trim();
+            if (string.IsNullOrEmpty(key)) continue;
+            if (byText.TryGetValue(key, out var existing))
+            {
+                if (isTodo && item.Done == true) existing.Done = true;
+                if (string.IsNullOrWhiteSpace(existing.Owner) && !string.IsNullOrWhiteSpace(item.Owner))
+                    existing.Owner = item.Owner;
+                if (string.IsNullOrWhiteSpace(existing.Due) && !string.IsNullOrWhiteSpace(item.Due))
+                    existing.Due = item.Due;
+                existing.T ??= item.T;
+            }
+            else
+            {
+                var cloned = CloneNoteItem(item);
+                target.Add(cloned);
+                byText[key] = cloned;
+            }
+        }
+    }
+
+    private static void MergeMeetingNotesConservative(MeetingNotes primary, MeetingNotes secondary)
+    {
+        if (string.IsNullOrWhiteSpace(primary.Title) && !string.IsNullOrWhiteSpace(secondary.Title))
+            primary.Title = secondary.Title;
+        if (string.IsNullOrWhiteSpace(primary.Summary) && !string.IsNullOrWhiteSpace(secondary.Summary))
+            primary.Summary = secondary.Summary;
+        primary.TemplateId ??= secondary.TemplateId;
+        primary.Final |= secondary.Final;
+        primary.Covered = Math.Max(primary.Covered, secondary.Covered);
+        if (secondary.UpdatedAt is { } secUpd && (primary.UpdatedAt is not { } priUpd || secUpd > priUpd))
+            primary.UpdatedAt = secUpd;
+
+        // Topics: preserve primary topics, fill missing fields on title match, append distinct topics in time order.
+        if (primary.Topics.Count == 0 && secondary.Topics.Count > 0)
+        {
+            foreach (var t in secondary.Topics) primary.Topics.Add(CloneNoteTopic(t));
+        }
+        else if (secondary.Topics.Count > 0)
+        {
+            var topicByTitle = new Dictionary<string, NoteTopic>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in primary.Topics)
+            {
+                var k = t.Title?.Trim();
+                if (!string.IsNullOrEmpty(k)) topicByTitle.TryAdd(k, t);
+            }
+            var appended = false;
+            foreach (var st in secondary.Topics)
+            {
+                var k = st.Title?.Trim();
+                if (!string.IsNullOrEmpty(k) && topicByTitle.TryGetValue(k, out var existing))
+                {
+                    if (string.IsNullOrWhiteSpace(existing.Summary) && !string.IsNullOrWhiteSpace(st.Summary))
+                        existing.Summary = st.Summary;
+                    if (existing.Points.Count == 0 && st.Points.Count > 0)
+                    {
+                        existing.Points.AddRange(st.Points);
+                        if (st.PointTimes != null) existing.PointTimes = [.. st.PointTimes];
+                    }
+                    if (existing.Fishbone == null && st.Fishbone != null)
+                        existing.Fishbone = CloneNoteTopic(st).Fishbone;
+                }
+                else if (!string.IsNullOrEmpty(k))
+                {
+                    var cloned = CloneNoteTopic(st);
+                    primary.Topics.Add(cloned);
+                    topicByTitle[k] = cloned;
+                    appended = true;
+                }
+            }
+            if (appended)
+                primary.Topics = primary.Topics.OrderBy(t => t.Start).ToList();
+        }
+
+        // Terms: union distinct terms by Name and enrich missing Note / Heard spellings.
+        if (secondary.Terms.Count > 0)
+        {
+            var termByName = new Dictionary<string, NoteTerm>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in primary.Terms)
+            {
+                var k = t.Name?.Trim();
+                if (!string.IsNullOrEmpty(k)) termByName.TryAdd(k, t);
+            }
+            foreach (var st in secondary.Terms)
+            {
+                var k = st.Name?.Trim();
+                if (string.IsNullOrEmpty(k)) continue;
+                if (termByName.TryGetValue(k, out var existing))
+                {
+                    if (string.IsNullOrWhiteSpace(existing.Note) && !string.IsNullOrWhiteSpace(st.Note))
+                        existing.Note = st.Note;
+                    if (st.Heard.Count > 0)
+                        existing.Heard = existing.Heard.Concat(st.Heard).Distinct(StringComparer.Ordinal).ToList();
+                }
+                else
+                {
+                    var cloned = CloneNoteTerm(st);
+                    primary.Terms.Add(cloned);
+                    termByName[k] = cloned;
+                }
+            }
+        }
+
+        // Preserve completed todo checkmarks from either side (exact key match across Todos + todo Sections).
+        static string TodoKey(NoteItem x) => $"{x.Text?.Trim()}|{x.Owner?.Trim()}|{x.Due?.Trim()}";
+        var doneKeys = secondary.Todos.Where(t => t.Done == true).Select(TodoKey).ToHashSet(StringComparer.Ordinal);
+        if (secondary.Sections != null)
+        {
+            foreach (var sec in secondary.Sections.Where(TodoCenter.IsTodoSection))
+                foreach (var t in sec.Items.Where(t => t.Done == true))
+                    doneKeys.Add(TodoKey(t));
+        }
+        if (doneKeys.Count > 0)
+        {
+            foreach (var t in primary.Todos)
+                if (doneKeys.Contains(TodoKey(t))) t.Done = true;
+            if (primary.Sections != null)
+                foreach (var sec in primary.Sections.Where(TodoCenter.IsTodoSection))
+                    foreach (var t in sec.Items)
+                        if (doneKeys.Contains(TodoKey(t))) t.Done = true;
+        }
+
+        // Conservatively merge Conclusions, Todos, and template Sections without dropping distinct items.
+        if (primary.Sections != null)
+        {
+            if (secondary.Sections != null)
+            {
+                var byKey = new Dictionary<string, NoteSection>(StringComparer.OrdinalIgnoreCase);
+                foreach (var sec in primary.Sections)
+                    if (!string.IsNullOrEmpty(sec.Key)) byKey.TryAdd(sec.Key, sec);
+
+                foreach (var sec in secondary.Sections)
+                {
+                    if (!string.IsNullOrEmpty(sec.Key) && byKey.TryGetValue(sec.Key, out var targetSec))
+                    {
+                        MergeNoteItemsConservative(targetSec.Items, sec.Items, TodoCenter.IsTodoSection(targetSec) || TodoCenter.IsTodoSection(sec));
+                    }
+                    else if (sec.Items.Count > 0)
+                    {
+                        var clonedSec = new NoteSection
+                        {
+                            Key = sec.Key,
+                            Title = sec.Title,
+                            Style = sec.Style,
+                            Items = sec.Items.Select(CloneNoteItem).ToList(),
+                        };
+                        primary.Sections.Add(clonedSec);
+                        if (!string.IsNullOrEmpty(clonedSec.Key)) byKey[clonedSec.Key] = clonedSec;
+                    }
+                }
+            }
+            MergeNoteItemsConservative(primary.Conclusions, secondary.Conclusions, isTodo: false);
+            MergeNoteItemsConservative(primary.Todos, secondary.Todos, isTodo: true);
+        }
+        else
+        {
+            MergeNoteItemsConservative(primary.Conclusions, secondary.Conclusions, isTodo: false);
+            MergeNoteItemsConservative(primary.Todos, secondary.Todos, isTodo: true);
+            if (secondary.Sections != null)
+            {
+                List<NoteSection>? extraSections = null;
+                foreach (var sec in secondary.Sections)
+                {
+                    if (string.Equals(sec.Key, "conclusions", StringComparison.OrdinalIgnoreCase))
+                        MergeNoteItemsConservative(primary.Conclusions, sec.Items, isTodo: false);
+                    else if (TodoCenter.IsTodoSection(sec))
+                        MergeNoteItemsConservative(primary.Todos, sec.Items, isTodo: true);
+                    else if (sec.Items.Count > 0)
+                    {
+                        extraSections ??= [];
+                        extraSections.Add(new NoteSection
+                        {
+                            Key = sec.Key,
+                            Title = sec.Title,
+                            Style = sec.Style,
+                            Items = sec.Items.Select(CloneNoteItem).ToList(),
+                        });
+                    }
+                }
+                if (extraSections != null)
+                {
+                    primary.Sections =
+                    [
+                        new() { Key = "conclusions", Title = "已经定下的", Style = "check", Items = primary.Conclusions },
+                        new() { Key = "todos", Title = "待办事项", Style = "todo", Items = primary.Todos },
+                        .. extraSections,
+                    ];
+                }
+            }
+        }
+    }
+
     internal static Session MergeSessions(Session local, Session remote, bool preferLocal)
     {
         var primary = preferLocal ? local : remote;
         var secondary = preferLocal ? remote : local;
-        var copy = JsonSerializer.Deserialize<Session>(JsonSerializer.Serialize(primary, Json.Options), Json.Options)!;
+        var copy = CloneSessionStructure(primary);
 
         // Union per-line deletion tombstones from both sides (keep latest timestamp per line id, prune expired).
         var cutoff = DateTime.UtcNow - TombstoneRetention;
@@ -1639,7 +2272,9 @@ public sealed class SyncEngine : IDisposable
         copy.DeletedLines = deletedLines.Count > 0 ? deletedLines : null;
 
         if (copy.Notes is null or { IsEmpty: true } && secondary.Notes is { IsEmpty: false })
-            copy.Notes = secondary.Notes;
+            copy.Notes = secondary.Notes.DeepClone();
+        else if (copy.Notes is { IsEmpty: false } && secondary.Notes is { IsEmpty: false })
+            MergeMeetingNotesConservative(copy.Notes, secondary.Notes);
 
         if (copy.Renamed != true && secondary.Renamed == true)
         {
@@ -1647,24 +2282,19 @@ public sealed class SyncEngine : IDisposable
             copy.Renamed = true;
         }
 
+        copy.EndedAt ??= secondary.EndedAt;
         copy.TemplateId ??= secondary.TemplateId;
         copy.SpeakerDisplay ??= secondary.SpeakerDisplay;
         copy.AutomaticNotesDisabled |= secondary.AutomaticNotesDisabled;
-        if (string.IsNullOrWhiteSpace(copy.UserNotes) && !string.IsNullOrWhiteSpace(secondary.UserNotes))
-            copy.UserNotes = secondary.UserNotes;
+        copy.UserNotes = MergeUserNotesConservative(copy.UserNotes, secondary.UserNotes);
 
-        // Merge transcript lines by ID with tombstone filtering instead of replacing the whole list by Count.
-        static TranscriptLine CloneLine(TranscriptLine src) =>
-            JsonSerializer.Deserialize<TranscriptLine>(JsonSerializer.Serialize(src, Json.Options), Json.Options)!;
-
-        var primaryById = primary.Lines
-            .Where(l => !string.IsNullOrEmpty(l.Id))
-            .GroupBy(l => l.Id, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var secondaryById = secondary.Lines
-            .Where(l => !string.IsNullOrEmpty(l.Id))
-            .GroupBy(l => l.Id, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        // Merge transcript lines by ID using shallow clones + O(N + M) two-pointer merge (zero List.Insert shifts, zero JSON roundtrip).
+        var secondaryById = new Dictionary<string, TranscriptLine>(secondary.Lines.Count, StringComparer.Ordinal);
+        foreach (var secLine in secondary.Lines)
+        {
+            if (!string.IsNullOrEmpty(secLine.Id))
+                secondaryById.TryAdd(secLine.Id, secLine);
+        }
 
         static bool ShouldTakeManual(bool currentManual, DateTime? currentAt, bool otherManual, DateTime? otherAt)
         {
@@ -1673,22 +2303,16 @@ public sealed class SyncEngine : IDisposable
             return otherAt is { } oa && (currentAt is not { } ca || oa > ca);
         }
 
-        var mergedLines = new List<TranscriptLine>(copy.Lines.Count);
-        var seenIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var l in copy.Lines)
+        var primaryMerged = new List<TranscriptLine>(primary.Lines.Count);
+        var seenIds = new HashSet<string>(primary.Lines.Count + secondary.Lines.Count, StringComparer.Ordinal);
+        foreach (var orig in primary.Lines)
         {
-            if (!string.IsNullOrEmpty(l.Id) && deletedLines.ContainsKey(l.Id))
+            if (!string.IsNullOrEmpty(orig.Id) && deletedLines.ContainsKey(orig.Id))
                 continue;
-            if (!string.IsNullOrEmpty(l.Id))
-                seenIds.Add(l.Id);
-            if (!string.IsNullOrEmpty(l.Id) && primaryById.TryGetValue(l.Id, out var orig))
-            {
-                l.ManualText = orig.ManualText;
-                l.ManualSpeaker = orig.ManualSpeaker;
-                l.ManualTextAt = orig.ManualTextAt;
-                l.ManualSpeakerAt = orig.ManualSpeakerAt;
-                l.ViaMicrophone = orig.ViaMicrophone;
-            }
+            if (!string.IsNullOrEmpty(orig.Id))
+                seenIds.Add(orig.Id);
+
+            var l = CloneLine(orig);
             if (!string.IsNullOrEmpty(l.Id) && secondaryById.TryGetValue(l.Id, out var other))
             {
                 if (other.Starred == true) l.Starred = true;
@@ -1710,84 +2334,132 @@ public sealed class SyncEngine : IDisposable
                     l.ManualSpeakerAt = other.ManualSpeakerAt;
                 }
             }
-            mergedLines.Add(l);
+            primaryMerged.Add(l);
         }
 
-        // Insert non-deleted lines present only on the secondary side in timestamp order while preserving primary relative order.
+        // Collect non-deleted lines present only on the secondary side.
+        var secondaryOnly = new List<TranscriptLine>();
+        var secondarySorted = true;
+        var lastSecT = double.NegativeInfinity;
         foreach (var secLine in secondary.Lines)
         {
             if (string.IsNullOrEmpty(secLine.Id) || deletedLines.ContainsKey(secLine.Id) || !seenIds.Add(secLine.Id))
                 continue;
             var added = CloneLine(secLine);
-            added.ManualText = secLine.ManualText;
-            added.ManualSpeaker = secLine.ManualSpeaker;
-            added.ManualTextAt = secLine.ManualTextAt;
-            added.ManualSpeakerAt = secLine.ManualSpeakerAt;
-            added.ViaMicrophone = secLine.ViaMicrophone;
-            var insertAt = mergedLines.Count;
-            for (var i = 0; i < mergedLines.Count; i++)
-            {
-                if (mergedLines[i].T > added.T)
-                {
-                    insertAt = i;
-                    break;
-                }
-            }
-            mergedLines.Insert(insertAt, added);
+            if (added.T < lastSecT) secondarySorted = false;
+            lastSecT = added.T;
+            secondaryOnly.Add(added);
         }
-        copy.Lines = mergedLines;
-        // Preserve completed todo checkmarks from either side.
-        if (copy.Notes != null && secondary.Notes != null)
+
+        if (secondaryOnly.Count == 0)
         {
-            static string TodoKey(NoteItem x) => $"{x.Text?.Trim()}|{x.Owner?.Trim()}|{x.Due?.Trim()}";
-            var doneKeys = secondary.Notes.Todos.Where(t => t.Done == true).Select(TodoKey).ToHashSet(StringComparer.Ordinal);
-            if (secondary.Notes.Sections != null)
+            copy.Lines = primaryMerged;
+        }
+        else
+        {
+            if (!secondarySorted)
+                secondaryOnly = secondaryOnly.OrderBy(x => x.T).ToList();
+
+            var mergedLines = new List<TranscriptLine>(primaryMerged.Count + secondaryOnly.Count);
+            int pi = 0, si = 0;
+            while (pi < primaryMerged.Count && si < secondaryOnly.Count)
             {
-                foreach (var sec in secondary.Notes.Sections.Where(TodoCenter.IsTodoSection))
-                    foreach (var t in sec.Items.Where(t => t.Done == true))
-                        doneKeys.Add(TodoKey(t));
+                if (primaryMerged[pi].T <= secondaryOnly[si].T)
+                    mergedLines.Add(primaryMerged[pi++]);
+                else
+                    mergedLines.Add(secondaryOnly[si++]);
             }
-            if (doneKeys.Count > 0)
-            {
-                foreach (var t in copy.Notes.Todos)
-                    if (doneKeys.Contains(TodoKey(t))) t.Done = true;
-                if (copy.Notes.Sections != null)
-                    foreach (var sec in copy.Notes.Sections.Where(TodoCenter.IsTodoSection))
-                        foreach (var t in sec.Items)
-                            if (doneKeys.Contains(TodoKey(t))) t.Done = true;
-            }
+            while (pi < primaryMerged.Count) mergedLines.Add(primaryMerged[pi++]);
+            while (si < secondaryOnly.Count) mergedLines.Add(secondaryOnly[si++]);
+            copy.Lines = mergedLines;
         }
 
         if (secondary.VoiceNames != null)
         {
-            copy.VoiceNames ??= new();
+            copy.VoiceNames ??= new(StringComparer.Ordinal);
             foreach (var (k, v) in secondary.VoiceNames)
                 copy.VoiceNames.TryAdd(k, v);
         }
         if (secondary.VoiceGuesses != null)
         {
-            copy.VoiceGuesses ??= new();
+            copy.VoiceGuesses ??= new(StringComparer.Ordinal);
             foreach (var (k, v) in secondary.VoiceGuesses)
                 copy.VoiceGuesses.TryAdd(k, v);
         }
         // Empty is an explicit deletion and wins in both directions. Null is legacy absence.
         if (copy.VoiceVectors is { Count: 0 } || secondary.VoiceVectors is { Count: 0 })
-            copy.VoiceVectors = new();
+            copy.VoiceVectors = new(StringComparer.Ordinal);
         else if (secondary.VoiceVectors != null)
         {
-            copy.VoiceVectors ??= new();
+            copy.VoiceVectors ??= new(StringComparer.Ordinal);
             foreach (var (k, v) in secondary.VoiceVectors)
                 copy.VoiceVectors.TryAdd(k, (float[])v.Clone());
         }
         return copy;
     }
 
+    private readonly record struct SessionDiskTrio(
+        bool SessionExists,
+        long SessionLength,
+        long SessionWriteUtcTicks,
+        bool TagsExists,
+        long TagsLength,
+        long TagsWriteUtcTicks,
+        bool DeletedLinesExists,
+        long DeletedLinesLength,
+        long DeletedLinesWriteUtcTicks,
+        bool WalExists,
+        long WalWriteUtcTicks)
+    {
+        public DateTime? LatestWriteUtc
+        {
+            get
+            {
+                long maxTicks = 0;
+                if (SessionExists && SessionWriteUtcTicks > maxTicks) maxTicks = SessionWriteUtcTicks;
+                if (TagsExists && TagsWriteUtcTicks > maxTicks) maxTicks = TagsWriteUtcTicks;
+                if (DeletedLinesExists && DeletedLinesWriteUtcTicks > maxTicks) maxTicks = DeletedLinesWriteUtcTicks;
+                if (WalExists && WalWriteUtcTicks > maxTicks) maxTicks = WalWriteUtcTicks;
+                return maxTicks > 0 ? new DateTime(maxTicks, DateTimeKind.Utc) : null;
+            }
+        }
+
+        public bool Matches(PersistedSessionHash persisted) =>
+            SessionExists
+            && !WalExists
+            && SessionLength == persisted.SessionLength
+            && SessionWriteUtcTicks == persisted.SessionWriteUtcTicks
+            && TagsExists == persisted.TagsExists
+            && TagsLength == persisted.TagsLength
+            && TagsWriteUtcTicks == persisted.TagsWriteUtcTicks
+            && DeletedLinesExists == persisted.DeletedLinesExists
+            && DeletedLinesLength == persisted.DeletedLinesLength
+            && DeletedLinesWriteUtcTicks == persisted.DeletedLinesWriteUtcTicks;
+
+        public PersistedSessionHash ToPersisted(int lineCount, long endedAtUnixSeconds, long startedAtUnixSeconds, string sha256) => new()
+        {
+            SessionLength = SessionLength,
+            SessionWriteUtcTicks = SessionWriteUtcTicks,
+            TagsExists = TagsExists,
+            TagsLength = TagsLength,
+            TagsWriteUtcTicks = TagsWriteUtcTicks,
+            DeletedLinesExists = DeletedLinesExists,
+            DeletedLinesLength = DeletedLinesLength,
+            DeletedLinesWriteUtcTicks = DeletedLinesWriteUtcTicks,
+            LineCount = lineCount,
+            EndedAtTicks = endedAtUnixSeconds,
+            StartedAtUtcTicks = startedAtUnixSeconds,
+            Sha256 = sha256,
+        };
+    }
+
     private sealed record CachedSessionHash(
         long EditVersion,
         long NotesVersion,
         int LineCount,
-        long EndedAtTicks,
+        long EndedAtUtcTicks,
         DateTime StartedAtUtc,
+        SessionDiskTrio DiskTrio,
         string Sha256);
 
     private sealed record StagedSessionPayload(
@@ -1804,22 +2476,255 @@ public sealed class SyncEngine : IDisposable
         public Dictionary<string, DateTime> DeletedSessions { get; init; } = new(StringComparer.Ordinal);
         // Ephemeral per-sync serialized payloads only for modified/new sessions about to upload; never persisted across syncs.
         public Dictionary<string, StagedSessionPayload> PendingUploadPayloads { get; init; } = new(StringComparer.Ordinal);
-        public SyncGlossaryPayload Glossary { get; init; } = new();
+        public Dictionary<string, PersistedMetadataHash> MetadataCacheEntries { get; init; } = new(StringComparer.Ordinal);
+        public Func<SyncGlossaryPayload> GetGlossary { get; init; } = static () => new();
         public string GlossaryHash { get; init; } = "";
         public HashSet<string> GlossaryIds { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTime> DeletedGlossaryIds { get; init; } = new(StringComparer.Ordinal);
-        public SyncTemplatesPayload Templates { get; init; } = new();
+        public Func<SyncTemplatesPayload> GetTemplates { get; init; } = static () => new();
         public string TemplatesHash { get; init; } = "";
         public HashSet<string> TemplateIds { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTime> DeletedTemplateIds { get; init; } = new(StringComparer.Ordinal);
-        public SyncOrganizationPayload Organization { get; init; } = new();
+        public Func<SyncOrganizationPayload> GetOrganization { get; init; } = static () => new();
         public string OrgHash { get; init; } = "";
         public HashSet<string> GroupIds { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTime> DeletedGroupIds { get; init; } = new(StringComparer.Ordinal);
-        public SyncVoicesPayload Voices { get; init; } = new();
+        public Func<SyncVoicesPayload> GetVoices { get; init; } = static () => new();
         public string VoicesHash { get; init; } = "";
         public HashSet<string> VoiceIds { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTime> DeletedVoiceIds { get; init; } = new(StringComparer.Ordinal);
+    }
+
+    private static PersistedFileStat ReadFileStat(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return new PersistedFileStat();
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return new PersistedFileStat();
+            return new PersistedFileStat
+            {
+                Exists = true,
+                Length = info.Length,
+                LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
+            };
+        }
+        catch
+        {
+            return new PersistedFileStat();
+        }
+    }
+
+    private static bool FileStatListsMatch(IReadOnlyList<PersistedFileStat> a, IReadOnlyList<PersistedFileStat> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+            if (!a[i].Matches(b[i])) return false;
+        return true;
+    }
+
+    private SessionDiskTrio ReadSessionDiskTrio(string sessionId)
+    {
+        try
+        {
+            var folder = store.SessionFolder(sessionId);
+            var s = ReadFileStat(Path.Combine(folder, "session.json"));
+            var t = ReadFileStat(Path.Combine(folder, "line-tags.json"));
+            var d = ReadFileStat(Path.Combine(folder, "deleted-lines.json"));
+            var w = ReadFileStat(Path.Combine(folder, "lines.wal.jsonl"));
+            return new SessionDiskTrio(
+                s.Exists, s.Length, s.LastWriteUtcTicks,
+                t.Exists, t.Length, t.LastWriteUtcTicks,
+                d.Exists, d.Length, d.LastWriteUtcTicks,
+                w.Exists, w.LastWriteUtcTicks);
+        }
+        catch
+        {
+            return default;
+        }
+    }
+
+    private static string ComputeTombstoneStamp(HashSet<string> knownIds, Dictionary<string, DateTime> deletedIds)
+    {
+        var sb = new StringBuilder(64);
+        sb.Append(knownIds.Count).Append('|').Append(deletedIds.Count);
+        foreach (var id in knownIds.OrderBy(x => x, StringComparer.Ordinal))
+            sb.Append(';').Append(id);
+        sb.Append('#');
+        foreach (var kv in deletedIds.OrderBy(x => x.Key, StringComparer.Ordinal))
+            sb.Append(kv.Key).Append('=').Append(kv.Value.ToUniversalTime().Ticks).Append(',');
+        return SyncCodec.Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
+    }
+
+    private static string ComputeTemplatesStamp(List<NoteTemplate> customTemplates, HashSet<string> knownIds, Dictionary<string, DateTime> deletedIds)
+    {
+        var sb = new StringBuilder(128);
+        sb.Append(customTemplates.Count).Append('|');
+        foreach (var t in customTemplates)
+        {
+            sb.Append(t.Id).Append('\u001F')
+              .Append(t.Name).Append('\u001F')
+              .Append(t.Category).Append('\u001F')
+              .Append(t.Description).Append('\u001F')
+              .Append(t.Focus).Append('\u001F')
+              .Append(t.Topics ? '1' : '0')
+              .Append(t.Fishbone ? '1' : '0')
+              .Append(t.Terms ? '1' : '0')
+              .Append('\u001F');
+            if (t.Sections != null)
+            {
+                foreach (var sec in t.Sections)
+                {
+                    sb.Append(sec.Key).Append('\u001E')
+                      .Append(sec.Title).Append('\u001E')
+                      .Append(sec.Instruction).Append('\u001E')
+                      .Append(sec.Style).Append('\u001E')
+                      .Append(sec.Owner ? '1' : '0')
+                      .Append(sec.Due ? '1' : '0')
+                      .Append('\u001D');
+                }
+            }
+            sb.Append('\u001C');
+        }
+        sb.Append('|').Append(ComputeTombstoneStamp(knownIds, deletedIds));
+        return SyncCodec.Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
+    }
+
+    private static string ComputeOrgExtraStamp(
+        HashSet<string> knownGroupIds,
+        Dictionary<string, DateTime> deletedGroupIds,
+        Dictionary<string, SyncOrganizationEntry> knownOrgSessions,
+        Dictionary<string, DateTime>? clearedOrgSessions)
+    {
+        var sb = new StringBuilder(128);
+        sb.Append(ComputeTombstoneStamp(knownGroupIds, deletedGroupIds)).Append('|');
+        foreach (var kv in knownOrgSessions.OrderBy(x => x.Key, StringComparer.Ordinal))
+        {
+            sb.Append(kv.Key).Append('=')
+              .Append(kv.Value.GroupId ?? "").Append(':')
+              .Append(kv.Value.Archived ? '1' : '0').Append(':')
+              .Append(kv.Value.UpdatedAt?.ToUniversalTime().Ticks ?? 0).Append(':')
+              .Append(kv.Value.ArchivedAt?.ToUniversalTime().Ticks ?? 0).Append(';');
+        }
+        sb.Append('#');
+        if (clearedOrgSessions != null)
+        {
+            foreach (var kv in clearedOrgSessions.OrderBy(x => x.Key, StringComparer.Ordinal))
+                sb.Append(kv.Key).Append('=').Append(kv.Value.ToUniversalTime().Ticks).Append(',');
+        }
+        return SyncCodec.Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
+    }
+
+    private byte[] SerializeMetadataBytes<T>(T payload)
+    {
+        Interlocked.Increment(ref metadataSerializeCount);
+        return JsonSerializer.SerializeToUtf8Bytes(payload, Json.Options);
+    }
+
+    private static bool HasOnlyValidSnapshots(Session s) =>
+        s.Snapshots == null || s.Snapshots.All(x => x != null && MeetingSnapshot.IsValidFileName(x.FileName));
+
+    private void UpdatePersistedSessionHashCache(
+        LocalSyncState state,
+        Dictionary<string, LocalSessionMeta> currentSessions,
+        HashSet<string>? cacheableUpsertIds)
+    {
+        var next = new Dictionary<string, PersistedSessionHash>(currentSessions.Count, StringComparer.Ordinal);
+        foreach (var (id, meta) in currentSessions)
+        {
+            if (sessionHashCache.TryGetValue(id, out var cached)
+                && cached.DiskTrio.SessionExists
+                && !cached.DiskTrio.WalExists
+                && string.Equals(cached.Sha256, meta.Sha256, StringComparison.Ordinal))
+            {
+                next[id] = cached.DiskTrio.ToPersisted(
+                    cached.LineCount,
+                    cached.EndedAtUtcTicks / TimeSpan.TicksPerSecond,
+                    cached.StartedAtUtc.Ticks / TimeSpan.TicksPerSecond,
+                    cached.Sha256);
+            }
+            else if (cacheableUpsertIds != null
+                && cacheableUpsertIds.Contains(id)
+                && store.TryGetSyncFingerprint(id, out var editVer, out var notesVer, out var lineCount, out var endedAt, out var startedAt)
+                && endedAt != null
+                && lineCount > 0)
+            {
+                var trio = ReadSessionDiskTrio(id);
+                if (trio.SessionExists)
+                {
+                    var startedAtUtc = startedAt.ToUniversalTime();
+                    var endedAtUtcTicks = endedAt.Value.ToUniversalTime().Ticks;
+                    sessionHashCache[id] = new CachedSessionHash(editVer, notesVer, lineCount, endedAtUtcTicks, startedAtUtc, trio, meta.Sha256);
+                    next[id] = trio.ToPersisted(
+                        lineCount,
+                        endedAtUtcTicks / TimeSpan.TicksPerSecond,
+                        startedAtUtc.Ticks / TimeSpan.TicksPerSecond,
+                        meta.Sha256);
+                }
+            }
+            else if (state.SessionHashCache != null && state.SessionHashCache.TryGetValue(id, out var existing)
+                && string.Equals(existing.Sha256, meta.Sha256, StringComparison.Ordinal))
+            {
+                next[id] = existing;
+            }
+        }
+        state.SessionHashCache = next;
+    }
+
+    private static void UpdatePersistedMetadataHashCache(LocalSyncState state, Dictionary<string, PersistedMetadataHash> entries)
+    {
+        state.MetadataHashCache ??= new(StringComparer.Ordinal);
+        foreach (var (k, v) in entries)
+            state.MetadataHashCache[k] = v;
+    }
+
+    private void RefreshPostCommitMetadataHashCache(
+        LocalSyncState state,
+        LocalSnapshot local,
+        string glHash,
+        string tplHash,
+        string orgHash,
+        string voicesHash)
+    {
+        state.MetadataHashCache ??= new(StringComparer.Ordinal);
+
+        if (!string.IsNullOrEmpty(glossaryFilePath))
+        {
+            state.MetadataHashCache["glossary"] = new PersistedMetadataHash
+            {
+                Files = [ReadFileStat(glossaryFilePath), ReadFileStat(glossaryScopesPath)],
+                Sha256 = glHash,
+                ExtraStamp = ComputeTombstoneStamp(state.KnownGlossaryIds, state.DeletedGlossaryIds),
+            };
+        }
+
+        var customTemplates = getTemplates().Where(t => !t.BuiltIn).ToList();
+        state.MetadataHashCache["templates"] = new PersistedMetadataHash
+        {
+            Files = [ReadFileStat(templatesFilePath)],
+            Sha256 = tplHash,
+            ExtraStamp = ComputeTemplatesStamp(customTemplates, state.KnownTemplateIds, state.DeletedTemplateIds),
+        };
+
+        if (!string.IsNullOrEmpty(storeRootDir))
+        {
+            state.MetadataHashCache["organization"] = new PersistedMetadataHash
+            {
+                Files = [ReadFileStat(Path.Combine(storeRootDir, "organization.json"))],
+                Sha256 = orgHash,
+                ExtraStamp = ComputeOrgExtraStamp(state.KnownGroupIds, state.DeletedGroupIds, state.KnownOrgSessions, state.ClearedOrgSessions),
+            };
+        }
+
+        if (voices != null && !string.IsNullOrEmpty(voicesFilePath))
+        {
+            state.MetadataHashCache["voices"] = new PersistedMetadataHash
+            {
+                Files = [ReadFileStat(voicesFilePath)],
+                Sha256 = voicesHash,
+                ExtraStamp = ComputeTombstoneStamp(state.KnownVoiceIds, state.DeletedVoiceIds),
+            };
+        }
     }
 
     private LocalSnapshot CaptureLocalSnapshot(LocalSyncState state, DateTime now)
@@ -1827,6 +2732,11 @@ public sealed class SyncEngine : IDisposable
         var liveId = store.LiveId;
         var sessions = new Dictionary<string, LocalSessionMeta>(StringComparer.Ordinal);
         var pendingUploadPayloads = new Dictionary<string, StagedSessionPayload>(StringComparer.Ordinal);
+        state.SessionHashCache ??= new(StringComparer.Ordinal);
+        state.MetadataHashCache ??= new(StringComparer.Ordinal);
+        state.KnownOrgSessions ??= new(StringComparer.Ordinal);
+        state.DeletedAtUtc ??= new(StringComparer.Ordinal);
+
         foreach (var s in store.All)
         {
             if (s.Id == liveId) continue;
@@ -1835,16 +2745,33 @@ public sealed class SyncEngine : IDisposable
             if (endedAt == null || lineCount == 0) continue;
 
             var startedAtUtc = startedAt.ToUniversalTime();
-            var endedAtTicks = endedAt.Value.Ticks;
+            var endedAtUtcTicks = endedAt.Value.ToUniversalTime().Ticks;
+            var startedAtUnixSec = startedAtUtc.Ticks / TimeSpan.TicksPerSecond;
+            var endedAtUnixSec = endedAtUtcTicks / TimeSpan.TicksPerSecond;
+            var diskTrio = ReadSessionDiskTrio(s.Id);
             string sha;
+
             if (sessionHashCache.TryGetValue(s.Id, out var cached)
                 && cached.EditVersion == editVer
                 && cached.NotesVersion == notesVer
                 && cached.LineCount == lineCount
-                && cached.EndedAtTicks == endedAtTicks
-                && cached.StartedAtUtc == startedAtUtc)
+                && cached.EndedAtUtcTicks == endedAtUtcTicks
+                && cached.StartedAtUtc == startedAtUtc
+                && cached.DiskTrio == diskTrio)
             {
                 sha = cached.Sha256;
+            }
+            else if (!sessionHashCache.ContainsKey(s.Id)
+                && diskTrio.SessionExists
+                && state.SessionHashCache.TryGetValue(s.Id, out var persisted)
+                && !string.IsNullOrEmpty(persisted.Sha256)
+                && persisted.LineCount == lineCount
+                && persisted.EndedAtTicks == endedAtUnixSec
+                && persisted.StartedAtUtcTicks == startedAtUnixSec
+                && diskTrio.Matches(persisted))
+            {
+                sha = persisted.Sha256;
+                sessionHashCache[s.Id] = new CachedSessionHash(editVer, notesVer, lineCount, endedAtUtcTicks, startedAtUtc, diskTrio, sha);
             }
             else
             {
@@ -1854,12 +2781,15 @@ public sealed class SyncEngine : IDisposable
                 var snap = swv.Snapshot;
                 var bytes = SerializeSessionBytes(snap);
                 sha = SyncCodec.Sha256Hex(bytes);
+                if (!diskTrio.SessionExists)
+                    diskTrio = ReadSessionDiskTrio(s.Id);
                 var hashEntry = new CachedSessionHash(
                     swv.EditVersion,
                     swv.NotesVersion,
                     snap.Lines.Count,
-                    snap.EndedAt.Value.Ticks,
+                    snap.EndedAt.Value.ToUniversalTime().Ticks,
                     snap.StartedAt.ToUniversalTime(),
+                    diskTrio,
                     sha);
                 sessionHashCache[s.Id] = hashEntry;
 
@@ -1871,10 +2801,20 @@ public sealed class SyncEngine : IDisposable
                 }
             }
 
-            var meta = new LocalSessionMeta(s.Id, sha, now);
-            if (state.KnownSessions.TryGetValue(s.Id, out var known) && string.Equals(known.Sha256, meta.Sha256, StringComparison.Ordinal))
-                meta = meta with { UpdatedAt = known.UpdatedAt };
-            sessions[s.Id] = meta;
+            DateTime localUpdatedAt;
+            if (state.KnownSessions.TryGetValue(s.Id, out var known) && string.Equals(known.Sha256, sha, StringComparison.Ordinal))
+            {
+                localUpdatedAt = known.UpdatedAt;
+            }
+            else
+            {
+                // Use real on-disk modification time across session trio (fallback to notes/session timestamps, only `now` if all missing).
+                localUpdatedAt = diskTrio.LatestWriteUtc
+                    ?? s.Notes?.UpdatedAt?.ToUniversalTime()
+                    ?? endedAt.Value.ToUniversalTime();
+                if (localUpdatedAt == default) localUpdatedAt = now;
+            }
+            sessions[s.Id] = new LocalSessionMeta(s.Id, sha, localUpdatedAt);
         }
 
         if (sessionHashCache.Count > sessions.Count)
@@ -1885,79 +2825,314 @@ public sealed class SyncEngine : IDisposable
         }
 
         var deletedSessions = new Dictionary<string, DateTime>(state.DeletedSessions, StringComparer.Ordinal);
+        foreach (var (id, at) in state.DeletedAtUtc)
+            deletedSessions[id] = at;
+
+        var newlyDiscoveredDeletions = false;
         foreach (var knownId in state.KnownSessions.Keys)
         {
             if (knownId != liveId && !sessions.ContainsKey(knownId) && !deletedSessions.ContainsKey(knownId))
-                deletedSessions[knownId] = now;
+            {
+                DateTime deletedAt;
+                lock (localChangeGate)
+                    deletedAt = pendingLocalDeletions.TryGetValue(knownId, out var recorded) ? recorded : now;
+                deletedSessions[knownId] = deletedAt;
+                state.DeletedAtUtc[knownId] = deletedAt;
+                newlyDiscoveredDeletions = true;
+            }
         }
         foreach (var activeId in sessions.Keys)
+        {
             deletedSessions.Remove(activeId);
+            if (state.DeletedAtUtc.Remove(activeId))
+                newlyDiscoveredDeletions = true;
+            lock (localChangeGate) pendingLocalDeletions.Remove(activeId);
+        }
+        if (newlyDiscoveredDeletions)
+            SaveState(state);
 
-        var (terms, scopes) = glossary.ExportSnapshot();
-        var glIds = terms.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        var glDeleted = new Dictionary<string, DateTime>(state.DeletedGlossaryIds, StringComparer.Ordinal);
-        foreach (var oldId in state.KnownGlossaryIds)
-            if (!glIds.Contains(oldId) && !glDeleted.ContainsKey(oldId)) glDeleted[oldId] = now;
-        foreach (var id in glIds) glDeleted.Remove(id);
-        var glPayload = new SyncGlossaryPayload { Terms = terms, Scopes = scopes, DeletedIds = glDeleted };
-        var glHash = SyncCodec.Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(glPayload, Json.Options));
+        var metadataCacheEntries = new Dictionary<string, PersistedMetadataHash>(StringComparer.Ordinal);
 
+        // 1. Glossary (file-fingerprint cached across restarts).
+        var glDirty = Interlocked.Exchange(ref glossaryMemDirty, 0) != 0;
+        var glFiles = !string.IsNullOrEmpty(glossaryFilePath)
+            ? new List<PersistedFileStat> { ReadFileStat(glossaryFilePath), ReadFileStat(glossaryScopesPath) }
+            : null;
+        var glStamp = ComputeTombstoneStamp(state.KnownGlossaryIds, state.DeletedGlossaryIds);
+        string glHash;
+        HashSet<string> glIds;
+        Dictionary<string, DateTime> glDeleted;
+        Func<SyncGlossaryPayload> getGlossaryPayload;
+
+        SyncGlossaryPayload BuildGlossaryPayload(out HashSet<string> ids, out Dictionary<string, DateTime> deleted)
+        {
+            var (terms, scopes) = glossary.ExportSnapshot();
+            ids = terms.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+            deleted = new Dictionary<string, DateTime>(state.DeletedGlossaryIds, StringComparer.Ordinal);
+            foreach (var oldId in state.KnownGlossaryIds)
+                if (!ids.Contains(oldId) && !deleted.ContainsKey(oldId)) deleted[oldId] = now;
+            foreach (var id in ids) deleted.Remove(id);
+            return new SyncGlossaryPayload { Terms = terms, Scopes = scopes, DeletedIds = deleted };
+        }
+
+        if (!glDirty
+            && glFiles != null
+            && !string.IsNullOrEmpty(state.KnownGlossaryHash)
+            && state.MetadataHashCache.TryGetValue("glossary", out var cachedGl)
+            && string.Equals(cachedGl.Sha256, state.KnownGlossaryHash, StringComparison.Ordinal)
+            && string.Equals(cachedGl.ExtraStamp, glStamp, StringComparison.Ordinal)
+            && FileStatListsMatch(cachedGl.Files, glFiles))
+        {
+            glHash = cachedGl.Sha256;
+            glIds = new HashSet<string>(state.KnownGlossaryIds, StringComparer.Ordinal);
+            glDeleted = new Dictionary<string, DateTime>(state.DeletedGlossaryIds, StringComparer.Ordinal);
+            metadataCacheEntries["glossary"] = cachedGl;
+            SyncGlossaryPayload? materializedGl = null;
+            getGlossaryPayload = () => materializedGl ??= BuildGlossaryPayload(out _, out _);
+        }
+        else
+        {
+            var glPayload = BuildGlossaryPayload(out glIds, out glDeleted);
+            glHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(glPayload));
+            getGlossaryPayload = () => glPayload;
+            if (glFiles != null)
+            {
+                metadataCacheEntries["glossary"] = new PersistedMetadataHash
+                {
+                    Files = glFiles,
+                    Sha256 = glHash,
+                    ExtraStamp = ComputeTombstoneStamp(glIds, glDeleted),
+                };
+            }
+        }
+
+        // 2. Custom Templates (file-fingerprint + lightweight content stamp cached across restarts).
         var customTemplates = getTemplates().Where(t => !t.BuiltIn).ToList();
-        var tplIds = customTemplates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        var tplDeleted = new Dictionary<string, DateTime>(state.DeletedTemplateIds, StringComparer.Ordinal);
-        foreach (var oldId in state.KnownTemplateIds)
-            if (!tplIds.Contains(oldId) && !tplDeleted.ContainsKey(oldId)) tplDeleted[oldId] = now;
-        foreach (var id in tplIds) tplDeleted.Remove(id);
-        var tplPayload = new SyncTemplatesPayload { Templates = customTemplates, DeletedIds = tplDeleted };
-        var tplHash = SyncCodec.Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(tplPayload, Json.Options));
+        var tplFiles = new List<PersistedFileStat> { ReadFileStat(templatesFilePath) };
+        var tplStamp = ComputeTemplatesStamp(customTemplates, state.KnownTemplateIds, state.DeletedTemplateIds);
+        string tplHash;
+        HashSet<string> tplIds;
+        Dictionary<string, DateTime> tplDeleted;
+        Func<SyncTemplatesPayload> getTemplatesPayload;
 
-        var (groups, orgEntries) = store.ExportOrganizationSnapshot();
-        var groupIds = groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
-        var groupDeleted = new Dictionary<string, DateTime>(state.DeletedGroupIds, StringComparer.Ordinal);
-        foreach (var oldId in state.KnownGroupIds)
-            if (!groupIds.Contains(oldId) && !groupDeleted.ContainsKey(oldId)) groupDeleted[oldId] = now;
-        foreach (var id in groupIds) groupDeleted.Remove(id);
-        var orgPayload = new SyncOrganizationPayload
+        SyncTemplatesPayload BuildTemplatesPayload(out HashSet<string> ids, out Dictionary<string, DateTime> deleted)
         {
-            Groups = groups,
-            Sessions = orgEntries.ToDictionary(kv => kv.Key, kv => new SyncOrganizationEntry { GroupId = kv.Value.GroupId, Archived = kv.Value.Archived }, StringComparer.Ordinal),
-            DeletedGroupIds = groupDeleted,
-        };
-        var orgHash = SyncCodec.Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(orgPayload, Json.Options));
+            ids = customTemplates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+            deleted = new Dictionary<string, DateTime>(state.DeletedTemplateIds, StringComparer.Ordinal);
+            foreach (var oldId in state.KnownTemplateIds)
+                if (!ids.Contains(oldId) && !deleted.ContainsKey(oldId)) deleted[oldId] = now;
+            foreach (var id in ids) deleted.Remove(id);
+            return new SyncTemplatesPayload { Templates = customTemplates, DeletedIds = deleted };
+        }
 
-        var voiceProfiles = voices?.ExportSnapshot() ?? [];
-        var voiceIds = voiceProfiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        var voiceDeleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
-        foreach (var oldId in state.KnownVoiceIds)
-            if (!voiceIds.Contains(oldId) && !voiceDeleted.ContainsKey(oldId)) voiceDeleted[oldId] = now;
-        foreach (var id in voiceIds) voiceDeleted.Remove(id);
-        var voicesPayload = new SyncVoicesPayload
+        if (!string.IsNullOrEmpty(state.KnownTemplatesHash)
+            && state.MetadataHashCache.TryGetValue("templates", out var cachedTpl)
+            && string.Equals(cachedTpl.Sha256, state.KnownTemplatesHash, StringComparison.Ordinal)
+            && string.Equals(cachedTpl.ExtraStamp, tplStamp, StringComparison.Ordinal)
+            && FileStatListsMatch(cachedTpl.Files, tplFiles))
         {
-            Profiles = voiceProfiles.OrderBy(p => p.Id, StringComparer.Ordinal).ToList(),
-            DeletedIds = voiceDeleted,
-        };
-        var voicesHash = voices != null
-            ? SyncCodec.Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(voicesPayload, Json.Options))
-            : (state.KnownVoicesHash ?? "");
+            tplHash = cachedTpl.Sha256;
+            tplIds = new HashSet<string>(state.KnownTemplateIds, StringComparer.Ordinal);
+            tplDeleted = new Dictionary<string, DateTime>(state.DeletedTemplateIds, StringComparer.Ordinal);
+            metadataCacheEntries["templates"] = cachedTpl;
+            SyncTemplatesPayload? materializedTpl = null;
+            getTemplatesPayload = () => materializedTpl ??= BuildTemplatesPayload(out _, out _);
+        }
+        else
+        {
+            var tplPayload = BuildTemplatesPayload(out tplIds, out tplDeleted);
+            tplHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(tplPayload));
+            getTemplatesPayload = () => tplPayload;
+            metadataCacheEntries["templates"] = new PersistedMetadataHash
+            {
+                Files = tplFiles,
+                Sha256 = tplHash,
+                ExtraStamp = ComputeTemplatesStamp(customTemplates, tplIds, tplDeleted),
+            };
+        }
+
+        // 3. Organization (file-fingerprint cached across restarts, tracks per-session archive/unarchive timestamps).
+        var orgDirty = Interlocked.Exchange(ref orgMemDirty, 0) != 0;
+        var orgFiles = !string.IsNullOrEmpty(storeRootDir)
+            ? new List<PersistedFileStat> { ReadFileStat(Path.Combine(storeRootDir, "organization.json")) }
+            : null;
+        var orgStamp = ComputeOrgExtraStamp(state.KnownGroupIds, state.DeletedGroupIds, state.KnownOrgSessions, state.ClearedOrgSessions);
+        string orgHash;
+        HashSet<string> groupIds;
+        Dictionary<string, DateTime> groupDeleted;
+        Func<SyncOrganizationPayload> getOrgPayload;
+
+        SyncOrganizationPayload BuildOrgPayload(
+            out HashSet<string> gIds,
+            out Dictionary<string, DateTime> gDeleted,
+            out Dictionary<string, SyncOrganizationEntry> orgSessionsOut,
+            out Dictionary<string, DateTime> orgClearedOut)
+        {
+            var (groups, orgEntries) = store.ExportOrganizationSnapshot();
+            gIds = groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
+            gDeleted = new Dictionary<string, DateTime>(state.DeletedGroupIds, StringComparer.Ordinal);
+            foreach (var oldId in state.KnownGroupIds)
+                if (!gIds.Contains(oldId) && !gDeleted.ContainsKey(oldId)) gDeleted[oldId] = now;
+            foreach (var id in gIds) gDeleted.Remove(id);
+
+            var orgFileWriteUtc = orgFiles != null && orgFiles[0].Exists && orgFiles[0].LastWriteUtcTicks > 0
+                ? new DateTime(orgFiles[0].LastWriteUtcTicks, DateTimeKind.Utc)
+                : now;
+
+            orgSessionsOut = new Dictionary<string, SyncOrganizationEntry>(orgEntries.Count, StringComparer.Ordinal);
+            foreach (var (sid, val) in orgEntries)
+            {
+                state.KnownOrgSessions.TryGetValue(sid, out var prev);
+                var groupChanged = prev == null || !string.Equals(prev.GroupId, val.GroupId, StringComparison.Ordinal);
+                var archiveChanged = prev == null || prev.Archived != val.Archived;
+                var updatedAt = (groupChanged || archiveChanged) ? orgFileWriteUtc : (prev!.UpdatedAt ?? orgFileWriteUtc);
+                var archivedAt = archiveChanged ? orgFileWriteUtc : (prev!.ArchivedAt ?? prev.UpdatedAt ?? orgFileWriteUtc);
+                orgSessionsOut[sid] = new SyncOrganizationEntry
+                {
+                    GroupId = val.GroupId,
+                    Archived = val.Archived,
+                    UpdatedAt = updatedAt,
+                    ArchivedAt = archivedAt,
+                };
+            }
+
+            orgClearedOut = state.ClearedOrgSessions != null
+                ? new Dictionary<string, DateTime>(state.ClearedOrgSessions, StringComparer.Ordinal)
+                : new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            foreach (var knownSid in state.KnownOrgSessions.Keys)
+            {
+                if (!orgSessionsOut.ContainsKey(knownSid) && !orgClearedOut.ContainsKey(knownSid))
+                    orgClearedOut[knownSid] = orgFileWriteUtc;
+            }
+            foreach (var (activeSid, entry) in orgSessionsOut)
+            {
+                if (orgClearedOut.TryGetValue(activeSid, out var clearedAt) && entry.UpdatedAt is { } u && u > clearedAt)
+                    orgClearedOut.Remove(activeSid);
+            }
+
+            return new SyncOrganizationPayload
+            {
+                Groups = groups,
+                Sessions = orgSessionsOut,
+                DeletedGroupIds = gDeleted,
+                ClearedSessions = orgClearedOut.Count > 0 ? orgClearedOut : null,
+            };
+        }
+
+        if (!orgDirty
+            && orgFiles != null
+            && !string.IsNullOrEmpty(state.KnownOrgHash)
+            && state.MetadataHashCache.TryGetValue("organization", out var cachedOrg)
+            && string.Equals(cachedOrg.Sha256, state.KnownOrgHash, StringComparison.Ordinal)
+            && string.Equals(cachedOrg.ExtraStamp, orgStamp, StringComparison.Ordinal)
+            && FileStatListsMatch(cachedOrg.Files, orgFiles))
+        {
+            orgHash = cachedOrg.Sha256;
+            groupIds = new HashSet<string>(state.KnownGroupIds, StringComparer.Ordinal);
+            groupDeleted = new Dictionary<string, DateTime>(state.DeletedGroupIds, StringComparer.Ordinal);
+            metadataCacheEntries["organization"] = cachedOrg;
+            SyncOrganizationPayload? materializedOrg = null;
+            getOrgPayload = () => materializedOrg ??= BuildOrgPayload(out _, out _, out _, out _);
+        }
+        else
+        {
+            var orgPayload = BuildOrgPayload(out groupIds, out groupDeleted, out var builtOrgSessions, out var builtOrgCleared);
+            orgHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(orgPayload));
+            getOrgPayload = () => orgPayload;
+            if (orgFiles != null)
+            {
+                metadataCacheEntries["organization"] = new PersistedMetadataHash
+                {
+                    Files = orgFiles,
+                    Sha256 = orgHash,
+                    ExtraStamp = ComputeOrgExtraStamp(groupIds, groupDeleted, builtOrgSessions, builtOrgCleared),
+                };
+            }
+        }
+
+        // 4. Voices (file-fingerprint cached across restarts).
+        var voicesDirty = Interlocked.Exchange(ref voicesMemDirty, 0) != 0;
+        var voicesFiles = voices != null && !string.IsNullOrEmpty(voicesFilePath)
+            ? new List<PersistedFileStat> { ReadFileStat(voicesFilePath) }
+            : null;
+        var voicesStamp = ComputeTombstoneStamp(state.KnownVoiceIds, state.DeletedVoiceIds);
+        string voicesHash;
+        HashSet<string> voiceIds;
+        Dictionary<string, DateTime> voiceDeleted;
+        Func<SyncVoicesPayload> getVoicesPayload;
+
+        SyncVoicesPayload BuildVoicesPayload(out HashSet<string> ids, out Dictionary<string, DateTime> deleted)
+        {
+            var voiceProfiles = voices?.ExportSnapshot() ?? [];
+            ids = voiceProfiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+            deleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
+            foreach (var oldId in state.KnownVoiceIds)
+                if (!ids.Contains(oldId) && !deleted.ContainsKey(oldId)) deleted[oldId] = now;
+            foreach (var id in ids) deleted.Remove(id);
+            return new SyncVoicesPayload
+            {
+                Profiles = voiceProfiles.OrderBy(p => p.Id, StringComparer.Ordinal).ToList(),
+                DeletedIds = deleted,
+            };
+        }
+
+        if (voices == null)
+        {
+            voicesHash = state.KnownVoicesHash ?? "";
+            voiceIds = new HashSet<string>(state.KnownVoiceIds, StringComparer.Ordinal);
+            voiceDeleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
+            getVoicesPayload = static () => new SyncVoicesPayload();
+        }
+        else if (!voicesDirty
+            && voicesFiles != null
+            && !string.IsNullOrEmpty(state.KnownVoicesHash)
+            && state.MetadataHashCache.TryGetValue("voices", out var cachedVoices)
+            && string.Equals(cachedVoices.Sha256, state.KnownVoicesHash, StringComparison.Ordinal)
+            && string.Equals(cachedVoices.ExtraStamp, voicesStamp, StringComparison.Ordinal)
+            && FileStatListsMatch(cachedVoices.Files, voicesFiles))
+        {
+            voicesHash = cachedVoices.Sha256;
+            voiceIds = new HashSet<string>(state.KnownVoiceIds, StringComparer.Ordinal);
+            voiceDeleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
+            metadataCacheEntries["voices"] = cachedVoices;
+            SyncVoicesPayload? materializedVoices = null;
+            getVoicesPayload = () => materializedVoices ??= BuildVoicesPayload(out _, out _);
+        }
+        else
+        {
+            var voicesPayload = BuildVoicesPayload(out voiceIds, out voiceDeleted);
+            voicesHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(voicesPayload));
+            getVoicesPayload = () => voicesPayload;
+            if (voicesFiles != null)
+            {
+                metadataCacheEntries["voices"] = new PersistedMetadataHash
+                {
+                    Files = voicesFiles,
+                    Sha256 = voicesHash,
+                    ExtraStamp = ComputeTombstoneStamp(voiceIds, voiceDeleted),
+                };
+            }
+        }
 
         return new LocalSnapshot
         {
             Sessions = sessions,
             DeletedSessions = deletedSessions,
             PendingUploadPayloads = pendingUploadPayloads,
-            Glossary = glPayload,
+            MetadataCacheEntries = metadataCacheEntries,
+            GetGlossary = getGlossaryPayload,
             GlossaryHash = glHash,
             GlossaryIds = glIds,
             DeletedGlossaryIds = glDeleted,
-            Templates = tplPayload,
+            GetTemplates = getTemplatesPayload,
             TemplatesHash = tplHash,
             TemplateIds = tplIds,
             DeletedTemplateIds = tplDeleted,
-            Organization = orgPayload,
+            GetOrganization = getOrgPayload,
             OrgHash = orgHash,
             GroupIds = groupIds,
             DeletedGroupIds = groupDeleted,
-            Voices = voicesPayload,
+            GetVoices = getVoicesPayload,
             VoicesHash = voicesHash,
             VoiceIds = voiceIds,
             DeletedVoiceIds = voiceDeleted,
@@ -1969,6 +3144,9 @@ public sealed class SyncEngine : IDisposable
         if (local.Sessions.Count != state.KnownSessions.Count) return true;
         foreach (var (id, item) in local.Sessions)
             if (!state.KnownSessions.TryGetValue(id, out var known) || !string.Equals(known.Sha256, item.Sha256, StringComparison.Ordinal))
+                return true;
+        foreach (var knownId in state.KnownSessions.Keys)
+            if (knownId != store.LiveId && !local.Sessions.ContainsKey(knownId))
                 return true;
         if (!string.Equals(local.GlossaryHash, state.KnownGlossaryHash, StringComparison.Ordinal)) return true;
         if (!string.Equals(local.TemplatesHash, state.KnownTemplatesHash, StringComparison.Ordinal)) return true;
@@ -2080,7 +3258,7 @@ public sealed class SyncEngine : IDisposable
             && staged.Fingerprint.EditVersion == editVer
             && staged.Fingerprint.NotesVersion == notesVer
             && staged.Fingerprint.LineCount == lineCount
-            && staged.Fingerprint.EndedAtTicks == endedAt.Value.Ticks
+            && staged.Fingerprint.EndedAtUtcTicks == endedAt.Value.ToUniversalTime().Ticks
             && staged.Fingerprint.StartedAtUtc == startedAt.ToUniversalTime())
         {
             return new SerializedUpload(id, staged.Fingerprint.StartedAtUtc, staged.Bytes, staged.Fingerprint.Sha256, updatedAt, NewHashCache: null);
@@ -2093,12 +3271,14 @@ public sealed class SyncEngine : IDisposable
         var bytes = SerializeSessionBytes(snap);
         var sha = SyncCodec.Sha256Hex(bytes);
         var startedAtUtc = snap.StartedAt.ToUniversalTime();
+        var diskTrio = ReadSessionDiskTrio(id);
         var freshHashCache = new CachedSessionHash(
             swv.EditVersion,
             swv.NotesVersion,
             snap.Lines.Count,
-            snap.EndedAt.Value.Ticks,
+            snap.EndedAt.Value.ToUniversalTime().Ticks,
             startedAtUtc,
+            diskTrio,
             sha);
         return new SerializedUpload(id, startedAtUtc, bytes, sha, updatedAt, freshHashCache);
     }
@@ -2137,7 +3317,7 @@ public sealed class SyncEngine : IDisposable
         await transport.PutAsync(path, encoded, "application/octet-stream", null, ct).ConfigureAwait(false);
     }
 
-    private static async Task<byte[]?> DownloadBlobPlainAsync(ISyncTransport transport, string path, string? expectedSha256, byte[]? key, CancellationToken ct)
+    private static async Task<byte[]?> DownloadBlobPlainAsync(ISyncTransport transport, string path, string? expectedSha256, byte[]? key, bool requireEncrypted, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         SyncPathValidator.ValidateRelativePath(path);
@@ -2149,7 +3329,8 @@ public sealed class SyncEngine : IDisposable
             return null;
         }
         if (blob.Status != SyncBlobStatus.Ok || blob.Data is not { Length: > 0 }) return null;
-        var plain = SyncCodec.DecodeWithAad(blob.Data, key, path);
+        var mustEncrypt = requireEncrypted || (key != null && path.EndsWith(".e2.dat", StringComparison.OrdinalIgnoreCase));
+        var plain = SyncCodec.DecodeWithAad(blob.Data, key, path, requireEncrypted: mustEncrypt);
         if (!string.IsNullOrEmpty(expectedSha256)
             && !string.Equals(SyncCodec.Sha256Hex(plain), expectedSha256, StringComparison.OrdinalIgnoreCase))
         {
@@ -2158,9 +3339,9 @@ public sealed class SyncEngine : IDisposable
         return plain;
     }
 
-    private static async Task<Session?> DownloadSessionAsync(ISyncTransport transport, string path, string? expectedSha256, byte[]? key, CancellationToken ct)
+    private static async Task<Session?> DownloadSessionAsync(ISyncTransport transport, string path, string? expectedSha256, byte[]? key, bool requireEncrypted, CancellationToken ct)
     {
-        var plain = await DownloadBlobPlainAsync(transport, path, expectedSha256, key, ct).ConfigureAwait(false);
+        var plain = await DownloadBlobPlainAsync(transport, path, expectedSha256, key, requireEncrypted, ct).ConfigureAwait(false);
         if (plain is not { Length: > 0 }) return null;
         var session = DeserializeSyncedSession(plain);
         return session.EndedAt == null || session.Lines.Count == 0 ? null : session;
@@ -2184,10 +3365,35 @@ public sealed class SyncEngine : IDisposable
 
     private LocalSyncState LoadState()
     {
+        lock (stateFileGate)
+            return LoadStateLocked();
+    }
+
+    private LocalSyncState LoadStateLocked()
+    {
         try
         {
             if (File.Exists(statePath))
-                return JsonSerializer.Deserialize<LocalSyncState>(File.ReadAllText(statePath, Encoding.UTF8), Json.Options) ?? new();
+            {
+                using var fs = new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+                var loaded = JsonSerializer.Deserialize<LocalSyncState>(fs, Json.Options) ?? new();
+                loaded.KnownSessions ??= new(StringComparer.Ordinal);
+                loaded.DeletedSessions ??= new(StringComparer.Ordinal);
+                loaded.DeletedAtUtc ??= new(StringComparer.Ordinal);
+                loaded.SessionHashCache ??= new(StringComparer.Ordinal);
+                loaded.MetadataHashCache ??= new(StringComparer.Ordinal);
+                loaded.KnownGlossaryIds ??= new(StringComparer.Ordinal);
+                loaded.DeletedGlossaryIds ??= new(StringComparer.Ordinal);
+                loaded.KnownTemplateIds ??= new(StringComparer.Ordinal);
+                loaded.DeletedTemplateIds ??= new(StringComparer.Ordinal);
+                loaded.KnownGroupIds ??= new(StringComparer.Ordinal);
+                loaded.DeletedGroupIds ??= new(StringComparer.Ordinal);
+                loaded.KnownOrgSessions ??= new(StringComparer.Ordinal);
+                loaded.ClearedOrgSessions ??= new(StringComparer.Ordinal);
+                loaded.KnownVoiceIds ??= new(StringComparer.Ordinal);
+                loaded.DeletedVoiceIds ??= new(StringComparer.Ordinal);
+                return loaded;
+            }
         }
         catch (Exception e)
         {
@@ -2198,15 +3404,27 @@ public sealed class SyncEngine : IDisposable
 
     private void SaveState(LocalSyncState state)
     {
+        lock (stateFileGate)
+            SaveStateLocked(state);
+    }
+
+    private void SaveStateLocked(LocalSyncState state)
+    {
+        var tmp = statePath + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-            var tmp = statePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(state, Json.Options), Encoding.UTF8);
+            var dir = Path.GetDirectoryName(statePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                JsonSerializer.Serialize(fs, state, Json.Options);
+                fs.Flush(flushToDisk: true);
+            }
             File.Move(tmp, statePath, overwrite: true);
         }
         catch (Exception e)
         {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             Log.Debug($"sync: state save failed ({e.GetType().Name})");
         }
     }
@@ -2229,6 +3447,10 @@ public sealed class SyncEngine : IDisposable
             debounceTimer = null;
             shouldDisposeGate = gateUsers == 0;
         }
+        store.SessionDeleted -= OnLocalSessionDeleted;
+        store.Changed -= OnStoreChanged;
+        glossary.Changed -= OnGlossaryChanged;
+        if (voices != null) voices.Changed -= OnVoicesChanged;
         timer?.Dispose();
         try { disposeCts.Cancel(); } catch { }
         if (shouldDisposeGate)

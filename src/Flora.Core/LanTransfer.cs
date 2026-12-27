@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 
 namespace Flora;
@@ -19,11 +20,32 @@ public sealed partial record LanPeer(string Address, int Port, string Fingerprin
         if (fields.Length != 5 || fields[0] != "EN1" || !IPAddress.TryParse(fields[1], out var ip) ||
             !Local(ip) || !int.TryParse(fields[2], out int port) || port is < 1024 or > 65535 ||
             fields.Skip(3).Any(s => s.Length != 64 || !s.All(Uri.IsHexDigit))) throw new InvalidDataException();
-        return new(ip.ToString(), port, fields[3], fields[4]);
+        var normalized = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        return new(normalized.ToString(), port, fields[3], fields[4]);
     }
 
-    public static bool Local(IPAddress ip) => ip.GetAddressBytes() is
-        [10, _, _, _] or [192, 168, _, _] or [172, >= 16 and <= 31, _, _] or [127, 0, 0, 1];
+    public static bool Local(IPAddress ip)
+    {
+        var addr = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        return addr.GetAddressBytes() is
+            [10, _, _, _] or [192, 168, _, _] or [172, >= 16 and <= 31, _, _] or [127, 0, 0, 1];
+    }
+
+    internal static bool SecretEquals(string? left, string? right)
+    {
+        if (left == null || right == null) return false;
+        var a = Encoding.UTF8.GetBytes(left);
+        var b = Encoding.UTF8.GetBytes(right);
+        try
+        {
+            return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(a);
+            CryptographicOperations.ZeroMemory(b);
+        }
+    }
     internal static string Secret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     internal record Request(string Token, Guid Id, long Size, string Hash, DateTime Recorded, string? Revision = null, MediaHeader? Media = null);
     internal record MediaHeader(string Name, long Bytes, string Digest);
@@ -69,7 +91,7 @@ public sealed partial record LanPeer(string Address, int Port, string Fingerprin
         handshake.CancelAfter(TimeSpan.FromSeconds(10));
         await client.ConnectAsync(endpoint, Port, handshake.Token).ConfigureAwait(false);
         var tls = new SslStream(client.GetStream(), false, (_, cert, _, _) =>
-            cert?.GetCertHashString(HashAlgorithmName.SHA256) == Fingerprint);
+            cert?.GetCertHashString(HashAlgorithmName.SHA256) is { } certHash && SecretEquals(certHash, Fingerprint));
         try
         {
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "echonote.local" }, handshake.Token)
@@ -115,6 +137,7 @@ public sealed partial class LanReceiver : IDisposable
     private readonly TcpListener listener;
     private readonly CancellationTokenSource stop = new();
     private readonly SemaphoreSlim connectionSlots = new(MaxConcurrentConnections, MaxConcurrentConnections);
+    private readonly SemaphoreSlim receiveGate = new(1, 1);
     private readonly SemaphoreSlim mediaGate = new(1, 1);
     private readonly X509Certificate2 certificate;
     private readonly string fingerprint;
@@ -157,6 +180,7 @@ public sealed partial class LanReceiver : IDisposable
         {
             certificate.Dispose();
             connectionSlots.Dispose();
+            receiveGate.Dispose();
             mediaGate.Dispose();
             stop.Dispose();
             throw;
@@ -254,6 +278,7 @@ public sealed partial class LanReceiver : IDisposable
                 serveFinished = true;
                 certificate.Dispose();
                 connectionSlots.Dispose();
+                receiveGate.Dispose();
                 mediaGate.Dispose();
                 stop.Dispose();
             }
@@ -277,7 +302,7 @@ public sealed partial class LanReceiver : IDisposable
                     Func<string, Task<bool>> confirmHandler;
                     lock (gate)
                     {
-                        if (invitation == null || req.Token != invitation || expires < DateTime.UtcNow) return;
+                        if (invitation == null || !LanPeer.SecretEquals(req.Token, invitation) || expires < DateTime.UtcNow) return;
                         invitation = null;
                         confirmHandler = confirm;
                     }
@@ -294,7 +319,7 @@ public sealed partial class LanReceiver : IDisposable
                 }
                 else
                 {
-                    lock (gate) if (key == null || req.Token != key) return;
+                    lock (gate) if (key == null || !LanPeer.SecretEquals(req.Token, key)) return;
                     if (req.Size == -1)
                     {
                         deadline.CancelAfter(TimeSpan.FromSeconds(20));
@@ -310,7 +335,9 @@ public sealed partial class LanReceiver : IDisposable
                     }
                     else
                     {
-                        await Receive(tls, req, deadline.Token);
+                        await receiveGate.WaitAsync(deadline.Token);
+                        try { await Receive(tls, req, deadline.Token); }
+                        finally { receiveGate.Release(); }
                     }
                 }
             }

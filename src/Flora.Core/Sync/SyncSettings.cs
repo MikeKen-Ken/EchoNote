@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
 namespace Flora.Sync;
@@ -129,11 +131,49 @@ public sealed class SyncSettings
         return r.Length > 0 ? r : SyncPresets.InferRegion(Preset, ServerUrl);
     }
 
+    /// Returns true only for loopback or RFC 1918 / ULA private LAN hosts where cleartext http:// is permitted.
+    public static bool IsAllowedCleartextHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        var clean = host.Trim().Trim('[', ']').TrimEnd('.');
+        if (clean.Length == 0) return false;
+        if (clean.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || clean.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || clean.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (!IPAddress.TryParse(clean, out var ip))
+            return false;
+
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip))
+            return true;
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b is [10, _, _, _]
+                or [192, 168, _, _]
+                or [172, >= 16 and <= 31, _, _];
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            var b = ip.GetAddressBytes();
+            return (b[0] & 0xFE) == 0xFC; // fc00::/7 Unique Local Address
+        }
+
+        return false;
+    }
+
     /// Validates whether required sync fields (including stored secrets) are ready.
     public SyncValidation Validate(string? secret, string? passphrase)
     {
         var url = NormalizedServerUrl();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return new(false, SyncValidationError.InvalidServerUrl);
+        if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && !IsAllowedCleartextHost(uri.Host))
             return new(false, SyncValidationError.InvalidServerUrl);
         if (BackendKind == SyncBackendKind.S3 && string.IsNullOrWhiteSpace(Bucket))
             return new(false, SyncValidationError.MissingBucket);
