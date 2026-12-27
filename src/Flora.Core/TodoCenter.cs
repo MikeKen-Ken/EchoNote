@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -39,56 +40,43 @@ public static partial class TodoCenter
         string.Equals(section.Style, "todo", StringComparison.OrdinalIgnoreCase)
         || string.Equals(section.Key, "todos", StringComparison.OrdinalIgnoreCase);
 
+    private sealed class LegacyQuoteCache
+    {
+        public readonly object Gate = new();
+        public long StoreVersion = -1;
+        public readonly Dictionary<string, List<(string SessionId, string LineId)>> ResolvedByKey = new(StringComparer.Ordinal);
+    }
+
+    private static readonly ConditionalWeakTable<SessionStore, LegacyQuoteCache> LegacyQuoteCaches = new();
+
     /// Aggregates deduplicated action items across meetings (unfinished first, nearest due date first, then newest meeting).
     public static List<TodoEntry> Collect(SessionStore store, bool includeArchived = false)
     {
         var groupNames = store.Groups.ToDictionary(g => g.Id, g => g.Name, StringComparer.Ordinal);
-        var list = new List<TodoEntry>();
+        var metas = store.GetTodoMetadataSnapshots(includeArchived);
+        var list = new List<TodoEntry>(metas.Count * 2);
 
-        foreach (var live in store.All)
+        for (var i = 0; i < metas.Count; i++)
         {
-            if (!includeArchived && store.IsArchived(live.Id)) continue;
-            var s = store.SnapshotNotesMetadata(live.Id);
-            if (s == null) continue;
-            var notes = s.Notes;
+            var meta = metas[i];
+            var notes = meta.Notes;
             if (notes == null) continue;
 
-            var gid = store.GroupOf(s.Id);
+            var gid = meta.GroupId;
             var gName = gid != null && groupNames.TryGetValue(gid, out var gn) ? gn : "";
-            var localStart = s.StartedAt.ToLocalTime();
+            var localStart = meta.StartedAt.ToLocalTime();
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            var rawItems = new List<NoteItem>();
             if (notes.Sections is { Count: > 0 } sections)
             {
-                foreach (var sec in sections)
-                    if (IsTodoSection(sec)) rawItems.AddRange(sec.Items);
+                for (var sIdx = 0; sIdx < sections.Count; sIdx++)
+                {
+                    var sec = sections[sIdx];
+                    if (!IsTodoSection(sec)) continue;
+                    AppendUniqueTodoItems(sec.Items, meta, gid, gName, localStart, seen, list);
+                }
             }
-            rawItems.AddRange(notes.Todos);
-
-            foreach (var item in rawItems)
-            {
-                var cleanText = (item.Text ?? "").Trim();
-                if (cleanText.Length == 0) continue;
-                var cleanOwner = string.IsNullOrWhiteSpace(item.Owner) ? null : item.Owner.Trim();
-                var cleanDue = string.IsNullOrWhiteSpace(item.Due) ? null : item.Due.Trim();
-                var dedupKey = $"{cleanText}|{cleanOwner ?? ""}|{cleanDue ?? ""}";
-                if (!seen.Add(dedupKey)) continue;
-
-                var dueDate = ParseDueDate(cleanDue, localStart);
-                list.Add(new TodoEntry(
-                    s.Id,
-                    s.DisplayTitle,
-                    s.StartedAt,
-                    gid,
-                    gName,
-                    cleanText,
-                    cleanOwner,
-                    cleanDue,
-                    dueDate,
-                    item.Done == true,
-                    item.T));
-            }
+            AppendUniqueTodoItems(notes.Todos, meta, gid, gName, localStart, seen, list);
         }
 
         return list
@@ -97,6 +85,272 @@ public static partial class TodoCenter
             .ThenBy(t => t.DueDate ?? DateTime.MaxValue)
             .ThenByDescending(t => t.MeetingStartedAt)
             .ToList();
+    }
+
+    private static void AppendUniqueTodoItems(
+        List<NoteItem> items,
+        SessionStore.TodoSessionMeta meta,
+        string? gid,
+        string gName,
+        DateTime localStart,
+        HashSet<string> seen,
+        List<TodoEntry> list)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var cleanText = (item.Text ?? "").Trim();
+            if (cleanText.Length == 0) continue;
+            var cleanOwner = string.IsNullOrWhiteSpace(item.Owner) ? null : item.Owner.Trim();
+            var cleanDue = string.IsNullOrWhiteSpace(item.Due) ? null : item.Due.Trim();
+            var dedupKey = $"{cleanText}|{cleanOwner ?? ""}|{cleanDue ?? ""}";
+            if (!seen.Add(dedupKey)) continue;
+
+            var dueDate = ParseDueDate(cleanDue, localStart);
+            list.Add(new TodoEntry(
+                meta.Id,
+                meta.DisplayTitle,
+                meta.StartedAt,
+                gid,
+                gName,
+                cleanText,
+                cleanOwner,
+                cleanDue,
+                dueDate,
+                item.Done == true,
+                item.T));
+        }
+    }
+
+    private readonly record struct ResolvedMetaEvidence(SessionStore.TodoSessionMeta Meta, Evidence Evidence);
+
+    private static void IndexNotesEvidence(
+        List<SessionStore.TodoSessionMeta> metas,
+        HashSet<string> neededKeys,
+        Dictionary<string, List<ResolvedMetaEvidence>> activeByKey,
+        Dictionary<string, List<ResolvedMetaEvidence>> archivedByKey)
+    {
+        for (var i = 0; i < metas.Count; i++)
+        {
+            var meta = metas[i];
+            var items = meta.NoteEvidences;
+            if (items == null || items.Length == 0) continue;
+            var keyIndex = meta.IsArchived ? archivedByKey : activeByKey;
+            for (var j = 0; j < items.Length; j++)
+            {
+                var item = items[j];
+                if (!neededKeys.Contains(item.Key)) continue;
+                var ev = new Evidence(item.Key, item.Kind, meta.StartedAt.ToLocalTime().AddSeconds(item.T ?? 0),
+                    meta.DisplayTitle, item.Text, meta.Id, item.T, item.Owner, item.Due, item.Done);
+                if (!keyIndex.TryGetValue(item.Key, out var bucket))
+                {
+                    bucket = [];
+                    keyIndex[item.Key] = bucket;
+                }
+                bucket.Add(new ResolvedMetaEvidence(meta, ev));
+            }
+        }
+    }
+
+    private static Evidence QuoteFromMeta(SessionStore.TodoSessionMeta meta, TranscriptLine line)
+    {
+        var started = meta.StartedAt.ToLocalTime();
+        double? t = line.T is >= 0 and <= int.MaxValue && line.T < (DateTime.MaxValue - started).TotalSeconds
+            ? line.T : null;
+        var key = Evidence.Hash(meta.Id, EvidenceKind.Quote, t <= 31536000 ? t : null, line.Src);
+        return new Evidence(key, EvidenceKind.Quote, started.AddSeconds(t ?? 0), meta.DisplayTitle, line.Src, meta.Id, t)
+        {
+            QuoteLineId = line.Id,
+        };
+    }
+
+    private static void ResolveQuoteLineIdsAndLegacy(
+        SessionStore store,
+        ResearchBook book,
+        ResearchData data,
+        LinkedAction[] actions,
+        Dictionary<string, LinkedAction>? actionsSnapshot,
+        List<SessionStore.TodoSessionMeta> allMetas,
+        Dictionary<string, SessionStore.TodoSessionMeta> metaById,
+        HashSet<string> neededKeys,
+        HashSet<string> neededLineIds,
+        Dictionary<string, List<ResolvedMetaEvidence>> activeByKey,
+        Dictionary<string, List<ResolvedMetaEvidence>> archivedByKey,
+        Dictionary<string, List<(SessionStore.TodoSessionMeta Meta, Evidence Evidence, bool IsArchived)>> byLineId,
+        bool onlyNeedArchiveCheck)
+    {
+        // Step 2: Direct lookup by QuoteLineId (zero full-store SHA-256 hashing).
+        if (neededLineIds.Count > 0)
+        {
+            var matchedLines = store.FindLinesByIds(neededLineIds);
+            for (var i = 0; i < matchedLines.Count; i++)
+            {
+                var (meta, line) = matchedLines[i];
+                if (string.IsNullOrWhiteSpace(line.Src)) continue;
+                var ev = QuoteFromMeta(meta, line);
+                var keyIndex = meta.IsArchived ? archivedByKey : activeByKey;
+                if (neededKeys.Contains(ev.Key))
+                {
+                    if (!keyIndex.TryGetValue(ev.Key, out var bucket))
+                    {
+                        bucket = [];
+                        keyIndex[ev.Key] = bucket;
+                    }
+                    bucket.Add(new ResolvedMetaEvidence(meta, ev));
+                }
+                if (!byLineId.TryGetValue(line.Id, out var lineBucket))
+                {
+                    lineBucket = [];
+                    byLineId[line.Id] = lineBucket;
+                }
+                lineBucket.Add((meta, ev, meta.IsArchived));
+            }
+        }
+
+        // Step 3: Find unresolved legacy keys on actions lacking QuoteLineId.
+        var hasArchived = false;
+        if (onlyNeedArchiveCheck)
+        {
+            for (var i = 0; i < allMetas.Count; i++)
+            {
+                if (allMetas[i].IsArchived) { hasArchived = true; break; }
+            }
+            if (!hasArchived) return;
+        }
+
+        HashSet<string>? unresolvedLegacyKeys = null;
+        for (var i = 0; i < actions.Length; i++)
+        {
+            var action = actions[i];
+            if (!string.IsNullOrEmpty(action.QuoteLineId)) continue;
+            // For archive-only counting, if any source is already known active, the action cannot be all-archived.
+            if (onlyNeedArchiveCheck && action.Sources.Any(k => !string.IsNullOrEmpty(k) && activeByKey.ContainsKey(k)))
+                continue;
+            foreach (var srcKey in action.Sources)
+            {
+                if (string.IsNullOrEmpty(srcKey)) continue;
+                if (activeByKey.ContainsKey(srcKey) || archivedByKey.ContainsKey(srcKey)) continue;
+                if (data.ChatProjects.ContainsKey(srcKey)) continue;
+                (unresolvedLegacyKeys ??= new HashSet<string>(StringComparer.Ordinal)).Add(srcKey);
+            }
+        }
+
+        if (unresolvedLegacyKeys == null || unresolvedLegacyKeys.Count == 0) return;
+
+        // Consult per-store cached legacy quote resolutions (invalidated on any SessionStore mutation).
+        var cache = LegacyQuoteCaches.GetOrCreateValue(store);
+        var currentStoreVer = store.StoreMutationVersion;
+        List<string>? missingFromCache = null;
+        var resolvedHits = new Dictionary<string, List<(string SessionId, string LineId)>>(StringComparer.Ordinal);
+
+        lock (cache.Gate)
+        {
+            if (cache.StoreVersion != currentStoreVer)
+            {
+                cache.ResolvedByKey.Clear();
+                cache.StoreVersion = currentStoreVer;
+            }
+            foreach (var key in unresolvedLegacyKeys)
+            {
+                if (cache.ResolvedByKey.TryGetValue(key, out var cachedHits))
+                {
+                    if (cachedHits.Count > 0) resolvedHits[key] = [.. cachedHits];
+                }
+                else
+                {
+                    (missingFromCache ??= []).Add(key);
+                }
+            }
+        }
+
+        if (missingFromCache != null && missingFromCache.Count > 0)
+        {
+            var missingSet = new HashSet<string>(missingFromCache, StringComparer.Ordinal);
+            var newlyFound = new Dictionary<string, List<(string SessionId, string LineId)>>(StringComparer.Ordinal);
+            foreach (var key in missingFromCache) newlyFound[key] = [];
+
+            for (var mIdx = 0; mIdx < allMetas.Count; mIdx++)
+            {
+                var meta = allMetas[mIdx];
+                var lines = store.LinesOf(meta.Id);
+                if (lines.Count == 0) continue;
+                var started = meta.StartedAt.ToLocalTime();
+                var maxSec = (DateTime.MaxValue - started).TotalSeconds;
+                for (var lIdx = 0; lIdx < lines.Count; lIdx++)
+                {
+                    var line = lines[lIdx];
+                    if (string.IsNullOrWhiteSpace(line.Src)) continue;
+                    double? t = line.T is >= 0 and <= int.MaxValue && line.T < maxSec ? line.T : null;
+                    var qKey = Evidence.Hash(meta.Id, EvidenceKind.Quote, t <= 31536000 ? t : null, line.Src);
+                    if (!missingSet.Contains(qKey)) continue;
+                    newlyFound[qKey].Add((meta.Id, line.Id));
+                }
+            }
+
+            lock (cache.Gate)
+            {
+                if (cache.StoreVersion == currentStoreVer)
+                {
+                    foreach (var (k, v) in newlyFound)
+                        cache.ResolvedByKey[k] = v;
+                }
+            }
+
+            foreach (var (k, v) in newlyFound)
+                if (v.Count > 0) resolvedHits[k] = v;
+        }
+
+        if (resolvedHits.Count == 0) return;
+
+        // Add resolved legacy quotes into the active/archived indexes (only for actually matched sessions/lines).
+        foreach (var (srcKey, hits) in resolvedHits)
+        {
+            for (var h = 0; h < hits.Count; h++)
+            {
+                var (sid, lineId) = hits[h];
+                if (!metaById.TryGetValue(sid, out var meta)) continue;
+                var line = store.TryGetLine(sid, lineId);
+                if (line == null || string.IsNullOrWhiteSpace(line.Src)) continue;
+                var ev = QuoteFromMeta(meta, line);
+                var keyIndex = meta.IsArchived ? archivedByKey : activeByKey;
+                if (!keyIndex.TryGetValue(srcKey, out var bucket))
+                {
+                    bucket = [];
+                    keyIndex[srcKey] = bucket;
+                }
+                bucket.Add(new ResolvedMetaEvidence(meta, ev));
+            }
+        }
+
+        // One-time migration: backfill QuoteLineId on single-source legacy quote commitments in ResearchBook.
+        for (var i = 0; i < actions.Length; i++)
+        {
+            var action = actions[i];
+            if (!string.IsNullOrEmpty(action.QuoteLineId) || action.Sources.Length != 1) continue;
+            var srcKey = action.Sources[0];
+            if (!resolvedHits.TryGetValue(srcKey, out var hits) || hits.Count != 1) continue;
+            var lineId = hits[0].LineId;
+            if (string.IsNullOrEmpty(lineId)) continue;
+            try
+            {
+                var migrated = book.Confirm(
+                    action.Id,
+                    action.Title,
+                    action.Owner,
+                    action.Due,
+                    action.State,
+                    action.Sources,
+                    action.Updated,
+                    quoteLineId: lineId,
+                    expected: action);
+                actions[i] = migrated;
+                if (actionsSnapshot != null) actionsSnapshot[migrated.Id] = migrated;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                Log.Debug($"todo-migrate: QuoteLineId backfill skipped for {action.Id} ({ex.GetType().Name})");
+            }
+        }
     }
 
     /// Aggregates dual-track todos: cloud-synced meeting-note suggestions (SessionStore) plus
@@ -130,10 +384,11 @@ public static partial class TodoCenter
 
         if (data.Actions.Length == 0) return noteEntries;
 
+        var actions = (LinkedAction[])data.Actions.Clone();
         var groupNames = store.Groups.ToDictionary(g => g.Id, g => g.Name, StringComparer.Ordinal);
         var neededKeys = new HashSet<string>(StringComparer.Ordinal);
         var neededLineIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var action in data.Actions)
+        foreach (var action in actions)
         {
             actionsSnapshot[action.Id] = action;
             foreach (var key in action.Sources)
@@ -142,45 +397,25 @@ public static partial class TodoCenter
                 neededLineIds.Add(action.QuoteLineId);
         }
 
-        var activeByKey = new Dictionary<string, List<(Session Session, Evidence Evidence)>>(StringComparer.Ordinal);
-        var archivedByKey = new Dictionary<string, List<(Session Session, Evidence Evidence)>>(StringComparer.Ordinal);
-        var byLineId = new Dictionary<string, List<(Session Session, Evidence Evidence, bool IsArchived)>>(StringComparer.Ordinal);
+        var allMetas = store.GetTodoMetadataSnapshots(includeArchived: true, includeNoteEvidence: true);
+        var metaById = new Dictionary<string, SessionStore.TodoSessionMeta>(allMetas.Count, StringComparer.Ordinal);
+        for (var i = 0; i < allMetas.Count; i++) metaById[allMetas[i].Id] = allMetas[i];
 
-        foreach (var live in store.All)
-        {
-            var snap = store.Snapshot(live.Id);
-            if (snap == null) continue;
-            var isArchived = store.IsArchived(live.Id);
-            var keyIndex = isArchived ? archivedByKey : activeByKey;
+        var activeByKey = new Dictionary<string, List<ResolvedMetaEvidence>>(StringComparer.Ordinal);
+        var archivedByKey = new Dictionary<string, List<ResolvedMetaEvidence>>(StringComparer.Ordinal);
+        var byLineId = new Dictionary<string, List<(SessionStore.TodoSessionMeta Meta, Evidence Evidence, bool IsArchived)>>(StringComparer.Ordinal);
 
-            foreach (var ev in Evidence.From(snap, includeQuotes: true))
-            {
-                if (neededKeys.Contains(ev.Key))
-                {
-                    if (!keyIndex.TryGetValue(ev.Key, out var bucket))
-                    {
-                        bucket = [];
-                        keyIndex[ev.Key] = bucket;
-                    }
-                    bucket.Add((snap, ev));
-                }
-                if (!string.IsNullOrEmpty(ev.QuoteLineId) && neededLineIds.Contains(ev.QuoteLineId))
-                {
-                    if (!byLineId.TryGetValue(ev.QuoteLineId, out var lineBucket))
-                    {
-                        lineBucket = [];
-                        byLineId[ev.QuoteLineId] = lineBucket;
-                    }
-                    lineBucket.Add((snap, ev, isArchived));
-                }
-            }
-        }
+        IndexNotesEvidence(allMetas, neededKeys, activeByKey, archivedByKey);
+        ResolveQuoteLineIdsAndLegacy(
+            store, book, data, actions, actionsSnapshot, allMetas, metaById,
+            neededKeys, neededLineIds, activeByKey, archivedByKey, byLineId,
+            onlyNeedArchiveCheck: false);
 
-        var confirmedEntries = new List<TodoEntry>(data.Actions.Length);
+        var confirmedEntries = new List<TodoEntry>(actions.Length);
         var includedSourceKeys = new HashSet<string>(StringComparer.Ordinal);
         var coveredSessionTexts = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var action in data.Actions)
+        foreach (var action in actions)
         {
             var cleanText = (action.Title ?? "").Trim();
             if (cleanText.Length == 0) continue;
@@ -202,11 +437,11 @@ public static partial class TodoCenter
 
             if (matched.HasValue)
             {
-                var (session, ev) = matched.Value;
-                sessionId = session.Id;
-                sessionTitle = session.DisplayTitle;
-                startedAt = session.StartedAt;
-                gid = store.GroupOf(session.Id);
+                var (meta, ev) = matched.Value;
+                sessionId = meta.Id;
+                sessionTitle = meta.DisplayTitle;
+                startedAt = meta.StartedAt;
+                gid = meta.GroupId;
                 gName = gid != null && groupNames.TryGetValue(gid, out var gn) ? gn : "";
                 t = ev.Seconds;
             }
@@ -279,8 +514,8 @@ public static partial class TodoCenter
             .ToList();
     }
 
-    /// Fast pending-todo counter across both tracks using SnapshotNotesMetadata + ResearchBook.Read()
-    /// with zero transcript Lines copies, keeping MainWindow's todo badge consistent and lightweight.
+    /// Fast pending-todo counter across both tracks using lightweight metadata snapshots + QuoteLineId direct lookup
+    /// and one-time legacy migration, keeping MainWindow's todo badge consistent and fast.
     public static int CountPendingUnified(SessionStore store, ResearchBook? book, bool includeArchived = false)
     {
         var noteEntries = Collect(store, includeArchived);
@@ -299,63 +534,30 @@ public static partial class TodoCenter
 
         if (data.Actions.Length == 0) return noteEntries.Count(t => !t.Done);
 
+        var actions = (LinkedAction[])data.Actions.Clone();
         var neededKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var action in data.Actions)
+        var neededLineIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var action in actions)
         {
             foreach (var key in action.Sources)
                 if (!string.IsNullOrEmpty(key)) neededKeys.Add(key);
+            if (!string.IsNullOrEmpty(action.QuoteLineId))
+                neededLineIds.Add(action.QuoteLineId);
         }
 
-        var activeNoteEvByKey = new Dictionary<string, List<(Session Session, Evidence Evidence)>>(StringComparer.Ordinal);
-        var archivedNoteEvByKey = new Dictionary<string, List<(Session Session, Evidence Evidence)>>(StringComparer.Ordinal);
-        var archivedMetas = new List<Session>();
-        var activeSessionIds = new List<string>();
+        var allMetas = store.GetTodoMetadataSnapshots(includeArchived: true, includeNoteEvidence: true);
+        var metaById = new Dictionary<string, SessionStore.TodoSessionMeta>(allMetas.Count, StringComparer.Ordinal);
+        for (var i = 0; i < allMetas.Count; i++) metaById[allMetas[i].Id] = allMetas[i];
 
-        foreach (var live in store.All)
-        {
-            var meta = store.SnapshotNotesMetadata(live.Id);
-            if (meta == null) continue;
-            var isArchived = store.IsArchived(live.Id);
-            if (isArchived) archivedMetas.Add(meta);
-            else activeSessionIds.Add(live.Id);
-            var keyIndex = isArchived ? archivedNoteEvByKey : activeNoteEvByKey;
+        var activeByKey = new Dictionary<string, List<ResolvedMetaEvidence>>(StringComparer.Ordinal);
+        var archivedByKey = new Dictionary<string, List<ResolvedMetaEvidence>>(StringComparer.Ordinal);
+        var byLineId = new Dictionary<string, List<(SessionStore.TodoSessionMeta Meta, Evidence Evidence, bool IsArchived)>>(StringComparer.Ordinal);
 
-            foreach (var ev in Evidence.From(meta, includeQuotes: false))
-            {
-                if (!neededKeys.Contains(ev.Key)) continue;
-                if (!keyIndex.TryGetValue(ev.Key, out var bucket))
-                {
-                    bucket = [];
-                    keyIndex[ev.Key] = bucket;
-                }
-                bucket.Add((meta, ev));
-            }
-        }
-
-        // Lazily index transcript Quote keys only if a legacy commitment lacks QuoteLineId
-        // and cannot be classified from notes metadata alone (keeps normal badge counts zero-copy).
-        HashSet<string>? activeQuoteKeys = null;
-        HashSet<string>? archivedQuoteKeys = null;
-        void EnsureQuoteKeys()
-        {
-            if (activeQuoteKeys != null) return;
-            activeQuoteKeys = new HashSet<string>(StringComparer.Ordinal);
-            archivedQuoteKeys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var sid in activeSessionIds)
-            {
-                var meta = store.SnapshotNotesMetadata(sid);
-                if (meta == null) continue;
-                foreach (var line in store.LinesOf(sid))
-                    if (!string.IsNullOrWhiteSpace(line.Src))
-                        activeQuoteKeys.Add(Evidence.Quote(meta, line).Key);
-            }
-            foreach (var archMeta in archivedMetas)
-            {
-                foreach (var line in store.LinesOf(archMeta.Id))
-                    if (!string.IsNullOrWhiteSpace(line.Src))
-                        archivedQuoteKeys.Add(Evidence.Quote(archMeta, line).Key);
-            }
-        }
+        IndexNotesEvidence(allMetas, neededKeys, activeByKey, archivedByKey);
+        ResolveQuoteLineIdsAndLegacy(
+            store, book, data, actions, null, allMetas, metaById,
+            neededKeys, neededLineIds, activeByKey, archivedByKey, byLineId,
+            onlyNeedArchiveCheck: !includeArchived);
 
         var notesByNormalizedText = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var note in noteEntries)
@@ -375,12 +577,12 @@ public static partial class TodoCenter
         var includedSourceKeys = new HashSet<string>(StringComparer.Ordinal);
         var coveredSessionTexts = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var action in data.Actions)
+        foreach (var action in actions)
         {
             var cleanText = (action.Title ?? "").Trim();
             if (cleanText.Length == 0) continue;
 
-            if (!includeArchived && IsArchivedActionWithoutLinesCopy(action, store, activeSessionIds, activeNoteEvByKey, archivedNoteEvByKey, archivedMetas, EnsureQuoteKeys, () => activeQuoteKeys, () => archivedQuoteKeys))
+            if (!includeArchived && AreAllActionSourcesArchived(action, activeByKey, archivedByKey, byLineId))
                 continue;
 
             if (action.State != ActionState.Done) pendingCommitments++;
@@ -388,10 +590,10 @@ public static partial class TodoCenter
             foreach (var srcKey in action.Sources)
                 if (!string.IsNullOrEmpty(srcKey)) includedSourceKeys.Add(srcKey);
 
-            var matchedSessionId = ResolveActionSessionIdFromNotes(action, includeArchived, activeNoteEvByKey, archivedNoteEvByKey);
-            if (matchedSessionId != null)
+            var matched = ResolveActionMeeting(action, includeArchived, activeByKey, archivedByKey, byLineId);
+            if (matched.HasValue)
             {
-                coveredSessionTexts.Add(SessionTextKey(matchedSessionId, cleanText));
+                coveredSessionTexts.Add(SessionTextKey(matched.Value.Meta.Id, cleanText));
             }
             else if (!string.IsNullOrEmpty(action.QuoteLineId)
                 && notesByNormalizedText.TryGetValue(cleanText.ToUpperInvariant(), out var candidateSessions))
@@ -407,7 +609,7 @@ public static partial class TodoCenter
             }
         }
 
-        var coveredTaskKeys = CollectCoveredTaskKeys(includedSourceKeys, activeNoteEvByKey, includeArchived ? archivedNoteEvByKey : null);
+        var coveredTaskKeys = CollectCoveredTaskKeys(includedSourceKeys, activeByKey, includeArchived ? archivedByKey : null);
         var pendingNotes = 0;
         foreach (var note in noteEntries)
         {
@@ -500,9 +702,9 @@ public static partial class TodoCenter
 
     private static bool AreAllActionSourcesArchived(
         LinkedAction action,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> activeByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> archivedByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence, bool IsArchived)>> byLineId)
+        Dictionary<string, List<ResolvedMetaEvidence>> activeByKey,
+        Dictionary<string, List<ResolvedMetaEvidence>> archivedByKey,
+        Dictionary<string, List<(SessionStore.TodoSessionMeta Meta, Evidence Evidence, bool IsArchived)>> byLineId)
     {
         if (action.Sources.Length == 0) return false;
         var allArchivedByKey = true;
@@ -530,69 +732,12 @@ public static partial class TodoCenter
         return false;
     }
 
-    private static bool IsArchivedActionWithoutLinesCopy(
-        LinkedAction action,
-        SessionStore store,
-        List<string> activeSessionIds,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> activeNoteEvByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> archivedNoteEvByKey,
-        List<Session> archivedMetas,
-        Action ensureQuoteKeys,
-        Func<HashSet<string>?> getActiveQuoteKeys,
-        Func<HashSet<string>?> getArchivedQuoteKeys)
-    {
-        if (action.Sources.Length == 0) return false;
-        var allArchivedByNoteKey = true;
-        foreach (var srcKey in action.Sources)
-        {
-            if (string.IsNullOrEmpty(srcKey) || activeNoteEvByKey.ContainsKey(srcKey) || !archivedNoteEvByKey.ContainsKey(srcKey))
-            {
-                allArchivedByNoteKey = false;
-                break;
-            }
-        }
-        if (allArchivedByNoteKey) return true;
-
-        if (archivedMetas.Count > 0
-            && action.Sources.Length == 1
-            && !string.IsNullOrEmpty(action.QuoteLineId)
-            && !activeNoteEvByKey.ContainsKey(action.Sources[0])
-            && !archivedNoteEvByKey.ContainsKey(action.Sources[0]))
-        {
-            foreach (var sid in activeSessionIds)
-                if (store.TryGetLine(sid, action.QuoteLineId) != null)
-                    return false;
-            foreach (var archMeta in archivedMetas)
-                if (store.TryGetLine(archMeta.Id, action.QuoteLineId) != null)
-                    return true;
-            return false;
-        }
-
-        // Legacy quote commitments without QuoteLineId: match CollectUnified's archived-source rule lazily.
-        if (archivedMetas.Count > 0 && string.IsNullOrEmpty(action.QuoteLineId))
-        {
-            ensureQuoteKeys();
-            var activeQuotes = getActiveQuoteKeys();
-            var archivedQuotes = getArchivedQuoteKeys();
-            foreach (var srcKey in action.Sources)
-            {
-                if (string.IsNullOrEmpty(srcKey)) return false;
-                var inActive = activeNoteEvByKey.ContainsKey(srcKey) || activeQuotes?.Contains(srcKey) == true;
-                var inArchived = archivedNoteEvByKey.ContainsKey(srcKey) || archivedQuotes?.Contains(srcKey) == true;
-                if (inActive || !inArchived) return false;
-            }
-            return true;
-        }
-
-        return false;
-    }
-
-    private static (Session Session, Evidence Evidence)? ResolveActionMeeting(
+    private static (SessionStore.TodoSessionMeta Meta, Evidence Evidence)? ResolveActionMeeting(
         LinkedAction action,
         bool includeArchived,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> activeByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> archivedByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence, bool IsArchived)>> byLineId)
+        Dictionary<string, List<ResolvedMetaEvidence>> activeByKey,
+        Dictionary<string, List<ResolvedMetaEvidence>> archivedByKey,
+        Dictionary<string, List<(SessionStore.TodoSessionMeta Meta, Evidence Evidence, bool IsArchived)>> byLineId)
     {
         var activeHits = PickBestMeetingCandidate(action, activeByKey);
         if (activeHits.HasValue) return activeHits;
@@ -607,73 +752,65 @@ public static partial class TodoCenter
         {
             var scoped = includeArchived ? lineHits : lineHits.Where(x => !x.IsArchived).ToList();
             if (scoped.Count == 1)
-                return (scoped[0].Session, scoped[0].Evidence);
+                return (scoped[0].Meta, scoped[0].Evidence);
         }
 
         return null;
     }
 
-    private static (Session Session, Evidence Evidence)? PickBestMeetingCandidate(
+    private static (SessionStore.TodoSessionMeta Meta, Evidence Evidence)? PickBestMeetingCandidate(
         LinkedAction action,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> byKey)
+        Dictionary<string, List<ResolvedMetaEvidence>> byKey)
     {
-        var candidates = new List<(Session Session, Evidence Evidence)>();
+        List<ResolvedMetaEvidence>? candidates = null;
         foreach (var srcKey in action.Sources)
         {
             if (byKey.TryGetValue(srcKey, out var hits))
-                candidates.AddRange(hits);
+                (candidates ??= []).AddRange(hits);
         }
-        if (candidates.Count == 0) return null;
+        if (candidates == null || candidates.Count == 0) return null;
 
         if (!string.IsNullOrEmpty(action.QuoteLineId))
         {
-            (Session Session, Evidence Evidence)? exactLine = null;
-            foreach (var c in candidates)
+            ResolvedMetaEvidence? exactLine = null;
+            for (var i = 0; i < candidates.Count; i++)
             {
+                var c = candidates[i];
                 if (!string.Equals(c.Evidence.QuoteLineId, action.QuoteLineId, StringComparison.Ordinal)) continue;
-                if (exactLine == null || c.Session.StartedAt > exactLine.Value.Session.StartedAt)
+                if (exactLine == null || c.Meta.StartedAt > exactLine.Value.Meta.StartedAt)
                     exactLine = c;
             }
-            if (exactLine != null) return exactLine;
+            if (exactLine != null) return (exactLine.Value.Meta, exactLine.Value.Evidence);
         }
 
-        return candidates
-            .OrderBy(c => c.Evidence.Kind == EvidenceKind.Task ? 0 : 1)
-            .ThenByDescending(c => c.Session.StartedAt)
-            .First();
-    }
-
-    private static string? ResolveActionSessionIdFromNotes(
-        LinkedAction action,
-        bool includeArchived,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> activeNoteEvByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> archivedNoteEvByKey)
-    {
-        var active = PickBestMeetingCandidate(action, activeNoteEvByKey);
-        if (active.HasValue) return active.Value.Session.Id;
-        if (includeArchived)
+        var best = candidates[0];
+        for (var i = 1; i < candidates.Count; i++)
         {
-            var archived = PickBestMeetingCandidate(action, archivedNoteEvByKey);
-            if (archived.HasValue) return archived.Value.Session.Id;
+            var c = candidates[i];
+            var bestIsTask = best.Evidence.Kind == EvidenceKind.Task;
+            var curIsTask = c.Evidence.Kind == EvidenceKind.Task;
+            if ((curIsTask && !bestIsTask) || (curIsTask == bestIsTask && c.Meta.StartedAt > best.Meta.StartedAt))
+                best = c;
         }
-        return null;
+        return (best.Meta, best.Evidence);
     }
 
     private static HashSet<string> CollectCoveredTaskKeys(
         HashSet<string> includedSourceKeys,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>> activeByKey,
-        Dictionary<string, List<(Session Session, Evidence Evidence)>>? archivedByKey)
+        Dictionary<string, List<ResolvedMetaEvidence>> activeByKey,
+        Dictionary<string, List<ResolvedMetaEvidence>>? archivedByKey)
     {
         var covered = new HashSet<string>(StringComparer.Ordinal);
-        void AddFrom(Dictionary<string, List<(Session Session, Evidence Evidence)>> index)
+        void AddFrom(Dictionary<string, List<ResolvedMetaEvidence>> index)
         {
             foreach (var srcKey in includedSourceKeys)
             {
                 if (!index.TryGetValue(srcKey, out var hits)) continue;
-                foreach (var (session, ev) in hits)
+                for (var i = 0; i < hits.Count; i++)
                 {
+                    var (meta, ev) = hits[i];
                     if (ev.Kind == EvidenceKind.Task)
-                        covered.Add(TaskIdentityKey(session.Id, ev.Text, ev.Owner, ev.Due));
+                        covered.Add(TaskIdentityKey(meta.Id, ev.Text, ev.Owner, ev.Due));
                 }
             }
         }
@@ -750,6 +887,14 @@ public static partial class TodoCenter
     {
         if (string.IsNullOrWhiteSpace(due)) return null;
         var s = due.Trim();
+
+        // Fast zero-regex path for canonical "yyyy-MM-dd".
+        if (s.Length == 10 && s[4] == '-' && s[7] == '-'
+            && int.TryParse(s.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var fy)
+            && int.TryParse(s.AsSpan(5, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var fm)
+            && int.TryParse(s.AsSpan(8, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var fd)
+            && TryBuildDate(fy, fm, fd, out var fastIso))
+            return fastIso;
 
         var iso = IsoDateRegex().Match(s);
         if (iso.Success

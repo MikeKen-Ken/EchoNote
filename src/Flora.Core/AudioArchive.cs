@@ -110,7 +110,7 @@ public static class AudioArchive
         var pruned = 0;
         foreach (var s in store.All)
         {
-            if (s.Id == store.LiveId) continue;
+            if (s.Id == store.LiveId || !s.HasAudio) continue;
             var folder = store.SessionFolder(s.Id);
             var audio = FindAudioFile(folder);
             if (audio == null) continue;
@@ -126,6 +126,37 @@ public static class AudioArchive
         }
         if (pruned > 0) Log.Debug($"audio: pruned {pruned} expired local recording(s) (> {retentionDays}d)");
         return pruned;
+    }
+
+    /// Appends raw 16-bit mono PCM data from `sourceWavPath` onto an existing PCM16 WAV at `targetWavPath`.
+    internal static bool AppendWavSamples(string targetWavPath, string sourceWavPath, int sampleRate = 16000)
+    {
+        if (string.IsNullOrWhiteSpace(targetWavPath) || string.IsNullOrWhiteSpace(sourceWavPath)) return false;
+        if (!File.Exists(sourceWavPath)) return false;
+        const int HeaderBytes = 44;
+        using var src = new FileStream(sourceWavPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan);
+        if (src.Length <= HeaderBytes) return false;
+        var dataLen = (src.Length - HeaderBytes) & ~1L;
+        if (dataLen <= 0) return false;
+        src.Position = HeaderBytes;
+
+        using var writer = new Flora.Audio.Pcm16WavWriter(targetWavPath, sampleRate, append: true);
+        var buf = new byte[16384];
+        var remaining = dataLen;
+        while (remaining > 0)
+        {
+            var toRead = (int)Math.Min(buf.Length, remaining);
+            var n = src.Read(buf, 0, toRead);
+            if (n <= 0) break;
+            var even = n & ~1;
+            if (even > 0)
+            {
+                writer.WritePcm16Bytes(buf.AsSpan(0, even));
+                remaining -= even;
+            }
+            if (even < n) break;
+        }
+        return writer.DataBytes > 0;
     }
 
     private static int ReadFull(Stream s, byte[] buffer)

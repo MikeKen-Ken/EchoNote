@@ -29,14 +29,73 @@ public sealed record WeChatExport(IReadOnlyList<WeChatMessage> Rows, DateTime Mo
 {
     internal string Anchor { get; init; } = "";
     internal HashSet<string>? SelfAnchors { get; init; }
+    internal string ChatName { get; init; } = "";
+    internal string ChatId { get; init; } = "";
 }
 
 public sealed record WeChatCoverage(DateTime? ModifiedUtc, DateTime? Watermark,
     DateTime? First, DateTime? Last, int Undated)
 {
-    internal static DateTime? Parse(string text) =>
-        DateTime.TryParseExact(text, ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"],
+    private static readonly string[] DateFormats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"];
+
+    internal static DateTime? Parse(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        // Zero-allocation fast path for the exact three canonical formats ("yyyy-MM-dd[ HH:mm[:ss]]").
+        var len = text.Length;
+        if (len is 19 or 16 or 10 && text[4] == '-' && text[7] == '-')
+        {
+            if (TryParse4(text, 0, out var year)
+                && TryParse2(text, 5, out var month)
+                && TryParse2(text, 8, out var day)
+                && year >= 1 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month))
+            {
+                if (len == 10)
+                    return new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Unspecified);
+                if (text[10] == ' ' && text[13] == ':'
+                    && TryParse2(text, 11, out var hour)
+                    && TryParse2(text, 14, out var minute)
+                    && hour <= 23 && minute <= 59)
+                {
+                    if (len == 16)
+                        return new DateTime(year, month, day, hour, minute, 0, DateTimeKind.Unspecified);
+                    if (text[16] == ':' && TryParse2(text, 17, out var second) && second <= 59)
+                        return new DateTime(year, month, day, hour, minute, second, DateTimeKind.Unspecified);
+                }
+            }
+            return null;
+        }
+        return DateTime.TryParseExact(text, DateFormats,
             CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null;
+    }
+
+    private static bool TryParse2(string s, int offset, out int value)
+    {
+        uint d0 = (uint)(s[offset] - '0');
+        uint d1 = (uint)(s[offset + 1] - '0');
+        if (d0 <= 9 && d1 <= 9)
+        {
+            value = (int)(d0 * 10 + d1);
+            return true;
+        }
+        value = 0;
+        return false;
+    }
+
+    private static bool TryParse4(string s, int offset, out int value)
+    {
+        uint d0 = (uint)(s[offset] - '0');
+        uint d1 = (uint)(s[offset + 1] - '0');
+        uint d2 = (uint)(s[offset + 2] - '0');
+        uint d3 = (uint)(s[offset + 3] - '0');
+        if (d0 <= 9 && d1 <= 9 && d2 <= 9 && d3 <= 9)
+        {
+            value = (int)(d0 * 1000 + d1 * 100 + d2 * 10 + d3);
+            return true;
+        }
+        value = 0;
+        return false;
+    }
 
     public static WeChatCoverage Measure(IEnumerable<WeChatExport> exports, IEnumerable<WeChatMessage> messages)
     {
@@ -125,7 +184,7 @@ public static class WeChatSnapshot
                 SenderId = Field(item, "sender_username")
             });
         }
-        return new(rows, stamp, updated) { Anchor = Field(root, "echonote_anchor"), SelfAnchors = anchors };
+        return new(rows, stamp, updated) { Anchor = Field(root, "echonote_anchor"), SelfAnchors = anchors, ChatName = chat, ChatId = chatId };
     }
 
     // Keep large IDs as text, including those beyond the precision of a double.

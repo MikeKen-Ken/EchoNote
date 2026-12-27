@@ -92,7 +92,7 @@ public sealed class MeetingController
     private readonly object lifecycleGate = new();
     private readonly object postProcessGate = new();
     private readonly List<Task> postProcessTasks = [];
-    private readonly Queue<(string Id, string?[] Paths, List<TranscriptLine> Lines)> deferredRedos = new();
+    private readonly Queue<(string Id, string?[] Paths, List<TranscriptLine> Lines, double AudioOffset)> deferredRedos = new();
     private readonly object sessionCtsGate = new();
     private readonly Dictionary<string, CancellationTokenSource> sessionCts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> refineDelayCts = new(StringComparer.Ordinal);
@@ -179,6 +179,9 @@ public sealed class MeetingController
     /// Single-input mobile capture writes straight into the meeting folder, including on resume.
     public bool KeepLocalWav { get; init; }
     private bool isResumedSession;
+    private double takeAudioOffset;
+    private readonly HashSet<string> currentTakeLineIds = new(StringComparer.Ordinal);
+    private bool recordingErrorNotified;
     /// Per channel: the line a following piece may join, how it ended.
     private readonly string?[] lastThemId = new string?[2];
     // At most one unassigned introductory clause per input. No recording or library entry.
@@ -377,6 +380,8 @@ public sealed class MeetingController
                     timeOffsetSeconds = offsetSec;
                     priorDurationSeconds = priorSec;
                     isResumedSession = resuming;
+                    takeAudioOffset = resuming && !KeepLocalWav ? offsetSec : 0;
+                    currentTakeLineIds.Clear();
                     IsPaused = false;
                     pausedSinceUtc = null;
                     totalPausedDuration = TimeSpan.Zero;
@@ -393,9 +398,10 @@ public sealed class MeetingController
                     lastDraftAt = DateTime.MinValue;
                     partialEpoch++;
                 }
+                lock (recordingGate) recordingErrorNotified = false;
                 if (resuming) speakers?.Seed(store.Snapshot(s.Id, freezeLines: true) ?? s);
                 else speakers?.Reset();
-                if (!resuming && !KeepLocalWav) StartRecording(s.Id);
+                if (!KeepLocalWav) StartRecording(s.Id, resuming);
                 notes.Language = NotesLanguage;
                 notes.Begin(s.Id);
                 listen.Start(source);
@@ -456,8 +462,16 @@ public sealed class MeetingController
                             store.SetVoiceVector(id, v, vec);
                     }
                 }
+                bool wasResumedTake;
+                double audioOffset;
+                HashSet<string>? takeLineIdsSnapshot;
                 lock (gate)
                 {
+                    wasResumedTake = isResumedSession;
+                    audioOffset = takeAudioOffset;
+                    takeLineIdsSnapshot = wasResumedTake && !KeepLocalWav ? new HashSet<string>(currentTakeLineIds, StringComparer.Ordinal) : null;
+                    currentTakeLineIds.Clear();
+                    takeAudioOffset = 0;
                     SessionId = null;
                     Array.Clear(introPrint);
                     IsPaused = false;
@@ -486,6 +500,8 @@ public sealed class MeetingController
                     // Freeze the ended meeting before archival can overlap another start or
                     // a resume. Both the channel and the original wording belong to this take.
                     var endedLines = wantRedo ? store.Snapshot(id, freezeLines: true)?.Lines : null;
+                    if (endedLines != null && takeLineIdsSnapshot != null)
+                        endedLines = endedLines.Where(l => takeLineIdsSnapshot.Contains(l.Id)).ToList();
                     if (!keepAudio && !wantRedo)
                     {
                         if (!KeepLocalWav) foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
@@ -504,7 +520,7 @@ public sealed class MeetingController
                                     {
                                         try
                                         {
-                                            var archived = ArchiveAudio!(id, audio);
+                                            var archived = ArchiveTakeAudio(id, audio, wasResumedTake);
                                             if (!string.IsNullOrEmpty(archived))
                                             {
                                                 store.SetHasAudio(id, true);
@@ -516,7 +532,7 @@ public sealed class MeetingController
                                             Log.Debug($"audio: archive failed ({ex.GetType().Name})");
                                         }
                                     }
-                                    if (endedLines != null) RedoSpeakers(id, audio, endedLines);
+                                    if (endedLines != null) RedoSpeakers(id, audio, endedLines, audioOffset);
                                     else if (!KeepLocalWav) foreach (var p in audio) if (p != null) { try { File.Delete(p); } catch { } }
                                     FlushDeferredRedos();
                                 }
@@ -584,9 +600,39 @@ public sealed class MeetingController
         }
     }
 
+    private string? ArchiveTakeAudio(string id, string?[] audio, bool wasResumedTake)
+    {
+        if (wasResumedTake)
+        {
+            var folder = store.SessionFolder(id);
+            var existingWav = Path.Combine(folder, "audio.wav");
+            if (File.Exists(existingWav) && new FileInfo(existingWav).Length > 44)
+            {
+                var tempMix = Path.Combine(folder, $"audio.resume-mix-{Guid.NewGuid():N}.tmp.wav");
+                var tempCombined = Path.Combine(folder, $"audio.resume-all-{Guid.NewGuid():N}.tmp.wav");
+                try
+                {
+                    if (AudioArchive.MixWavsToMonoPcm16(audio, tempMix))
+                    {
+                        File.Copy(existingWav, tempCombined, overwrite: true);
+                        Pcm16WavWriter.TryRepairHeader(tempCombined);
+                        if (AudioArchive.AppendWavSamples(tempCombined, tempMix))
+                            return ArchiveAudio!(id, [tempCombined, null]);
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(tempMix)) File.Delete(tempMix); } catch { }
+                    try { if (File.Exists(tempCombined)) File.Delete(tempCombined); } catch { }
+                }
+            }
+        }
+        return ArchiveAudio!(id, audio);
+    }
+
     // MARK: The recording for the after-meeting check
 
-    private void StartRecording(string id)
+    private void StartRecording(string id, bool resuming = false)
     {
         var wantRedo = Redo != null && settings.RedoSpeakers && settings.SpeakerVoices;
         var wantKeep = settings.KeepAudio && ArchiveAudio != null;
@@ -594,10 +640,11 @@ public sealed class MeetingController
         try
         {
             Directory.CreateDirectory(Paths.Recordings);
+            var prefix = resuming ? $"{id}.take-{Guid.NewGuid().ToString("N")[..8]}" : id;
             lock (recordingGate)
                 for (var ch = 0; ch < 2; ch++)
                 {
-                    recordingPath[ch] = Path.Combine(Paths.Recordings, id + (ch == 0 ? ".wav" : "-mic.wav"));
+                    recordingPath[ch] = Path.Combine(Paths.Recordings, prefix + (ch == 0 ? ".wav" : "-mic.wav"));
                     recording[ch] = new Pcm16WavWriter(recordingPath[ch]!, Recognizer.SampleRate);
                 }
         }
@@ -615,11 +662,16 @@ public sealed class MeetingController
         {
             if (channel is < 0 or > 1 || recording[channel] is not { } writer) return;
             try { writer.Write(chunk); }
-            catch (IOException) when (KeepLocalWav)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
+                Log.Debug($"meeting: recording write failed ch={channel} ({ex.GetType().Name})");
                 recording[channel] = null;
-                try { writer.Dispose(); } catch (IOException) { }
-                error = Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。");
+                try { writer.Dispose(); } catch (Exception) { }
+                if (!recordingErrorNotified)
+                {
+                    recordingErrorNotified = true;
+                    error = Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。");
+                }
             }
         }
         if (error != null) Error?.Invoke(error);
@@ -637,15 +689,25 @@ public sealed class MeetingController
             {
                 if (recording[ch] is not { } writer)
                 {
-                    if (KeepLocalWav && recordingPath[ch] is { } partial && new FileInfo(partial) is { Exists: true, Length: > 44 })
-                        paths[ch] = partial;
+                    if (recordingPath[ch] is { } partial && File.Exists(partial) && new FileInfo(partial).Length > 44)
+                    {
+                        if (Pcm16WavWriter.TryRepairHeader(partial) && (KeepLocalWav || settings.KeepAudio))
+                            paths[ch] = partial;
+                        else if (!KeepLocalWav)
+                            try { File.Delete(partial); } catch { }
+                    }
                     continue;
                 }
                 var empty = writer.DataBytes == 0;
                 try { writer.Dispose(); }
-                catch (IOException) when (KeepLocalWav)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
                 {
-                    error = Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。");
+                    Log.Debug($"meeting: recording close failed ch={ch} ({ex.GetType().Name})");
+                    if (!recordingErrorNotified)
+                    {
+                        recordingErrorNotified = true;
+                        error = Flora.Localization.L.T("录音中断，请检查麦克风和存储空间。");
+                    }
                 }
                 recording[ch] = null;
                 if (empty) { try { File.Delete(recordingPath[ch]!); } catch { } }
@@ -659,23 +721,23 @@ public sealed class MeetingController
     {
         while (!IsListening)
         {
-            (string Id, string?[] Paths, List<TranscriptLine> Lines) next;
+            (string Id, string?[] Paths, List<TranscriptLine> Lines, double AudioOffset) next;
             lock (postProcessGate)
             {
                 if (deferredRedos.Count == 0) return;
                 next = deferredRedos.Dequeue();
             }
-            RedoSpeakers(next.Id, next.Paths, next.Lines);
+            RedoSpeakers(next.Id, next.Paths, next.Lines, next.AudioOffset);
         }
     }
 
     /// Who said what, checked again over the whole meeting, each channel against its own
     /// recording (so my words are never re-heard as the video's); then the recordings are deleted.
-    private void RedoSpeakers(string id, string?[] paths, List<TranscriptLine> endedLines)
+    private void RedoSpeakers(string id, string?[] paths, List<TranscriptLine> endedLines, double audioOffset = 0)
     {
         if (IsListening)
         {
-            lock (postProcessGate) deferredRedos.Enqueue((id, paths, endedLines));
+            lock (postProcessGate) deferredRedos.Enqueue((id, paths, endedLines, audioOffset));
             Log.Debug($"redo: deferred {id} until current meeting ends");
             return;
         }
@@ -683,7 +745,7 @@ public sealed class MeetingController
         {
             if (IsListening)
             {
-                lock (postProcessGate) deferredRedos.Enqueue((id, paths, endedLines));
+                lock (postProcessGate) deferredRedos.Enqueue((id, paths, endedLines, audioOffset));
                 return;
             }
             RedoGate.Wait();
@@ -701,12 +763,12 @@ public sealed class MeetingController
                 if (IsListening)
                 {
                     var remainingPaths = paths.Select((p, idx) => idx >= ch ? p : null).ToArray();
-                    lock (postProcessGate) deferredRedos.Enqueue((id, remainingPaths, endedLines));
+                    lock (postProcessGate) deferredRedos.Enqueue((id, remainingPaths, endedLines, audioOffset));
                     deferred = true;
                     Log.Debug($"redo: paused and released gate for {id} ch={ch} while a new meeting is heard");
                     break;
                 }
-                RedoSpeakers(id, path, endedLines.Where(l => l.ViaMicrophone == (ch == 1)).ToList());
+                RedoSpeakers(id, path, endedLines.Where(l => l.ViaMicrophone == (ch == 1)).ToList(), audioOffset);
             }
         }
         finally
@@ -778,7 +840,7 @@ public sealed class MeetingController
         return (relabelled, split);
     }
 
-    private void RedoSpeakers(string id, string path, List<TranscriptLine> lines)
+    private void RedoSpeakers(string id, string path, List<TranscriptLine> lines, double audioOffset)
     {
         var interrupted = false;
         try
@@ -801,13 +863,16 @@ public sealed class MeetingController
             }
             var originals = lines.ToDictionary(l => l.Id);
             MeetingRedo.Plan? plan;
+            Func<double, double, float[]> slice = audioOffset > 0
+                ? (from, to) => recording.Slice(from - audioOffset, to - audioOffset)
+                : recording.Slice;
             try
             {
-                plan = Redo(recording.Slice, lines, Step);
+                plan = Redo(slice, lines, Step);
             }
             catch (OperationCanceledException) when (interrupted)
             {
-                lock (postProcessGate) deferredRedos.Enqueue((id, [path], lines));
+                lock (postProcessGate) deferredRedos.Enqueue((id, [path], lines, audioOffset));
                 Log.Debug($"redo: yielded {id} cleanly without holding gate/file handle");
                 return;
             }
@@ -850,11 +915,7 @@ public sealed class MeetingController
             // The target may have changed since the line was heard.
             var lineId = l.Id;
             var target = TargetFor(l.SrcLang);
-            store.Mutate(id, s =>
-            {
-                if (s.Lines.FirstOrDefault(x => x.Id == lineId) is { } current)
-                    current.DstLang = target;
-            });
+            store.PatchLine(id, lineId, _ => new SessionStore.WalLinePatch(DstLang: target));
             TranslateLine(id, lineId);
         }
     }
@@ -1100,10 +1161,8 @@ public sealed class MeetingController
         bool joined = false;
         string? joinedBeforeDst = null;
         float[]? nextIntro = null;
-        var mutated = false;
-        store.Mutate(id, s =>
+        var mutated = store.MutateLiveLineWithWal(id, s =>
         {
-            mutated = true;
             var prev = prevId == null ? null : s.Lines.FirstOrDefault(l => l.Id == prevId);
             var continuation = prev is { ManualSpeaker: false, ManualText: false, Speaker: "them" } && !seg.NewSpeaker &&
                 prev.SrcLang == seg.Lang && (voice == null || prev.Voice == null || voice == prev.Voice);
@@ -1121,6 +1180,11 @@ public sealed class MeetingController
                 prev.Src = text;
                 prev.End = Math.Round(segEnd, 2);
                 prev.Fixes = LineFix.Merge(prev.Fixes, seg.Fixes);
+                return SessionStore.WalEntry.ForPatch(prev.Id, new SessionStore.WalLinePatch(
+                    Src: prev.Src,
+                    End: prev.End,
+                    Voice: prev.Voice,
+                    Fixes: prev.Fixes));
             }
             else
             {
@@ -1135,6 +1199,7 @@ public sealed class MeetingController
                 var at = s.Lines.Count;
                 while (at > 0 && s.Lines[at - 1].T > line.T) at--;
                 s.Lines.Insert(at, line);
+                return SessionStore.WalEntry.ForUpsert(line);
             }
         });
         if (!mutated) return;
@@ -1143,12 +1208,16 @@ public sealed class MeetingController
         var needsTranslation = settings.TranslationOn && !Languages.SameLanguage(seg.Lang, target);
         lock (gate)
         {
-            if (SessionId == id && !IsPaused)
+            if (SessionId == id)
             {
-                introPrint[ch] = nextIntro;
-                lastCut[ch] = seg.Cut;
-                lastEnd[ch] = segEnd;
-                if (!joined) lastThemId[ch] = lineId;
+                currentTakeLineIds.Add(lineId);
+                if (!IsPaused)
+                {
+                    introPrint[ch] = nextIntro;
+                    lastCut[ch] = seg.Cut;
+                    lastEnd[ch] = segEnd;
+                    if (!joined) lastThemId[ch] = lineId;
+                }
             }
             lastShownId = lineId;
             if (!needsTranslation)
@@ -1251,17 +1320,20 @@ public sealed class MeetingController
         try
         {
             if (await check(heard) is not { Count: > 0 } fixes) return;
-            var changed = false;
-            store.Mutate(sessionId, s =>
+            var changed = store.PatchLine(sessionId, lineId, line =>
             {
-                if (s.Lines.FirstOrDefault(l => l.Id == lineId) is not { ManualText: false } line) return;
+                if (line.ManualText) return null;
+                var nextSrc = line.Src;
+                var nextFixes = line.Fixes;
+                var modified = false;
                 foreach (var f in fixes)
                 {
-                    if (!line.Src.Contains(f.From)) continue;
-                    line.Src = line.Src.Replace(f.From, f.To);
-                    line.Fixes = LineFix.Merge(line.Fixes, [f]);
-                    changed = true;
+                    if (!nextSrc.Contains(f.From)) continue;
+                    nextSrc = nextSrc.Replace(f.From, f.To);
+                    nextFixes = LineFix.Merge(nextFixes, [f]);
+                    modified = true;
                 }
+                return modified ? new SessionStore.WalLinePatch(Src: nextSrc, Fixes: nextFixes) : null;
             });
             if (!changed) return;
             // Corrected words: the draft on screen says the old ones, the new translation must show.
@@ -1301,44 +1373,54 @@ public sealed class MeetingController
                     return;
 
                 var refinedFixes = LineFix.Kept(refined.Fixes, cleanRefined);
-                var changed = false;
                 var langChanged = false;
                 string? updatedSrc = null;
-
-                store.Mutate(sessionId, s =>
+                var changed = store.PatchLine(sessionId, lineId, line =>
                 {
-                    if (s.Lines.FirstOrDefault(l => l.Id == lineId) is not { ManualText: false } line) return;
+                    if (line.ManualText) return null;
                     string nextSrc;
+                    List<LineFix>? nextFixes;
+                    bool clearFixes = false;
                     if (string.Equals(line.Src.Trim(), cleanLocal, StringComparison.Ordinal))
                     {
                         nextSrc = cleanRefined;
-                        line.Fixes = refinedFixes;
+                        nextFixes = refinedFixes;
+                        clearFixes = refinedFixes == null;
                     }
                     else
                     {
                         var idx = line.Src.IndexOf(localSegmentText, StringComparison.Ordinal);
                         if (idx < 0) idx = line.Src.IndexOf(cleanLocal, StringComparison.Ordinal);
-                        if (idx < 0) return;
+                        if (idx < 0) return null;
                         var replaceLen = line.Src.IndexOf(localSegmentText, StringComparison.Ordinal) >= 0
                             ? localSegmentText.Length
                             : cleanLocal.Length;
                         nextSrc = string.Concat(line.Src.AsSpan(0, idx), cleanRefined, line.Src.AsSpan(idx + replaceLen));
-                        line.Fixes = LineFix.Merge(line.Fixes, refinedFixes);
+                        nextFixes = LineFix.Merge(line.Fixes, refinedFixes);
+                        clearFixes = nextFixes == null;
                     }
-                    if (string.Equals(line.Src, nextSrc, StringComparison.Ordinal)) return;
-                    line.Src = nextSrc;
+                    if (string.Equals(line.Src, nextSrc, StringComparison.Ordinal)) return null;
                     updatedSrc = nextSrc;
+                    string? nextSrcLang = null;
+                    string? nextDstLang = null;
+                    var effectiveSrcLang = line.SrcLang;
+                    var effectiveDstLang = line.DstLang;
                     if (!string.IsNullOrWhiteSpace(refined.Lang)
                         && !refined.Lang.Equals("auto", StringComparison.OrdinalIgnoreCase)
                         && !string.Equals(line.SrcLang, refined.Lang, StringComparison.OrdinalIgnoreCase))
                     {
-                        line.SrcLang = refined.Lang;
-                        line.DstLang = TargetFor(refined.Lang);
+                        nextSrcLang = effectiveSrcLang = refined.Lang;
+                        nextDstLang = effectiveDstLang = TargetFor(refined.Lang);
                         langChanged = true;
                     }
-                    if (Languages.SameLanguage(line.SrcLang, line.DstLang))
-                        line.Dst = null;
-                    changed = true;
+                    var clearDst = Languages.SameLanguage(effectiveSrcLang, effectiveDstLang);
+                    return new SessionStore.WalLinePatch(
+                        Src: nextSrc,
+                        ClearDst: clearDst,
+                        SrcLang: nextSrcLang,
+                        DstLang: nextDstLang,
+                        Fixes: nextFixes,
+                        ClearFixes: clearFixes);
                 });
 
                 if (!changed) return;
@@ -1446,13 +1528,10 @@ public sealed class MeetingController
                 var beforeWrite = store.TryGetLine(sessionId, lineId);
                 if (beforeWrite == null || beforeWrite.ManualText || beforeWrite.Src != src || beforeWrite.DstLang != dstLang)
                     return;
-                var updated = false;
-                store.Mutate(sessionId, s =>
+                var updated = store.PatchLine(sessionId, lineId, current =>
                 {
-                    var current = s.Lines.FirstOrDefault(l => l.Id == lineId);
-                    if (current == null || current.ManualText || current.Src != src || current.DstLang != dstLang) return;
-                    current.Dst = outText;
-                    updated = true;
+                    if (current.ManualText || current.Src != src || current.DstLang != dstLang) return null;
+                    return new SessionStore.WalLinePatch(Dst: outText);
                 });
                 if (!updated) return;
                 bool kept;
@@ -1476,11 +1555,7 @@ public sealed class MeetingController
     private void Relabel(int from, int into)
     {
         if (SessionId is not { } id) return;
-        store.Mutate(id, s =>
-        {
-            var keep = SpeakerLabels.ProtectedVoices(s);
-            if (!keep.Contains(from) && !keep.Contains(into)) SpeakerLabels.MergeVoice(s, from, into);
-        });
+        store.MergeVoiceWal(id, from, into, checkProtected: true);
         LineChanged?.Invoke("");
     }
 
@@ -1490,7 +1565,7 @@ public sealed class MeetingController
     {
         if (from == into) return;
         if (id == SessionId) speakers?.Merge(from, into);
-        store.Mutate(id, s => SpeakerLabels.MergeVoice(s, from, into));
+        store.MergeVoiceWal(id, from, into, checkProtected: false);
         Log.Debug($"speakers: voice {from} merged into {into} (same name)");
         LineChanged?.Invoke("");
     }
@@ -1506,7 +1581,8 @@ public sealed class MeetingController
             Id = Guid.NewGuid().ToString("N")[..12], T = Math.Round(t, 2),
             Speaker = "me", Src = src, SrcLang = srcLang, Dst = dst, DstLang = dstLang,
         };
-        store.Mutate(id, s => s.Lines.Add(line));
+        store.UpsertLine(id, line);
+        lock (gate) if (SessionId == id) currentTakeLineIds.Add(line.Id);
         endWatch?.Heard(DateTime.Now);
         LineChanged?.Invoke(line.Id);
     }

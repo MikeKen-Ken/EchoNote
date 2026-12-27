@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Flora.Speech;
 
 namespace Flora;
@@ -200,60 +202,188 @@ public sealed class MeetingVoices
     public static int[] AverageLink(IReadOnlyList<float[]> unitVectors, float minSim)
     {
         var n = unitVectors.Count;
-        var sum = unitVectors.Select(v => (float[])v.Clone()).ToArray();
-        var size = Enumerable.Repeat(1, n).ToArray();
-        var parent = Enumerable.Range(0, n).ToArray();
-        // Active groups still able to merge; a group whose closest is below minSim never will
-        // (average linkage is reducible: merging others can't bring them closer to it).
-        var active = new HashSet<int>(Enumerable.Range(0, n));
-        float Sim(int a, int b) => sum[a].Length != sum[b].Length ? float.NaN : Dot(sum[a], sum[b]) / (size[a] * (float)size[b]);
-        var chain = new List<int>();
-        while (active.Count > 1)
+        if (n == 0) return [];
+        if (n == 1) return [0];
+
+        var dim = unitVectors[0].Length;
+        var uniformDim = dim > 0;
+        if (uniformDim)
         {
-            if (chain.Count == 0) chain.Add(active.Min());
-            var top = chain[^1];
-            var prev = chain.Count > 1 ? chain[^2] : -1;
-            int nearest = -1;
-            var bestSim = float.NegativeInfinity;
-            foreach (var g in active)
+            for (var i = 1; i < n; i++)
             {
-                if (g == top) continue;
-                var s = Sim(top, g);
-                if (!float.IsFinite(s)) continue;
-                // Ties go to the one before it on the chain, else the lower number: no cycles.
-                if (s > bestSim || (s == bestSim && (g == prev || (nearest != prev && g < nearest))))
+                if (unitVectors[i].Length != dim)
                 {
-                    bestSim = s;
-                    nearest = g;
+                    uniformDim = false;
+                    break;
                 }
             }
-            if (nearest < 0)
+        }
+
+        var size = new int[n];
+        var parent = new int[n];
+        // Dense active group array with O(1) swap-remove and position lookup replaces HashSet traversal.
+        var active = new int[n];
+        var pos = new int[n];
+        for (var i = 0; i < n; i++)
+        {
+            size[i] = 1;
+            parent[i] = i;
+            active[i] = i;
+            pos[i] = i;
+        }
+        var activeCount = n;
+
+        void RemoveActive(int g)
+        {
+            var idx = pos[g];
+            var last = active[--activeCount];
+            active[idx] = last;
+            pos[last] = idx;
+        }
+
+        int MinActive()
+        {
+            var m = active[0];
+            for (var i = 1; i < activeCount; i++)
+                if (active[i] < m) m = active[i];
+            return m;
+        }
+
+        var chain = new List<int>(Math.Min(n, 64));
+
+        if (uniformDim)
+        {
+            // Flat contiguous buffer maximizes cache locality and enables zero-allocation SIMD Vector<float> dot products.
+            var flat = new float[n * dim];
+            for (var i = 0; i < n; i++)
+                unitVectors[i].CopyTo(flat, i * dim);
+
+            while (activeCount > 1)
             {
-                chain.RemoveAt(chain.Count - 1);
-                active.Remove(top);
-                continue;
-            }
-            if (nearest == prev)
-            {
-                chain.RemoveAt(chain.Count - 1);
-                chain.RemoveAt(chain.Count - 1);
-                if (bestSim < minSim)
+                if (chain.Count == 0) chain.Add(MinActive());
+                var top = chain[^1];
+                var prev = chain.Count > 1 ? chain[^2] : -1;
+                var topSpan = flat.AsSpan(top * dim, dim);
+                var topSize = (float)size[top];
+                int nearest = -1;
+                var bestSim = float.NegativeInfinity;
+
+                for (var idx = 0; idx < activeCount; idx++)
                 {
-                    // The closest pair left for both of them is too far apart: both are done.
-                    active.Remove(top);
-                    active.Remove(nearest);
+                    var g = active[idx];
+                    if (g == top) continue;
+                    var s = Dot(topSpan, flat.AsSpan(g * dim, dim)) / (topSize * size[g]);
+                    if (!float.IsFinite(s)) continue;
+                    // Ties go to the one before it on the chain, else the lower number: no cycles.
+                    if (s > bestSim || (s == bestSim && (g == prev || (nearest != prev && g < nearest))))
+                    {
+                        bestSim = s;
+                        nearest = g;
+                    }
+                }
+                if (nearest < 0)
+                {
+                    chain.RemoveAt(chain.Count - 1);
+                    RemoveActive(top);
                     continue;
                 }
-                for (var k = 0; k < sum[top].Length; k++) sum[nearest][k] += sum[top][k];
-                size[nearest] += size[top];
-                parent[top] = nearest;
-                active.Remove(top);
+                if (nearest == prev)
+                {
+                    chain.RemoveAt(chain.Count - 1);
+                    chain.RemoveAt(chain.Count - 1);
+                    if (bestSim < minSim)
+                    {
+                        // The closest pair left for both of them is too far apart: both are done.
+                        RemoveActive(top);
+                        RemoveActive(nearest);
+                        continue;
+                    }
+                    AddInPlace(flat.AsSpan(nearest * dim, dim), topSpan);
+                    size[nearest] += size[top];
+                    parent[top] = nearest;
+                    RemoveActive(top);
+                }
+                else chain.Add(nearest);
             }
-            else chain.Add(nearest);
         }
-        int Root(int i) { while (parent[i] != i) i = parent[i]; return i; }
+        else
+        {
+            var sum = new float[n][];
+            for (var i = 0; i < n; i++) sum[i] = (float[])unitVectors[i].Clone();
+
+            while (activeCount > 1)
+            {
+                if (chain.Count == 0) chain.Add(MinActive());
+                var top = chain[^1];
+                var prev = chain.Count > 1 ? chain[^2] : -1;
+                var sumTop = sum[top];
+                var topLen = sumTop.Length;
+                var topSize = (float)size[top];
+                int nearest = -1;
+                var bestSim = float.NegativeInfinity;
+
+                for (var idx = 0; idx < activeCount; idx++)
+                {
+                    var g = active[idx];
+                    if (g == top) continue;
+                    var sumG = sum[g];
+                    if (sumG.Length != topLen) continue;
+                    var s = Dot(sumTop, sumG) / (topSize * size[g]);
+                    if (!float.IsFinite(s)) continue;
+                    if (s > bestSim || (s == bestSim && (g == prev || (nearest != prev && g < nearest))))
+                    {
+                        bestSim = s;
+                        nearest = g;
+                    }
+                }
+                if (nearest < 0)
+                {
+                    chain.RemoveAt(chain.Count - 1);
+                    RemoveActive(top);
+                    continue;
+                }
+                if (nearest == prev)
+                {
+                    chain.RemoveAt(chain.Count - 1);
+                    chain.RemoveAt(chain.Count - 1);
+                    if (bestSim < minSim)
+                    {
+                        RemoveActive(top);
+                        RemoveActive(nearest);
+                        continue;
+                    }
+                    AddInPlace(sum[nearest], sumTop);
+                    size[nearest] += size[top];
+                    parent[top] = nearest;
+                    RemoveActive(top);
+                }
+                else chain.Add(nearest);
+            }
+        }
+
+        int Root(int i)
+        {
+            var r = i;
+            while (parent[r] != r) r = parent[r];
+            while (parent[i] != r)
+            {
+                var next = parent[i];
+                parent[i] = r;
+                i = next;
+            }
+            return r;
+        }
+
         var numbers = new Dictionary<int, int>();
-        return Enumerable.Range(0, n).Select(i => numbers.TryGetValue(Root(i), out var g) ? g : numbers[Root(i)] = numbers.Count).ToArray();
+        var result = new int[n];
+        for (var i = 0; i < n; i++)
+        {
+            var r = Root(i);
+            if (!numbers.TryGetValue(r, out var g))
+                numbers[r] = g = numbers.Count;
+            result[i] = g;
+        }
+        return result;
     }
 
     private static bool IsValidVector(float[]? v)
@@ -268,11 +398,53 @@ public sealed class MeetingVoices
         return double.IsFinite(sq) && sq > 1e-12;
     }
 
-    private static float Dot(float[] a, float[] b)
+    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
-        float d = 0;
-        for (var k = 0; k < a.Length; k++) d += a[k] * b[k];
+        var len = a.Length;
+        var k = 0;
+        float d = 0f;
+        if (Vector.IsHardwareAccelerated && len >= Vector<float>.Count)
+        {
+            var va = MemoryMarshal.Cast<float, Vector<float>>(a);
+            var vb = MemoryMarshal.Cast<float, Vector<float>>(b);
+            var vCount = va.Length;
+            var j = 0;
+            var acc0 = Vector<float>.Zero;
+            var acc1 = Vector<float>.Zero;
+            var acc2 = Vector<float>.Zero;
+            var acc3 = Vector<float>.Zero;
+            for (; j <= vCount - 4; j += 4)
+            {
+                acc0 += va[j] * vb[j];
+                acc1 += va[j + 1] * vb[j + 1];
+                acc2 += va[j + 2] * vb[j + 2];
+                acc3 += va[j + 3] * vb[j + 3];
+            }
+            acc0 += acc1;
+            acc2 += acc3;
+            acc0 += acc2;
+            for (; j < vCount; j++)
+                acc0 += va[j] * vb[j];
+            d = Vector.Sum(acc0);
+            k = vCount * Vector<float>.Count;
+        }
+        for (; k < len; k++) d += a[k] * b[k];
         return d;
+    }
+
+    private static void AddInPlace(Span<float> dst, ReadOnlySpan<float> src)
+    {
+        var len = dst.Length;
+        var k = 0;
+        if (Vector.IsHardwareAccelerated && len >= Vector<float>.Count)
+        {
+            var vd = MemoryMarshal.Cast<float, Vector<float>>(dst);
+            var vs = MemoryMarshal.Cast<float, Vector<float>>(src);
+            for (var j = 0; j < vd.Length; j++)
+                vd[j] += vs[j];
+            k = vd.Length * Vector<float>.Count;
+        }
+        for (; k < len; k++) dst[k] += src[k];
     }
 
     private static float[] Unit(float[] v)

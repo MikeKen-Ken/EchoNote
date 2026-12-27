@@ -265,7 +265,11 @@ public sealed class AppSettings
             var staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                System.IO.File.WriteAllText(staging, JsonSerializer.Serialize(this, Json.Options));
+                using (var fs = new FileStream(staging, FileMode.Create, FileAccess.Write, FileShare.None, 16384))
+                {
+                    JsonSerializer.Serialize(fs, this, Json.Options);
+                    fs.Flush(flushToDisk: true);
+                }
                 System.IO.File.Move(staging, path, overwrite: true);
                 return true;
             }

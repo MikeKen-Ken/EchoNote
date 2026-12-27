@@ -151,6 +151,7 @@ public sealed partial class SessionStore
                 throw new ArgumentException("Unknown meeting.", nameof(id));
             s.EndedAt = null;
             s.EditVersion++;
+            Interlocked.Increment(ref storeMutationVersion);
             LiveId = s.Id;
             dirty.Add(s.Id);
             resumed = s;
@@ -231,6 +232,7 @@ public sealed partial class SessionStore
                     if (lastEnd > s.EndedAt.Value) s.EndedAt = lastEnd;
                 }
                 s.EditVersion++;
+                Interlocked.Increment(ref storeMutationVersion);
                 dirty.Add(id);
             }
         }
@@ -422,10 +424,14 @@ public sealed partial class SessionStore
                 }
             }
 
-            // Persist the new merged session safely to disk BEFORE removing any absorbed fragments.
-            var json = System.Text.Json.JsonSerializer.Serialize(merged, Json.Options);
+            // Persist the new merged session safely to disk via UTF-8 FileStream + Flush(true) BEFORE removing absorbed fragments.
             var targetFile = Path.Combine(mergedFolder, "session.json");
-            File.WriteAllText(targetFile + ".tmp", json);
+            var tempFile = targetFile + ".tmp";
+            using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                System.Text.Json.JsonSerializer.Serialize(fs, merged, Json.Options);
+                fs.Flush(flushToDisk: true);
+            }
             var sourceIds = ordered.Select(s => s.Id).ToList();
             var liveSources = sources.Select(x => x.Live).ToList();
 
@@ -441,13 +447,15 @@ public sealed partial class SessionStore
                     || !ReferenceEquals(x.Live.VoiceVectors, x.VoiceVectors)))
                     throw new InvalidOperationException("Meeting changed during merge.");
                 if (liveSources.Any(s => s.TagsUnreadable)) throw new IOException("Meeting line tags unavailable for merge.");
-                SaveTags(mergedFolder, LineTags(merged));
+                SaveTagsDurable(mergedFolder, LineTags(merged));
+                List<string>? failedDeletes = null;
                 lock (coachIoGate)
                 {
                     MergeCoachHistoryLocked(liveSources, merged, mappedLines);
-                    File.Move(targetFile + ".tmp", targetFile, overwrite: true);
+                    File.Move(tempFile, targetFile, overwrite: true);
                     sessions.Add(merged);
                     sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
+                    lastSavedVersions[merged.Id] = merged.EditVersion;
                     committed = true;
 
                     foreach (var src in liveSources)
@@ -460,14 +468,28 @@ public sealed partial class SessionStore
                     {
                         sessions.RemoveAll(s => s.Id == oldId);
                         dirty.Remove(oldId);
+                        lastSavedVersions.Remove(oldId);
+                        walCounts.Remove(oldId);
+                        saveFailureCounts.Remove(oldId);
                         var oldFolder = Folder(oldId);
                         if (Directory.Exists(oldFolder))
                         {
                             try { Directory.Delete(oldFolder, true); }
-                            catch (Exception ex) { Log.Debug($"merge: cleanup failed for {oldId} ({ex.GetType().Name})"); }
+                            catch (Exception ex)
+                            {
+                                Log.Debug($"merge: cleanup failed for {oldId} ({ex.GetType().Name})");
+                                // Remove session/WAL manifests if only a media handle is locked, and record pending delete to prevent double resurrection on restart.
+                                try { var oldSession = Path.Combine(oldFolder, "session.json"); if (File.Exists(oldSession)) File.Delete(oldSession); } catch { }
+                                try { var oldWal = Path.Combine(oldFolder, WalFileName); if (File.Exists(oldWal)) File.Delete(oldWal); } catch { }
+                                (failedDeletes ??= []).Add(oldId);
+                            }
                         }
                     }
+                    if (failedDeletes != null)
+                        RecordPendingDeletesLocked(failedDeletes);
                 }
+
+                Interlocked.Increment(ref storeMutationVersion);
 
                 try
                 {
@@ -481,6 +503,12 @@ public sealed partial class SessionStore
                 {
                     Log.Debug($"merge: organization update failed ({ex.GetType().Name})");
                 }
+            }
+
+            foreach (var oldId in sourceIds)
+            {
+                try { SessionDeleted?.Invoke(oldId); }
+                catch (Exception ex) { Log.Debug($"merge: SessionDeleted listener failed ({ex.GetType().Name})"); }
             }
         }
         catch

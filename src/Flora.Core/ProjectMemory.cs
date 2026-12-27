@@ -65,13 +65,30 @@ public sealed class ProjectMemory(string profile)
         Mutate(note, null);
     }
 
+    private static readonly int[] LockBackoffMs = [10, 20, 30, 40, 50, 60, 70, 70, 75, 75];
+
+    private static FileStream AcquireLockWithRetry(string lockPath)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return File.Open(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) when (attempt < LockBackoffMs.Length)
+            {
+                Thread.Sleep(LockBackoffMs[attempt]);
+            }
+        }
+    }
+
     private ProjectNote? Mutate(ProjectNote? original, ProjectNote? next)
     {
         lock (Gate)
         {
             Directory.CreateDirectory(profile);
-            // Serialize read-compare-replace between processes sharing a profile.
-            using var lease = File.Open(file + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            // Serialize read-compare-replace between processes sharing a profile with bounded backoff retry.
+            using var lease = AcquireLockWithRetry(file + ".lock");
             var rows = Load().ToList();
             if (original != null)
             {
@@ -98,10 +115,14 @@ public sealed class ProjectMemory(string profile)
             var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(rows));
+                using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 16384))
+                {
+                    JsonSerializer.Serialize(fs, rows);
+                    fs.Flush(flushToDisk: true);
+                }
                 File.Move(temp, file, true);
             }
-            finally { File.Delete(temp); }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
         // A closing window must not prevent other consumers from revoking a stale context.
         foreach (Action subscriber in Changed?.GetInvocationList() ?? [])

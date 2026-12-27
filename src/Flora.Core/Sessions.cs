@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -123,12 +125,55 @@ public sealed class MeetingSnapshot
     }
 }
 
-public sealed class Session
+public sealed partial class Session
 {
     internal sealed class SessionTombstone
     {
         public volatile bool Deleted;
     }
+
+    internal sealed record CachedSummaryState(
+        long EditVersion,
+        long NotesVersion,
+        int LineCount,
+        MeetingNotes? NotesRef,
+        SessionStore.SessionSummary Summary);
+
+    internal sealed record CachedSearchState(
+        long EditVersion,
+        long NotesVersion,
+        int LineCount,
+        MeetingNotes? NotesRef,
+        Dictionary<string, string>? VoiceNamesRef,
+        Dictionary<string, VoiceGuess>? VoiceGuessesRef,
+        string DisplayTitle,
+        string LocalTimeText,
+        string? UserNotes,
+        string? NotesSummary,
+        string FormattedNotesBlob,
+        TranscriptLine[] LinesSnapshot,
+        ulong[]? BigramFilter);
+
+    internal readonly record struct CachedNoteEvidenceItem(
+        string Key,
+        EvidenceKind Kind,
+        string Text,
+        string? Owner,
+        string? Due,
+        double? T,
+        bool Done);
+
+    private sealed record CachedNoteEvidenceState(
+        long NotesVersion,
+        MeetingNotes? NotesRef,
+        CachedNoteEvidenceItem[] Items);
+
+    [GeneratedRegex(@"(?:发言人|Speaker)\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SpeakerTokenRegex();
+
+    private CachedSummaryState? cachedSummary;
+    private CachedSearchState? cachedSearch;
+    private CachedNoteEvidenceState? cachedNoteEvidence;
 
     private string title = "";
     private DateTime startedAt;
@@ -202,6 +247,557 @@ public sealed class Session
     }
 
     public static string DefaultTitle(DateTime date) => "会议 " + date.ToLocalTime().ToString("M月d日 HH:mm", CultureInfo.InvariantCulture);
+
+    internal void SeedSummaryCache(SessionStore.SessionSummary summary)
+    {
+        Volatile.Write(ref cachedSummary, new CachedSummaryState(EditVersion, NotesVersion, lines.Count, notes, summary));
+    }
+
+    internal SessionStore.SessionSummary GetOrBuildSummary()
+    {
+        var curEdit = EditVersion;
+        var curNotes = NotesVersion;
+        var curLines = lines.Count;
+        var curNotesRef = notes;
+        var cached = Volatile.Read(ref cachedSummary);
+        if (cached != null
+            && cached.EditVersion == curEdit
+            && cached.NotesVersion == curNotes
+            && cached.LineCount == curLines
+            && ReferenceEquals(cached.NotesRef, curNotesRef))
+        {
+            return endedAt == null ? cached.Summary with { Duration = Duration } : cached.Summary;
+        }
+
+        var summary = BuildSummary();
+        Volatile.Write(ref cachedSummary, new CachedSummaryState(curEdit, curNotes, curLines, curNotesRef, summary));
+        return summary;
+    }
+
+    private SessionStore.SessionSummary BuildSummary()
+    {
+        var preview = "";
+        Dictionary<int, string>? names = null;
+        string FormatPreview(string raw)
+        {
+            if (raw.Length == 0 || (voiceNames == null && voiceGuesses == null)) return raw;
+            if (raw.IndexOf("发言人", StringComparison.Ordinal) < 0 && raw.IndexOf("speaker", StringComparison.OrdinalIgnoreCase) < 0)
+                return raw;
+            names ??= FastSpeakerNames(this);
+            return FastFormatNameMode(raw, names);
+        }
+
+        if (!string.IsNullOrWhiteSpace(notes?.Summary))
+        {
+            preview = FormatPreview(notes.Summary.Trim());
+        }
+        else if (notes?.Topics is { Count: > 0 } topics)
+        {
+            for (var i = 0; i < topics.Count; i++)
+            {
+                var topic = topics[i];
+                if (!string.IsNullOrWhiteSpace(topic.Summary))
+                {
+                    preview = FormatPreview(topic.Summary.Trim());
+                    break;
+                }
+                if (!string.IsNullOrWhiteSpace(topic.Title))
+                {
+                    preview = FormatPreview(topic.Title.Trim());
+                    break;
+                }
+            }
+        }
+        if (preview.Length == 0)
+        {
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var src = lines[i].Src;
+                if (!string.IsNullOrWhiteSpace(src))
+                {
+                    preview = src.Trim();
+                    break;
+                }
+            }
+        }
+        return new SessionStore.SessionSummary(
+            Id,
+            title,
+            DisplayTitle,
+            renamed == true,
+            startedAt,
+            endedAt,
+            Duration,
+            lines.Count,
+            FastShownCount(lines),
+            hasAudio,
+            notes is { IsEmpty: false },
+            !string.IsNullOrWhiteSpace(userNotes),
+            preview,
+            EditVersion,
+            NotesVersion);
+    }
+
+    internal CachedSearchState GetOrBuildSearchState(bool buildBigramFilter = true)
+    {
+        var curEdit = EditVersion;
+        var curNotes = NotesVersion;
+        var curLines = lines.Count;
+        var curNotesRef = notes;
+        var curVoiceNames = voiceNames;
+        var curVoiceGuesses = voiceGuesses;
+        var cached = Volatile.Read(ref cachedSearch);
+        if (cached != null
+            && cached.EditVersion == curEdit
+            && cached.NotesVersion == curNotes
+            && cached.LineCount == curLines
+            && ReferenceEquals(cached.NotesRef, curNotesRef)
+            && ReferenceEquals(cached.VoiceNamesRef, curVoiceNames)
+            && ReferenceEquals(cached.VoiceGuessesRef, curVoiceGuesses)
+            && (!buildBigramFilter || cached.BigramFilter != null))
+        {
+            return cached;
+        }
+
+        var linesSnapshot = lines.Count == 0 ? [] : lines.ToArray();
+        var displayTitle = DisplayTitle;
+        var localTimeText = startedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var formattedNotesBlob = BuildFormattedNotesBlob(this);
+        var filter = buildBigramFilter ? BuildBigramFilter(displayTitle, linesSnapshot, formattedNotesBlob) : null;
+        var next = new CachedSearchState(
+            curEdit, curNotes, curLines, curNotesRef, curVoiceNames, curVoiceGuesses,
+            displayTitle, localTimeText, userNotes, curNotesRef?.Summary, formattedNotesBlob, linesSnapshot, filter);
+        Volatile.Write(ref cachedSearch, next);
+        return next;
+    }
+
+    internal void AdoptSearchCacheFrom(Session source)
+    {
+        var cached = Volatile.Read(ref source.cachedSearch);
+        if (cached != null
+            && cached.EditVersion == source.EditVersion
+            && cached.NotesVersion == source.NotesVersion
+            && cached.LineCount == source.lines.Count
+            && ReferenceEquals(cached.NotesRef, source.notes))
+        {
+            EditVersion = source.EditVersion;
+            NotesVersion = source.NotesVersion;
+            Volatile.Write(ref cachedSearch, cached);
+        }
+    }
+
+    internal CachedNoteEvidenceItem[] GetOrBuildNoteEvidenceItems()
+    {
+        var curNotesRef = notes;
+        if (curNotesRef == null) return [];
+        var curNotesVer = NotesVersion;
+        var cached = Volatile.Read(ref cachedNoteEvidence);
+        if (cached != null && cached.NotesVersion == curNotesVer && ReferenceEquals(cached.NotesRef, curNotesRef))
+            return cached.Items;
+
+        var list = new List<CachedNoteEvidenceItem>();
+        HashSet<string>? seen = null;
+        foreach (var section in curNotesRef.Parts())
+        {
+            var kind = TodoCenter.IsTodoSection(section) ? EvidenceKind.Task : EvidenceKind.Decision;
+            if (kind != EvidenceKind.Task && section.Key != "conclusions") continue;
+            var items = section.Items;
+            for (var j = 0; j < items.Count; j++)
+            {
+                var item = items[j];
+                if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                var t = item.T is >= 0 and <= 31536000 ? item.T : null;
+                var key = Evidence.Hash(Id, kind, t, item.Text);
+                seen ??= new HashSet<string>(StringComparer.Ordinal);
+                if (!seen.Add(key)) continue;
+                list.Add(new CachedNoteEvidenceItem(key, kind, item.Text, item.Owner, item.Due, t, item.Done == true));
+            }
+        }
+        var arr = list.Count == 0 ? [] : list.ToArray();
+        Volatile.Write(ref cachedNoteEvidence, new CachedNoteEvidenceState(curNotesVer, curNotesRef, arr));
+        return arr;
+    }
+
+    internal static bool FastSubstantive(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        int words = 0;
+        int cjk = 0;
+        bool inWord = false;
+        bool wordHasLetter = false;
+        var span = text.AsSpan();
+        for (var i = 0; i < span.Length; i++)
+        {
+            var c = span[i];
+            if (char.IsWhiteSpace(c))
+            {
+                if (inWord && wordHasLetter && ++words >= 3) return true;
+                inWord = false;
+                wordHasLetter = false;
+                continue;
+            }
+            inWord = true;
+            if (!wordHasLetter && char.IsLetter(c)) wordHasLetter = true;
+            if (c is >= '\u3040' and <= '\u30FF' or >= '\u4E00' and <= '\u9FFF' or >= '\uAC00' and <= '\uD7A3')
+            {
+                if (++cjk >= 4) return true;
+            }
+        }
+        if (inWord && wordHasLetter) words++;
+        return words >= 3;
+    }
+
+    /// Zero-allocation speaker count matching SpeakerLabels.ShownCount(lines).
+    internal static int FastShownCount(IReadOnlyList<TranscriptLine> lines)
+    {
+        if (lines.Count < SpeakerLabels.ShownAfter) return 0;
+        var counts = new Dictionary<int, int>();
+        var shown = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            if (l.Speaker != "them" || l.Voice is not { } v) continue;
+            counts.TryGetValue(v, out var c);
+            if (c >= SpeakerLabels.ShownAfter) continue;
+            if (!FastSubstantive(l.Src)) continue;
+            c++;
+            counts[v] = c;
+            if (c == SpeakerLabels.ShownAfter) shown++;
+        }
+        return shown;
+    }
+
+    /// Fast equivalent of SpeakerLabels.VoiceNumbers(lines, namedVoices) without string.Split allocations.
+    internal static Dictionary<int, int> FastVoiceNumbers(IReadOnlyList<TranscriptLine> lines, IReadOnlyDictionary<string, string>? namedVoices = null)
+    {
+        var counts = new Dictionary<int, int>();
+        var firstSeen = namedVoices != null ? new Dictionary<int, int>() : null;
+        var reached = new List<(int Voice, int Index)>();
+        var reachedSet = new HashSet<int>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            if (l.Speaker != "them" || l.Voice is not { } v) continue;
+            firstSeen?.TryAdd(v, i);
+            if (reachedSet.Contains(v)) continue;
+            if (!FastSubstantive(l.Src)) continue;
+            var c = counts.GetValueOrDefault(v) + 1;
+            counts[v] = c;
+            if (c == SpeakerLabels.ShownAfter)
+            {
+                reachedSet.Add(v);
+                reached.Add((v, i));
+            }
+        }
+        if (namedVoices != null && firstSeen != null)
+        {
+            foreach (var (v, idx) in firstSeen)
+            {
+                if (!reachedSet.Contains(v)
+                    && namedVoices.TryGetValue(v.ToString(CultureInfo.InvariantCulture), out var nm)
+                    && !string.IsNullOrWhiteSpace(nm))
+                {
+                    reachedSet.Add(v);
+                    reached.Add((v, idx));
+                }
+            }
+        }
+        if (reached.Count == 0) return [];
+        reached.Sort(static (a, b) => a.Index.CompareTo(b.Index));
+        var result = new Dictionary<int, int>(reached.Count);
+        for (var i = 0; i < reached.Count; i++)
+            result[reached[i].Voice] = i + 1;
+        return result;
+    }
+
+    /// Fast equivalent of SpeakerLabels.Names(Session) avoiding string.Split and repeated full line scans.
+    internal static Dictionary<int, string> FastSpeakerNames(Session s)
+    {
+        var outp = new Dictionary<int, string>();
+        if (s.VoiceNames == null && s.VoiceGuesses == null) return outp;
+
+        var numbers = FastVoiceNumbers(s.Lines, s.VoiceNames);
+        if (numbers.Count == 0) return outp;
+
+        Dictionary<int, int>? voiceLineCounts = null;
+        List<(int Number, string Name, int Lines)>? guessed = null;
+
+        foreach (var (v, n) in numbers)
+        {
+            var key = v.ToString(CultureInfo.InvariantCulture);
+            if (s.VoiceNames != null && s.VoiceNames.TryGetValue(key, out var mine))
+            {
+                if (mine.Length > 0) outp[n] = mine;
+            }
+            else if (s.VoiceGuesses != null && s.VoiceGuesses.TryGetValue(key, out var g))
+            {
+                if (voiceLineCounts == null)
+                {
+                    voiceLineCounts = new Dictionary<int, int>();
+                    var ls = s.Lines;
+                    for (var i = 0; i < ls.Count; i++)
+                    {
+                        var l = ls[i];
+                        if (l.Speaker == "them" && l.Voice is { } lv)
+                            voiceLineCounts[lv] = voiceLineCounts.GetValueOrDefault(lv) + 1;
+                    }
+                }
+                guessed ??= [];
+                guessed.Add((n, g.Name, voiceLineCounts.GetValueOrDefault(v)));
+            }
+        }
+
+        if (guessed != null)
+        {
+            guessed.Sort(static (a, b) =>
+            {
+                var cmp = b.Lines.CompareTo(a.Lines);
+                return cmp != 0 ? cmp : a.Number.CompareTo(b.Number);
+            });
+            foreach (var (n, name, _) in guessed)
+            {
+                var trimmed = name.Trim();
+                var duplicate = false;
+                foreach (var existing in outp.Values)
+                {
+                    if (string.Equals(existing.Trim(), trimmed, StringComparison.CurrentCultureIgnoreCase))
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) outp[n] = name;
+            }
+        }
+        return outp;
+    }
+
+    /// Formats speaker references under SpeakerDisplayMode.Name without dynamic Regex compilation.
+    internal static string FastFormatNameMode(string text, IReadOnlyDictionary<int, string> names)
+    {
+        if (string.IsNullOrEmpty(text) || names.Count == 0) return text;
+        if (text.IndexOf("发言人", StringComparison.Ordinal) < 0
+            && text.IndexOf("speaker", StringComparison.OrdinalIgnoreCase) < 0)
+            return text;
+
+        var matches = SpeakerTokenRegex().Matches(text);
+        if (matches.Count == 0) return text;
+
+        StringBuilder? sb = null;
+        var cursor = 0;
+        for (var i = 0; i < matches.Count; i++)
+        {
+            var m = matches[i];
+            if (m.Index < cursor) continue;
+            if (!int.TryParse(m.Groups[1].ValueSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out var num))
+                continue;
+            if (!names.TryGetValue(num, out var rawName) || string.IsNullOrWhiteSpace(rawName))
+                continue;
+            var mappedName = rawName.Trim();
+
+            var replaceStart = -1;
+            var replaceEnd = -1;
+
+            // Check compound form: "<name>\s*[（(]\s*(?:发言人|Speaker)\s*<num>\s*[）)]"
+            var after = m.Index + m.Length;
+            while (after < text.Length && char.IsWhiteSpace(text[after])) after++;
+            var before = m.Index - 1;
+            while (before >= 0 && char.IsWhiteSpace(text[before])) before--;
+
+            if (after < text.Length && (text[after] == '）' || text[after] == ')')
+                && before >= 0 && (text[before] == '（' || text[before] == '('))
+            {
+                var nameEnd = before;
+                while (nameEnd > 0 && char.IsWhiteSpace(text[nameEnd - 1])) nameEnd--;
+                var nameStart = nameEnd - mappedName.Length;
+                if (nameStart >= 0 && text.AsSpan(nameStart, mappedName.Length).Equals(mappedName.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                {
+                    var boundaryOk = true;
+                    if (IsAsciiWord(mappedName) && nameStart > 0 && IsAsciiWordChar(text[nameStart - 1]))
+                        boundaryOk = false;
+                    if (boundaryOk)
+                    {
+                        replaceStart = nameStart;
+                        replaceEnd = after + 1;
+                    }
+                }
+            }
+
+            if (replaceStart < 0)
+            {
+                // Plain numbered Chinese label: "发言人\s?\d+" (matches SpeakerLabels.BuildTextFormatter).
+                if (text.AsSpan(m.Index).StartsWith("发言人", StringComparison.Ordinal)
+                    && m.Groups[1].Index - (m.Index + 3) <= 1)
+                {
+                    replaceStart = m.Index;
+                    replaceEnd = m.Index + m.Length;
+                }
+            }
+
+            if (replaceStart < 0) continue;
+
+            sb ??= new StringBuilder(text.Length);
+            if (replaceStart >= cursor)
+            {
+                sb.Append(text, cursor, replaceStart - cursor);
+            }
+            else
+            {
+                // Compound match consumed characters already copied since previous match.
+                var rollback = cursor - replaceStart;
+                if (rollback <= sb.Length) sb.Length -= rollback;
+            }
+            sb.Append(mappedName);
+            cursor = replaceEnd;
+        }
+
+        if (sb == null) return text;
+        if (cursor < text.Length) sb.Append(text, cursor, text.Length - cursor);
+        return sb.ToString();
+    }
+
+    private static bool IsAsciiWord(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c >= 128 || !(char.IsLetterOrDigit(c) || c is ' ' or '-' or '_' or '.')) return false;
+        }
+        return s.Length > 0;
+    }
+
+    private static bool IsAsciiWordChar(char c) =>
+        (uint)(c - 'A') <= ('Z' - 'A') || (uint)(c - 'a') <= ('z' - 'a') || (uint)(c - '0') <= ('9' - '0') || c == '_';
+
+    internal static string BuildFormattedNotesBlob(Session s)
+    {
+        if (s.Notes is not { } written) return "";
+        Dictionary<int, string>? names = (s.VoiceNames != null || s.VoiceGuesses != null) ? FastSpeakerNames(s) : null;
+        var sb = new StringBuilder(512);
+
+        void AppendRaw(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (sb.Length > 0) sb.Append('\0');
+            sb.Append(text);
+        }
+
+        void AppendFormatted(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (sb.Length > 0) sb.Append('\0');
+            sb.Append(names is { Count: > 0 } ? FastFormatNameMode(text, names) : text);
+        }
+
+        AppendFormatted(written.Title);
+        AppendFormatted(written.Summary);
+
+        var topics = written.Topics;
+        for (var i = 0; i < topics.Count; i++)
+        {
+            var t = topics[i];
+            AppendFormatted(t.Title);
+            AppendFormatted(t.Summary);
+            for (var p = 0; p < t.Points.Count; p++) AppendFormatted(t.Points[p]);
+            if (t.Fishbone is { } f)
+            {
+                AppendFormatted(f.Question);
+                for (var b = 0; b < f.Branches.Count; b++)
+                {
+                    AppendFormatted(f.Branches[b].Label);
+                    AppendFormatted(f.Branches[b].Detail);
+                }
+            }
+        }
+
+        foreach (var part in written.Parts())
+        {
+            AppendRaw(part.Title);
+            var items = part.Items;
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                AppendFormatted(item.Text);
+                AppendFormatted(item.Owner);
+                AppendRaw(item.Due);
+            }
+        }
+
+        var terms = written.Terms;
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var term = terms[i];
+            AppendRaw(term.Name);
+            AppendFormatted(term.Note);
+            for (var h = 0; h < term.Heard.Count; h++) AppendRaw(term.Heard[h]);
+        }
+
+        return sb.ToString();
+    }
+
+    private const int BigramFilterWords = 64; // 4,096 bits = 512 bytes per session
+    private const int BigramFilterMask = (BigramFilterWords * 64) - 1;
+
+    private static int FoldBigramChar(char c) =>
+        c <= 0x7F
+            ? ((uint)(c - 'a') <= ('z' - 'a') ? c - 32 : c)
+            : (c is >= '\u2E80' and <= '\uD7AF' or >= '\uF900' and <= '\uFAFF' or >= '\uFF00' and <= '\uFFEF'
+                ? c
+                : char.ToUpperInvariant(c));
+
+    private static void AddTextBigrams(ulong[] filter, string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length < 2) return;
+        var span = text.AsSpan();
+        var prev = FoldBigramChar(span[0]);
+        var prevNull = span[0] == '\0';
+        for (var i = 1; i < span.Length; i++)
+        {
+            var c = span[i];
+            var curNull = c == '\0';
+            var cur = FoldBigramChar(c);
+            if (!prevNull && !curNull)
+            {
+                var h = ((prev * 31) ^ (cur * 131)) & BigramFilterMask;
+                filter[h >> 6] |= 1UL << (h & 63);
+            }
+            prev = cur;
+            prevNull = curNull;
+        }
+    }
+
+    private static ulong[] BuildBigramFilter(string displayTitle, TranscriptLine[] lines, string formattedNotesBlob)
+    {
+        var filter = new ulong[BigramFilterWords];
+        AddTextBigrams(filter, displayTitle);
+        AddTextBigrams(filter, formattedNotesBlob);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            AddTextBigrams(filter, lines[i].Src);
+            AddTextBigrams(filter, lines[i].Dst);
+        }
+        return filter;
+    }
+
+    internal static bool MayContainByBigram(ulong[]? filter, ReadOnlySpan<char> query)
+    {
+        if (filter == null || query.Length < 2) return true;
+        for (var i = 0; i < query.Length; i++)
+        {
+            var c = query[i];
+            if (char.IsSurrogate(c) || c is '\u0130' or '\u0131' or '\u017F' or '\u212A' or '\0')
+                return true;
+        }
+        var prev = FoldBigramChar(query[0]);
+        for (var i = 1; i < query.Length; i++)
+        {
+            var cur = FoldBigramChar(query[i]);
+            var h = ((prev * 31) ^ (cur * 131)) & BigramFilterMask;
+            if ((filter[h >> 6] & (1UL << (h & 63))) == 0) return false;
+            prev = cur;
+        }
+        return true;
+    }
 }
 
 /// Dates as Swift's `.iso8601` strategy writes and reads them: UTC, whole seconds, "Z".
@@ -311,18 +907,163 @@ public sealed partial class SessionStore
         long EditVersion,
         long NotesVersion);
 
+    public sealed record WalLinePatch(
+        string? Src = null,
+        string? Dst = null,
+        bool ClearDst = false,
+        string? SrcLang = null,
+        string? DstLang = null,
+        double? End = null,
+        int? Voice = null,
+        bool ClearVoice = false,
+        List<LineFix>? Fixes = null,
+        bool ClearFixes = false,
+        bool? Starred = null,
+        bool ClearStarred = false);
+
+    internal sealed class WalEntry
+    {
+        public string Op { get; set; } = "";
+        public string? LineId { get; set; }
+        public TranscriptLine? Line { get; set; }
+        public bool? ViaMicrophone { get; set; }
+        public bool? ManualSpeaker { get; set; }
+        public bool? ManualText { get; set; }
+        public DateTime? ManualSpeakerAt { get; set; }
+        public DateTime? ManualTextAt { get; set; }
+        public string? Src { get; set; }
+        public string? Dst { get; set; }
+        public bool? ClearDst { get; set; }
+        public string? SrcLang { get; set; }
+        public string? DstLang { get; set; }
+        public double? End { get; set; }
+        public int? Voice { get; set; }
+        public bool? ClearVoice { get; set; }
+        public List<LineFix>? Fixes { get; set; }
+        public bool? ClearFixes { get; set; }
+        public bool? Starred { get; set; }
+        public bool? ClearStarred { get; set; }
+        public DateTime? DeletedAtUtc { get; set; }
+        public int? FromVoice { get; set; }
+        public int? IntoVoice { get; set; }
+        public string? SessionId { get; set; }
+        public string? Title { get; set; }
+        public DateTime? StartedAt { get; set; }
+        public bool? AutomaticNotesDisabled { get; set; }
+
+        public static WalEntry ForMeta(Session s) => new()
+        {
+            Op = "meta",
+            SessionId = s.Id,
+            Title = s.Title,
+            StartedAt = s.StartedAt,
+            AutomaticNotesDisabled = s.AutomaticNotesDisabled ? true : null,
+        };
+
+        public static WalEntry ForUpsert(TranscriptLine line) => new()
+        {
+            Op = "upsert",
+            LineId = line.Id,
+            Line = line.ForNotes(),
+            ViaMicrophone = line.ViaMicrophone ? true : null,
+            ManualSpeaker = line.ManualSpeaker ? true : null,
+            ManualText = line.ManualText ? true : null,
+            ManualSpeakerAt = line.ManualSpeakerAt,
+            ManualTextAt = line.ManualTextAt,
+        };
+
+        public static WalEntry ForPatch(string lineId, WalLinePatch patch) => new()
+        {
+            Op = "patch",
+            LineId = lineId,
+            Src = patch.Src,
+            Dst = patch.Dst,
+            ClearDst = patch.ClearDst ? true : null,
+            SrcLang = patch.SrcLang,
+            DstLang = patch.DstLang,
+            End = patch.End,
+            Voice = patch.Voice,
+            ClearVoice = patch.ClearVoice ? true : null,
+            Fixes = patch.Fixes?.Select(f => new LineFix { From = f.From, To = f.To }).ToList(),
+            ClearFixes = patch.ClearFixes ? true : null,
+            Starred = patch.Starred,
+            ClearStarred = patch.ClearStarred ? true : null,
+        };
+
+        public static WalEntry ForDelete(string lineId, DateTime deletedAtUtc) => new()
+        {
+            Op = "delete",
+            LineId = lineId,
+            DeletedAtUtc = deletedAtUtc,
+        };
+
+        public static WalEntry ForVoiceMerge(int fromVoice, int intoVoice) => new()
+        {
+            Op = "voiceMerge",
+            FromVoice = fromVoice,
+            IntoVoice = intoVoice,
+        };
+    }
+
+    internal readonly record struct TodoSessionMeta(
+        string Id,
+        string DisplayTitle,
+        DateTime StartedAt,
+        MeetingNotes? Notes,
+        string? GroupId,
+        bool IsArchived,
+        long EditVersion,
+        Session.CachedNoteEvidenceItem[]? NoteEvidences = null);
+
+    private sealed class StoreIndexFile
+    {
+        public int Version { get; set; } = 1;
+        public List<StoreIndexEntry> Entries { get; set; } = [];
+    }
+
+    private sealed class StoreIndexEntry
+    {
+        public string Id { get; set; } = "";
+        public long FileLength { get; set; }
+        public long FileWriteTicksUtc { get; set; }
+        public string Title { get; set; } = "";
+        public string DisplayTitle { get; set; } = "";
+        public bool Renamed { get; set; }
+        public DateTime StartedAt { get; set; }
+        public DateTime? EndedAt { get; set; }
+        public int LineCount { get; set; }
+        public int SpeakerCount { get; set; }
+        public bool HasAudio { get; set; }
+        public bool HasNotes { get; set; }
+        public bool HasUserNotes { get; set; }
+        public string? Preview { get; set; }
+    }
+
+    private const string WalFileName = "lines.wal.jsonl";
+    private const string IndexFileName = "index.json";
+    private const string PendingDeletesFileName = ".pending-deletes.json";
+    private const int MaxSaveRetries = 5;
+
     private readonly object gate = new();
     private readonly Dictionary<string, Session> byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> lastSavedVersions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> walCounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> saveFailureCounts = new(StringComparer.Ordinal);
     private readonly IndexedSessionList sessions;
     private readonly string root;
     private readonly string fullRoot;
     private Timer? saveTimer;
     private readonly HashSet<string> dirty = [];
+    private long storeMutationVersion;
 
+    internal int WalCheckpointThreshold { get; set; } = 200;
+    internal long StoreMutationVersion => Volatile.Read(ref storeMutationVersion);
     public string? LiveId { get; private set; }
+    public string? LastSaveError { get; private set; }
+    public int ConsecutiveSaveFailures { get; private set; }
     public event Action? Changed;
     public event Action<string>? SessionDeleted;
+    public event Action<string, Exception>? SaveFailed;
 
     public SessionStore(string? rootFolder = null)
     {
@@ -373,44 +1114,60 @@ public sealed partial class SessionStore
         }
     }
 
-    private static SessionSummary ToSummaryLocked(Session s)
+    private static SessionSummary ToSummaryLocked(Session s) => s.GetOrBuildSummary();
+
+    /// Lightweight metadata snapshot for TodoCenter across meetings with a single lock acquisition
+    /// and zero VoiceNames/VoiceGuesses/Lines clones.
+    internal List<TodoSessionMeta> GetTodoMetadataSnapshots(bool includeArchived, bool includeNoteEvidence = false)
     {
-        var preview = "";
-        var names = s.Notes is { IsEmpty: false } ? SpeakerLabels.Names(s) : null;
-        if (!string.IsNullOrWhiteSpace(s.Notes?.Summary))
+        lock (gate)
         {
-            preview = SpeakerLabels.WithNames(s.Notes.Summary.Trim(), names!);
-        }
-        else if (s.Notes?.Topics is { Count: > 0 } topics)
-        {
-            var firstTopic = topics.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Summary) || !string.IsNullOrWhiteSpace(t.Title));
-            if (firstTopic != null)
+            var list = new List<TodoSessionMeta>(sessions.Count);
+            for (var i = 0; i < sessions.Count; i++)
             {
-                var topicText = !string.IsNullOrWhiteSpace(firstTopic.Summary) ? firstTopic.Summary! : firstTopic.Title!;
-                preview = SpeakerLabels.WithNames(topicText.Trim(), names!);
+                var s = sessions[i];
+                var orgEntry = organization.Sessions.GetValueOrDefault(s.Id);
+                var archived = orgEntry?.Archived ?? false;
+                if (!includeArchived && archived) continue;
+                var evidences = includeNoteEvidence ? s.GetOrBuildNoteEvidenceItems() : null;
+                list.Add(new TodoSessionMeta(s.Id, s.DisplayTitle, s.StartedAt, s.Notes, orgEntry?.GroupId, archived, s.EditVersion, evidences));
+            }
+            return list;
+        }
+    }
+
+    /// Finds specific transcript lines by ID across meetings without cloning full Sessions or computing SHA-256.
+    internal List<(TodoSessionMeta Meta, TranscriptLine Line)> FindLinesByIds(HashSet<string> lineIds)
+    {
+        var hits = new List<(TodoSessionMeta Meta, TranscriptLine Line)>();
+        if (lineIds.Count == 0) return hits;
+        var singleId = lineIds.Count == 1 ? lineIds.First() : null;
+        lock (gate)
+        {
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                var s = sessions[i];
+                var ls = s.Lines;
+                for (var j = 0; j < ls.Count; j++)
+                {
+                    var line = ls[j];
+                    var matched = singleId != null
+                        ? string.Equals(line.Id, singleId, StringComparison.Ordinal)
+                        : lineIds.Contains(line.Id);
+                    if (!matched) continue;
+                    var orgEntry = organization.Sessions.GetValueOrDefault(s.Id);
+                    var meta = new TodoSessionMeta(s.Id, s.DisplayTitle, s.StartedAt, s.Notes, orgEntry?.GroupId, orgEntry?.Archived ?? false, s.EditVersion);
+                    hits.Add((meta, line.ForNotes()));
+                }
             }
         }
-        if (preview.Length == 0)
-        {
-            var firstLine = s.Lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l.Src));
-            if (firstLine != null) preview = firstLine.Src.Trim();
-        }
-        return new SessionSummary(
-            s.Id,
-            s.Title,
-            s.DisplayTitle,
-            s.Renamed == true,
-            s.StartedAt,
-            s.EndedAt,
-            s.Duration,
-            s.Lines.Count,
-            SpeakerLabels.ShownCount(s.Lines),
-            s.HasAudio,
-            s.Notes is { IsEmpty: false },
-            !string.IsNullOrWhiteSpace(s.UserNotes),
-            preview,
-            s.EditVersion,
-            s.NotesVersion);
+        return hits;
+    }
+
+    /// Returns a cached thread-safe search view for `session` without cloning Lines or Dictionaries on cache hit.
+    internal Session.CachedSearchState GetSearchState(Session session)
+    {
+        lock (gate) return session.GetOrBuildSearchState(buildBigramFilter: true);
     }
 
     public bool HasSession(string id)
@@ -546,6 +1303,216 @@ public sealed partial class SessionStore
         lock (gate) return byId.TryGetValue(id, out var s) ? s.Lines.ToList() : [];
     }
 
+    /// Reads the lightweight summary index (`index.json`) directly from disk in O(summaries) without
+    /// loading transcript lines, returning null when absent or unreadable.
+    public static IReadOnlyList<SessionSummary>? TryReadIndex(string rootFolder)
+    {
+        if (string.IsNullOrWhiteSpace(rootFolder)) return null;
+        var indexPath = Path.Combine(rootFolder, IndexFileName);
+        if (!File.Exists(indexPath)) return null;
+        try
+        {
+            using var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, FileOptions.SequentialScan);
+            var idx = JsonSerializer.Deserialize<StoreIndexFile>(fs, Json.Options);
+            if (idx == null || idx.Version != 1 || idx.Entries == null) return null;
+            var result = new List<SessionSummary>(idx.Entries.Count);
+            foreach (var e in idx.Entries)
+            {
+                if (e == null || !MeetingAccess.Valid(e.Id)) continue;
+                var duration = (e.EndedAt ?? DateTime.UtcNow).ToUniversalTime() - e.StartedAt.ToUniversalTime();
+                result.Add(new SessionSummary(
+                    e.Id, e.Title, e.DisplayTitle, e.Renamed, e.StartedAt, e.EndedAt, duration,
+                    e.LineCount, e.SpeakerCount, e.HasAudio, e.HasNotes, e.HasUserNotes, e.Preview, 0, 1));
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Debug($"store: index read skipped ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
+    /// Persists the lightweight summary index (`index.json`) atomically with `Flush(true)`.
+    public void SaveIndex()
+    {
+        List<StoreIndexEntry> entries;
+        lock (gate)
+        {
+            entries = new List<StoreIndexEntry>(sessions.Count);
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                var s = sessions[i];
+                var summary = ToSummaryLocked(s);
+                long fileLen = 0;
+                long writeTicks = 0;
+                try
+                {
+                    var info = new FileInfo(Path.Combine(Folder(s.Id), "session.json"));
+                    if (info.Exists)
+                    {
+                        fileLen = info.Length;
+                        writeTicks = info.LastWriteTimeUtc.Ticks;
+                    }
+                }
+                catch { }
+                entries.Add(new StoreIndexEntry
+                {
+                    Id = summary.Id,
+                    FileLength = fileLen,
+                    FileWriteTicksUtc = writeTicks,
+                    Title = summary.Title,
+                    DisplayTitle = summary.DisplayTitle,
+                    Renamed = summary.Renamed,
+                    StartedAt = summary.StartedAt,
+                    EndedAt = summary.EndedAt,
+                    LineCount = summary.LineCount,
+                    SpeakerCount = summary.SpeakerCount,
+                    HasAudio = summary.HasAudio,
+                    HasNotes = summary.HasNotes,
+                    HasUserNotes = summary.HasUserNotes,
+                    Preview = summary.Preview,
+                });
+            }
+        }
+
+        try
+        {
+            if (!Directory.Exists(root)) return;
+            var indexPath = Path.Combine(root, IndexFileName);
+            var tmp = indexPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                {
+                    JsonSerializer.Serialize(fs, new StoreIndexFile { Version = 1, Entries = entries }, Json.Options);
+                    fs.Flush(flushToDisk: true);
+                }
+                File.Move(tmp, indexPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Debug($"store: index save failed ({ex.GetType().Name})");
+        }
+    }
+
+    private Dictionary<string, StoreIndexEntry>? ReadIndexMap()
+    {
+        var indexPath = Path.Combine(root, IndexFileName);
+        if (!File.Exists(indexPath)) return null;
+        try
+        {
+            using var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, FileOptions.SequentialScan);
+            var idx = JsonSerializer.Deserialize<StoreIndexFile>(fs, Json.Options);
+            if (idx == null || idx.Version != 1 || idx.Entries == null) return null;
+            var map = new Dictionary<string, StoreIndexEntry>(idx.Entries.Count, StringComparer.Ordinal);
+            foreach (var e in idx.Entries)
+                if (e != null && MeetingAccess.Valid(e.Id)) map[e.Id] = e;
+            return map;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Debug($"store: index unavailable ({ex.GetType().Name})");
+            return null;
+        }
+    }
+
+    private HashSet<string> LoadAndPrunePendingDeletes()
+    {
+        var path = Path.Combine(root, PendingDeletesFileName);
+        if (!File.Exists(path)) return [];
+        HashSet<string> pending;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096);
+            var list = JsonSerializer.Deserialize<List<string>>(fs, Json.Options);
+            pending = list == null
+                ? new HashSet<string>(StringComparer.Ordinal)
+                : new HashSet<string>(list.Where(MeetingAccess.Valid), StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return [];
+        }
+
+        if (pending.Count == 0)
+        {
+            try { File.Delete(path); } catch { }
+            return pending;
+        }
+
+        var remaining = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in pending)
+        {
+            try
+            {
+                var folder = Folder(id);
+                if (Directory.Exists(folder))
+                    Directory.Delete(folder, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                remaining.Add(id);
+            }
+        }
+
+        if (remaining.Count != pending.Count)
+            WritePendingDeletesFile(remaining);
+        return remaining;
+    }
+
+    private void RecordPendingDeletesLocked(IEnumerable<string> ids)
+    {
+        var path = Path.Combine(root, PendingDeletesFileName);
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (File.Exists(path))
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096);
+                if (JsonSerializer.Deserialize<List<string>>(fs, Json.Options) is { } existing)
+                    foreach (var id in existing) if (MeetingAccess.Valid(id)) set.Add(id);
+            }
+            catch { }
+        }
+        foreach (var id in ids)
+            if (MeetingAccess.Valid(id)) set.Add(id);
+        WritePendingDeletesFile(set);
+    }
+
+    private void WritePendingDeletesFile(HashSet<string> ids)
+    {
+        var path = Path.Combine(root, PendingDeletesFileName);
+        if (ids.Count == 0)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            return;
+        }
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
+            {
+                JsonSerializer.Serialize(fs, ids.ToList(), Json.Options);
+                fs.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Debug($"store: pending delete ledger update failed ({ex.GetType().Name})");
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+
     private void Load()
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -553,32 +1520,334 @@ public sealed partial class SessionStore
         Log.Debug($"store: {sessions.Count} meetings, {sessions.Sum(s => s.Lines.Count)} lines loaded in {watch.ElapsedMilliseconds} ms");
     }
 
-    private void LoadAll()
+    private static (Session Session, bool ReplayedWal)? LoadSessionFromDirectory(
+        string dir,
+        Dictionary<string, StoreIndexEntry>? indexMap,
+        HashSet<string> pendingDeletes)
     {
-        foreach (var dir in Directory.EnumerateDirectories(root))
+        var dirName = Path.GetFileName(dir);
+        if (dirName.Split(".pending-") is [var receipt, var nonce] &&
+            Guid.TryParseExact(receipt, "N", out _) && Guid.TryParseExact(nonce, "N", out _))
+            return null;
+        if (pendingDeletes.Count > 0 && pendingDeletes.Contains(dirName))
+            return null;
+
+        var file = Path.Combine(dir, "session.json");
+        var walFile = Path.Combine(dir, WalFileName);
+        var hasSession = File.Exists(file);
+        var hasWal = File.Exists(walFile);
+        if (!hasSession && !hasWal) return null;
+
+        Session? s = null;
+        long fileLen = 0;
+        long fileWriteTicks = 0;
+
+        if (hasSession)
         {
             try
             {
-                if (Path.GetFileName(dir).Split(".pending-") is [var receipt, var nonce] &&
-                    Guid.TryParseExact(receipt, "N", out _) && Guid.TryParseExact(nonce, "N", out _)) continue;
-                var file = Path.Combine(dir, "session.json");
-                if (!File.Exists(file)) continue;
-                var s = JsonSerializer.Deserialize<Session>(File.ReadAllText(file), Json.Options);
-                if (s == null || !MeetingAccess.Valid(s.Id)) continue;
-                s.EndedAt ??= s.Lines.Count > 0 ? s.StartedAt.AddSeconds(s.Lines[^1].T + 5) : s.StartedAt;
-                LoadTags(dir, s);
-                LoadDeletedLines(dir, s);
-                sessions.Add(s);
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
+                fileLen = fs.Length;
+                s = JsonSerializer.Deserialize<Session>(fs, Json.Options);
+                if (indexMap != null && !hasWal)
+                    fileWriteTicks = File.GetLastWriteTimeUtc(file).Ticks;
             }
             catch (Exception e)
             {
-                Log.Debug($"store: could not read {Path.GetFileName(dir)}: {e.GetType().Name}");
+                if (!hasWal)
+                {
+                    Log.Debug($"store: could not read {dirName}: {e.GetType().Name}");
+                    return null;
+                }
             }
+        }
+
+        if (s != null && !MeetingAccess.Valid(s.Id))
+            return null;
+
+        if (s != null)
+        {
+            LoadTagsFast(dir, s);
+            LoadDeletedLinesFast(dir, s);
+        }
+
+        var replayedWal = false;
+        if (hasWal)
+        {
+            replayedWal = ReplayWalFile(walFile, dirName, ref s);
+        }
+
+        if (s == null || !MeetingAccess.Valid(s.Id))
+            return null;
+
+        s.EndedAt ??= s.Lines.Count > 0 ? s.StartedAt.AddSeconds(s.Lines[^1].T + 5) : s.StartedAt;
+
+        if (!replayedWal && indexMap != null && indexMap.TryGetValue(s.Id, out var idx)
+            && idx.FileLength == fileLen
+            && idx.FileWriteTicksUtc == fileWriteTicks
+            && idx.LineCount == s.Lines.Count
+            && idx.EndedAt == s.EndedAt)
+        {
+            var seeded = new SessionSummary(
+                s.Id, idx.Title, idx.DisplayTitle, idx.Renamed, idx.StartedAt, idx.EndedAt,
+                s.Duration, idx.LineCount, idx.SpeakerCount, idx.HasAudio, idx.HasNotes, idx.HasUserNotes,
+                idx.Preview, s.EditVersion, s.NotesVersion);
+            s.SeedSummaryCache(seeded);
+        }
+
+        return (s, replayedWal);
+    }
+
+    private static void LoadTagsFast(string folder, Session session)
+    {
+        var file = Path.Combine(folder, "line-tags.json");
+        if (!File.Exists(file)) return;
+        try
+        {
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
+            var tags = JsonSerializer.Deserialize<LineTag[]>(fs, Json.Options);
+            if (tags == null || tags.Any(t => t == null || string.IsNullOrEmpty(t.Id))) throw new JsonException();
+            var index = new Dictionary<(string Id, double At), LineTag>(tags.Length);
+            for (var i = 0; i < tags.Length; i++)
+                index.Add((tags[i].Id, tags[i].At), tags[i]);
+            ApplyLineTags(session, index);
+            session.TagsUnreadable = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            session.TagsUnreadable = true;
+            Log.Debug($"store: line tags unavailable ({ex.GetType().Name})");
+        }
+    }
+
+    private static void LoadDeletedLinesFast(string folder, Session session)
+    {
+        var file = Path.Combine(folder, "deleted-lines.json");
+        if (!File.Exists(file)) return;
+        try
+        {
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, FileOptions.SequentialScan);
+            var deleted = JsonSerializer.Deserialize<Dictionary<string, DateTime>>(fs, PreciseTagJsonOptions);
+            if (deleted == null || deleted.Count == 0) return;
+            session.DeletedLines = new Dictionary<string, DateTime>(deleted, StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            Log.Debug($"store: deleted lines unavailable ({ex.GetType().Name})");
+        }
+    }
+
+    private static bool ReplayWalFile(string walPath, string fallbackSessionId, ref Session? session)
+    {
+        var applied = false;
+        try
+        {
+            using var fs = new FileStream(walPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16384, FileOptions.SequentialScan);
+            using var reader = new StreamReader(fs, Encoding.UTF8);
+            string? raw;
+            while ((raw = reader.ReadLine()) != null)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                WalEntry? entry;
+                try
+                {
+                    entry = JsonSerializer.Deserialize<WalEntry>(raw, PreciseTagJsonOptions);
+                }
+                catch (JsonException)
+                {
+                    // Power loss can leave a partial final WAL line; skip corrupt tail cleanly.
+                    Log.Debug($"store: skipping truncated WAL record in {fallbackSessionId}");
+                    continue;
+                }
+                if (entry == null || string.IsNullOrEmpty(entry.Op)) continue;
+
+                if (entry.Op == "meta")
+                {
+                    if (session == null && MeetingAccess.Valid(entry.SessionId ?? fallbackSessionId))
+                    {
+                        var sid = entry.SessionId ?? fallbackSessionId;
+                        var started = entry.StartedAt ?? DateTime.UtcNow;
+                        session = new Session
+                        {
+                            Id = sid,
+                            Title = string.IsNullOrEmpty(entry.Title) ? Session.DefaultTitle(started) : entry.Title,
+                            StartedAt = started,
+                            AutomaticNotesDisabled = entry.AutomaticNotesDisabled == true,
+                        };
+                        applied = true;
+                    }
+                    continue;
+                }
+
+                if (session == null)
+                {
+                    if (!MeetingAccess.Valid(fallbackSessionId)) continue;
+                    var started = DateTime.UtcNow;
+                    session = new Session
+                    {
+                        Id = fallbackSessionId,
+                        Title = Session.DefaultTitle(started),
+                        StartedAt = started,
+                    };
+                }
+
+                if (ApplyWalEntry(session, entry))
+                    applied = true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Debug($"store: WAL read failed for {fallbackSessionId} ({ex.GetType().Name})");
+        }
+        return applied;
+    }
+
+    private static bool ApplyWalEntry(Session s, WalEntry entry)
+    {
+        switch (entry.Op)
+        {
+            case "upsert":
+            {
+                var line = entry.Line;
+                if (line == null || string.IsNullOrEmpty(line.Id)) return false;
+                if (entry.ViaMicrophone.HasValue) line.ViaMicrophone = entry.ViaMicrophone.Value;
+                if (entry.ManualSpeaker.HasValue) line.ManualSpeaker = entry.ManualSpeaker.Value;
+                if (entry.ManualText.HasValue) line.ManualText = entry.ManualText.Value;
+                if (entry.ManualSpeakerAt.HasValue) line.ManualSpeakerAt = entry.ManualSpeakerAt;
+                if (entry.ManualTextAt.HasValue) line.ManualTextAt = entry.ManualTextAt;
+                UpsertLineInList(s.Lines, line);
+                s.DeletedLines?.Remove(line.Id);
+                s.EditVersion++;
+                return true;
+            }
+            case "patch":
+            {
+                if (string.IsNullOrEmpty(entry.LineId)) return false;
+                TranscriptLine? target = null;
+                for (var i = s.Lines.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(s.Lines[i].Id, entry.LineId, StringComparison.Ordinal))
+                    {
+                        target = s.Lines[i];
+                        break;
+                    }
+                }
+                if (target == null) return false;
+                if (entry.Src != null) target.Src = entry.Src;
+                if (entry.ClearDst == true) target.Dst = null;
+                else if (entry.Dst != null) target.Dst = entry.Dst;
+                if (entry.SrcLang != null) target.SrcLang = entry.SrcLang;
+                if (entry.DstLang != null) target.DstLang = entry.DstLang;
+                if (entry.End.HasValue) target.End = entry.End;
+                if (entry.ClearVoice == true) target.Voice = null;
+                else if (entry.Voice.HasValue) target.Voice = entry.Voice;
+                if (entry.ClearFixes == true) target.Fixes = null;
+                else if (entry.Fixes != null) target.Fixes = entry.Fixes;
+                if (entry.ClearStarred == true) target.Starred = null;
+                else if (entry.Starred.HasValue) target.Starred = entry.Starred;
+                if (entry.ViaMicrophone.HasValue) target.ViaMicrophone = entry.ViaMicrophone.Value;
+                if (entry.ManualSpeaker.HasValue) target.ManualSpeaker = entry.ManualSpeaker.Value;
+                if (entry.ManualText.HasValue) target.ManualText = entry.ManualText.Value;
+                if (entry.ManualSpeakerAt.HasValue) target.ManualSpeakerAt = entry.ManualSpeakerAt;
+                if (entry.ManualTextAt.HasValue) target.ManualTextAt = entry.ManualTextAt;
+                s.EditVersion++;
+                return true;
+            }
+            case "delete":
+            {
+                if (string.IsNullOrEmpty(entry.LineId)) return false;
+                s.Lines.RemoveAll(l => string.Equals(l.Id, entry.LineId, StringComparison.Ordinal));
+                (s.DeletedLines ??= new(StringComparer.Ordinal))[entry.LineId] = entry.DeletedAtUtc ?? DateTime.UtcNow;
+                s.EditVersion++;
+                return true;
+            }
+            case "voiceMerge":
+            {
+                if (entry.FromVoice is { } from && entry.IntoVoice is { } into && from != into)
+                {
+                    SpeakerLabels.MergeVoice(s, from, into);
+                    s.EditVersion++;
+                    return true;
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private static void UpsertLineInList(List<TranscriptLine> lines, TranscriptLine line)
+    {
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(lines[i].Id, line.Id, StringComparison.Ordinal))
+            {
+                lines[i] = line;
+                return;
+            }
+        }
+        var at = lines.Count;
+        while (at > 0 && lines[at - 1].T > line.T) at--;
+        lines.Insert(at, line);
+    }
+
+    private void LoadAll()
+    {
+        var pendingDeletes = LoadAndPrunePendingDeletes();
+        var indexMap = ReadIndexMap();
+        var dirs = Directory.GetDirectories(root);
+        var loaded = new ConcurrentBag<(Session Session, bool ReplayedWal)>();
+
+        if (dirs.Length >= 4)
+        {
+            var maxDop = Math.Clamp(Environment.ProcessorCount, 2, 16);
+            Parallel.ForEach(dirs, new ParallelOptions { MaxDegreeOfParallelism = maxDop }, dir =>
+            {
+                try
+                {
+                    if (LoadSessionFromDirectory(dir, indexMap, pendingDeletes) is { } item)
+                        loaded.Add(item);
+                }
+                catch (Exception e)
+                {
+                    Log.Debug($"store: could not read {Path.GetFileName(dir)}: {e.GetType().Name}");
+                }
+            });
+        }
+        else
+        {
+            for (var i = 0; i < dirs.Length; i++)
+            {
+                try
+                {
+                    if (LoadSessionFromDirectory(dirs[i], indexMap, pendingDeletes) is { } item)
+                        loaded.Add(item);
+                }
+                catch (Exception e)
+                {
+                    Log.Debug($"store: could not read {Path.GetFileName(dirs[i])}: {e.GetType().Name}");
+                }
+            }
+        }
+
+        List<string>? walIdsToCompact = null;
+        foreach (var (s, replayedWal) in loaded)
+        {
+            sessions.Add(s);
+            if (replayedWal)
+                (walIdsToCompact ??= []).Add(s.Id);
         }
         sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
         byId.Clear();
         for (var i = sessions.Count - 1; i >= 0; i--)
             byId[sessions[i].Id] = sessions[i];
+
+        // Compact recovered WAL journals into session.json so crash recovery self-heals immediately.
+        if (walIdsToCompact != null)
+        {
+            foreach (var id in walIdsToCompact)
+                SaveNow(id);
+        }
     }
 
     public Session Begin() => Begin(automaticNotes: true);
@@ -600,6 +1869,7 @@ public sealed partial class SessionStore
             while (byId.ContainsKey(s.Id)) s.Id += "b";
             sessions.Insert(0, s);
             LiveId = s.Id;
+            Interlocked.Increment(ref storeMutationVersion);
         }
         Directory.CreateDirectory(Folder(s.Id));
         Changed?.Invoke();
@@ -622,6 +1892,7 @@ public sealed partial class SessionStore
             var now = DateTime.UtcNow;
             s.EndedAt = at is { } a ? new DateTime(Math.Min(now.Ticks, Math.Max(s.StartedAt.Ticks, a.ToUniversalTime().Ticks)), DateTimeKind.Utc) : now;
             s.EditVersion++;
+            Interlocked.Increment(ref storeMutationVersion);
             if (!keepRecording && !s.HasAudio && s.Lines.Count == 0 && string.IsNullOrWhiteSpace(s.UserNotes) && s.Snapshots is not { Count: > 0 } && !HasCoachHistory(s.Id) &&
                 !Directory.Exists(Path.Combine(Folder(s.Id), "pocket-media")))
             {
@@ -632,6 +1903,8 @@ public sealed partial class SessionStore
                 sessions.Remove(s);
                 dirty.Remove(s.Id);
                 lastSavedVersions.Remove(s.Id);
+                walCounts.Remove(s.Id);
+                saveFailureCounts.Remove(s.Id);
                 lock (coachIoGate)
                 {
                     coachLogs.Remove(s.Id);
@@ -659,10 +1932,181 @@ public sealed partial class SessionStore
             if (!byId.TryGetValue(id, out var s)) return;
             change(s);
             s.EditVersion++;
+            Interlocked.Increment(ref storeMutationVersion);
             dirty.Add(id);
         }
         ScheduleSave();
         Changed?.Invoke();
+    }
+
+    /// Appends or replaces a single transcript line via the durable Upsert/Patch WAL (`lines.wal.jsonl`)
+    /// without rewriting the entire `session.json`, checkpointing automatically at `WalCheckpointThreshold`.
+    public bool UpsertLine(string id, TranscriptLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(line.Id)) return false;
+        return MutateLiveLineWithWal(id, s =>
+        {
+            UpsertLineInList(s.Lines, line);
+            s.DeletedLines?.Remove(line.Id);
+            return WalEntry.ForUpsert(line);
+        });
+    }
+
+    /// Applies an incremental patch to an existing transcript line via `lines.wal.jsonl` + `Flush(true)`.
+    public bool PatchLine(string id, string lineId, Func<TranscriptLine, WalLinePatch?> buildPatch)
+    {
+        ArgumentNullException.ThrowIfNull(buildPatch);
+        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(lineId)) return false;
+        return MutateLiveLineWithWal(id, s =>
+        {
+            TranscriptLine? line = null;
+            for (var i = s.Lines.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(s.Lines[i].Id, lineId, StringComparison.Ordinal))
+                {
+                    line = s.Lines[i];
+                    break;
+                }
+            }
+            if (line == null) return null;
+            var patch = buildPatch(line);
+            if (patch == null) return null;
+            if (patch.Src != null) line.Src = patch.Src;
+            if (patch.ClearDst) line.Dst = null;
+            else if (patch.Dst != null) line.Dst = patch.Dst;
+            if (patch.SrcLang != null) line.SrcLang = patch.SrcLang;
+            if (patch.DstLang != null) line.DstLang = patch.DstLang;
+            if (patch.End.HasValue) line.End = patch.End;
+            if (patch.ClearVoice) line.Voice = null;
+            else if (patch.Voice.HasValue) line.Voice = patch.Voice;
+            if (patch.ClearFixes) line.Fixes = null;
+            else if (patch.Fixes != null) line.Fixes = patch.Fixes;
+            if (patch.ClearStarred) line.Starred = null;
+            else if (patch.Starred.HasValue) line.Starred = patch.Starred;
+            return WalEntry.ForPatch(lineId, patch);
+        });
+    }
+
+    /// Removes a single transcript line via `lines.wal.jsonl` delete op + `Flush(true)`.
+    public bool DeleteLineWal(string id, string lineId)
+    {
+        if (string.IsNullOrEmpty(id) || string.IsNullOrWhiteSpace(lineId)) return false;
+        return MutateLiveLineWithWal(id, s =>
+        {
+            var removed = s.Lines.RemoveAll(l => string.Equals(l.Id, lineId, StringComparison.Ordinal)) > 0;
+            if (!removed) return null;
+            var deletedAt = DateTime.UtcNow;
+            (s.DeletedLines ??= new(StringComparer.Ordinal))[lineId] = deletedAt;
+            return WalEntry.ForDelete(lineId, deletedAt);
+        });
+    }
+
+    /// Merges speaker voice `from` into `into` and logs a `voiceMerge` WAL record + `Flush(true)`.
+    public bool MergeVoiceWal(string id, int from, int into, bool checkProtected = false)
+    {
+        if (string.IsNullOrEmpty(id) || from == into) return false;
+        return MutateLiveLineWithWal(id, s =>
+        {
+            if (checkProtected)
+            {
+                var keep = SpeakerLabels.ProtectedVoices(s);
+                if (keep.Contains(from) || keep.Contains(into)) return null;
+            }
+            SpeakerLabels.MergeVoice(s, from, into);
+            return WalEntry.ForVoiceMerge(from, into);
+        });
+    }
+
+    /// Atomically compacts any pending WAL entries for `id` back into `session.json` and removes `lines.wal.jsonl`.
+    public void CheckpointWal(string id) => SaveNow(id);
+
+    internal bool MutateLiveLineWithWal(string id, Func<Session, WalEntry?> change)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        Exception? walError = null;
+        var changed = false;
+        lock (saveGate)
+        {
+            WalEntry? entry;
+            WalEntry? metaEntry = null;
+            string folder;
+            var needCheckpoint = false;
+            lock (gate)
+            {
+                if (!byId.TryGetValue(id, out var s)) return false;
+                entry = change(s);
+                if (entry == null) return false;
+                s.EditVersion++;
+                Interlocked.Increment(ref storeMutationVersion);
+                folder = Folder(id);
+                var count = walCounts.GetValueOrDefault(id) + 1;
+                walCounts[id] = count;
+                needCheckpoint = count >= Math.Max(1, WalCheckpointThreshold);
+                if (!File.Exists(Path.Combine(folder, "session.json")) && !File.Exists(Path.Combine(folder, WalFileName)))
+                    metaEntry = WalEntry.ForMeta(s);
+                changed = true;
+            }
+
+            if (needCheckpoint)
+            {
+                SaveSnapshotLocked(id);
+            }
+            else
+            {
+                try
+                {
+                    AppendWalRecordsLocked(folder, metaEntry, entry);
+                    lock (gate)
+                    {
+                        saveFailureCounts.Remove(id);
+                        ConsecutiveSaveFailures = 0;
+                        LastSaveError = null;
+                    }
+                }
+                catch (Exception e)
+                {
+                    walError = e;
+                    Log.Debug($"store: WAL append failed ({e.GetType().Name})");
+                    var retryDelayMs = -1;
+                    lock (gate)
+                    {
+                        if (byId.ContainsKey(id))
+                        {
+                            dirty.Add(id);
+                            var failures = saveFailureCounts.GetValueOrDefault(id) + 1;
+                            saveFailureCounts[id] = failures;
+                            ConsecutiveSaveFailures = failures;
+                            LastSaveError = e.Message;
+                            if (!IsDiskFull(e) && failures < MaxSaveRetries)
+                                retryDelayMs = Math.Min(30_000, 2000 * (1 << (failures - 1)));
+                        }
+                    }
+                    if (retryDelayMs > 0) ScheduleSave(retryDelayMs);
+                }
+            }
+        }
+        if (walError != null)
+        {
+            try { SaveFailed?.Invoke(id, walError); } catch { }
+        }
+        if (changed) Changed?.Invoke();
+        return changed;
+    }
+
+    private static void AppendWalRecordsLocked(string folder, WalEntry? metaEntry, WalEntry entry)
+    {
+        Directory.CreateDirectory(folder);
+        var walPath = Path.Combine(folder, WalFileName);
+        using var fs = new FileStream(walPath, FileMode.Append, FileAccess.Write, FileShare.Read, 4096);
+        if (metaEntry != null)
+        {
+            JsonSerializer.Serialize(fs, metaEntry, PreciseTagJsonOptions);
+            fs.WriteByte((byte)'\n');
+        }
+        JsonSerializer.Serialize(fs, entry, PreciseTagJsonOptions);
+        fs.WriteByte((byte)'\n');
+        fs.Flush(flushToDisk: true);
     }
 
     public void SetNotes(string id, MeetingNotes notes) => Mutate(id, s => s.Notes = notes);
@@ -749,7 +2193,11 @@ public sealed partial class SessionStore
             Directory.CreateDirectory(dir);
             var dest = MeetingSnapshot.TryResolvePath(folder, fileName);
             if (dest == null) return null;
-            File.WriteAllBytes(dest, imageBytes);
+            using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                fs.Write(imageBytes);
+                fs.Flush(flushToDisk: true);
+            }
         }
 
         var entry = new MeetingSnapshot
@@ -933,6 +2381,7 @@ public sealed partial class SessionStore
                 line.ManualText = true;
                 line.ManualTextAt = DateTime.UtcNow;
                 s!.EditVersion++;
+                Interlocked.Increment(ref storeMutationVersion);
                 dirty.Add(id);
             }
         }
@@ -955,6 +2404,7 @@ public sealed partial class SessionStore
             {
                 (s.DeletedLines ??= new(StringComparer.Ordinal))[lineId] = DateTime.UtcNow;
                 s.EditVersion++;
+                Interlocked.Increment(ref storeMutationVersion);
                 dirty.Add(id);
             }
         }
@@ -1105,7 +2555,7 @@ public sealed partial class SessionStore
     {
         lock (gate)
         {
-            return new Session
+            var copy = new Session
             {
                 Id = s.Id, Title = s.Title, StartedAt = s.StartedAt, EndedAt = s.EndedAt,
                 Lines = s.Lines.ToList(),
@@ -1116,6 +2566,8 @@ public sealed partial class SessionStore
                 AutomaticNotesDisabled = s.AutomaticNotesDisabled,
                 UserNotes = s.UserNotes,
             };
+            copy.AdoptSearchCacheFrom(s);
+            return copy;
         }
     }
 
@@ -1141,6 +2593,9 @@ public sealed partial class SessionStore
                 sessions.RemoveAll(s => s.Id == id);
                 dirty.Remove(id);
                 lastSavedVersions.Remove(id);
+                walCounts.Remove(id);
+                saveFailureCounts.Remove(id);
+                Interlocked.Increment(ref storeMutationVersion);
                 removed = true;
                 RemoveOrganization(id);
             }
@@ -1188,12 +2643,7 @@ public sealed partial class SessionStore
         copy.DeletedLines = session.DeletedLines == null || session.DeletedLines.Count == 0
             ? null
             : new Dictionary<string, DateTime>(session.DeletedLines, StringComparer.Ordinal);
-        var beforeSnaps = copy.Snapshots;
-        var beforeSnapCount = beforeSnaps?.Count ?? 0;
         MeetingSnapshot.Sanitize(copy);
-        var sanitizedChanged = !ReferenceEquals(beforeSnaps, copy.Snapshots)
-            || (copy.Snapshots?.Count ?? 0) != beforeSnapCount;
-        var sanitizedJson = sanitizedChanged ? JsonSerializer.Serialize(copy, Json.Options) : json;
         lock (saveGate)
         lock (gate)
         {
@@ -1202,14 +2652,23 @@ public sealed partial class SessionStore
             var prior = byId.GetValueOrDefault(copy.Id);
             // Deletion can occur while a remote download or conflict merge is in flight.
             if (prior?.VoiceVectors is { Count: 0 })
-            {
                 copy.VoiceVectors = new();
-                sanitizedJson = JsonSerializer.Serialize(copy, Json.Options);
-            }
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, "session.json");
-            File.WriteAllText(file + ".tmp", sanitizedJson);
-            File.Move(file + ".tmp", file, true);
+            var tmp = file + ".tmp";
+            try
+            {
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                {
+                    JsonSerializer.Serialize(fs, copy, Json.Options);
+                    fs.Flush(flushToDisk: true);
+                }
+                File.Move(tmp, file, true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
             if (prior != null)
             {
                 copy.EditVersion = Math.Max(copy.EditVersion, prior.EditVersion) + 1;
@@ -1226,14 +2685,17 @@ public sealed partial class SessionStore
                         l.ViaMicrophone = true;
                 }
             }
-            SaveTags(folder, LineTags(copy));
-            SaveDeletedLines(folder, copy.DeletedLines);
+            SaveTagsDurable(folder, LineTags(copy));
+            SaveDeletedLinesDurable(folder, copy.DeletedLines);
+            TryDeleteWalFile(folder);
+            walCounts.Remove(copy.Id);
             copy.TagsUnreadable = false;
             lastSavedVersions[copy.Id] = copy.EditVersion;
             sessions.RemoveAll(s => s.Id == copy.Id);
             sessions.Add(copy);
             sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
             dirty.Remove(copy.Id);
+            Interlocked.Increment(ref storeMutationVersion);
         }
         Changed?.Invoke();
         return true;
@@ -1261,6 +2723,9 @@ public sealed partial class SessionStore
             sessions.RemoveAll(s => s.Id == id);
             dirty.Remove(id);
             lastSavedVersions.Remove(id);
+            walCounts.Remove(id);
+            saveFailureCounts.Remove(id);
+            Interlocked.Increment(ref storeMutationVersion);
             RemoveOrganization(id);
             removed = true;
         }
@@ -1272,12 +2737,12 @@ public sealed partial class SessionStore
         return removed;
     }
 
-    private void ScheduleSave()
+    private void ScheduleSave(int delayMs = 2000)
     {
         lock (gate)
         {
             saveTimer ??= new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
-            saveTimer.Change(2000, Timeout.Infinite);
+            saveTimer.Change(delayMs, Timeout.Infinite);
         }
     }
 
@@ -1297,7 +2762,75 @@ public sealed partial class SessionStore
 
     public void SaveNow(string id)
     {
-        lock (saveGate) SaveSnapshot(id);
+        Exception? saveError;
+        lock (saveGate) saveError = SaveSnapshotLocked(id);
+        if (saveError != null)
+        {
+            try { SaveFailed?.Invoke(id, saveError); } catch { }
+        }
+    }
+
+    private static void SaveTagsDurable(string folder, List<LineTag> tags)
+    {
+        var file = Path.Combine(folder, "line-tags.json");
+        if (tags.Count == 0 && !File.Exists(file)) return;
+        var tmp = file + ".tmp";
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 16384))
+            {
+                JsonSerializer.Serialize(fs, tags, Json.Options);
+                fs.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, file, true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+
+    private static void SaveDeletedLinesDurable(string folder, Dictionary<string, DateTime>? deleted)
+    {
+        var file = Path.Combine(folder, "deleted-lines.json");
+        if (deleted == null || deleted.Count == 0)
+        {
+            if (File.Exists(file))
+                try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            return;
+        }
+        var tmp = file + ".tmp";
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 8192))
+            {
+                JsonSerializer.Serialize(fs, deleted, PreciseTagJsonOptions);
+                fs.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, file, true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+
+    private static void TryDeleteWalFile(string folder)
+    {
+        var wal = Path.Combine(folder, WalFileName);
+        if (!File.Exists(wal)) return;
+        try { File.Delete(wal); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    internal static bool IsDiskFull(Exception e)
+    {
+        if (e is not IOException ioEx) return false;
+        var winErr = ioEx.HResult & 0xFFFF;
+        if (winErr is 0x0070 or 0x0027 || ioEx.HResult == 28) return true;
+        var msg = ioEx.Message;
+        return msg.Contains("not enough space", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("disk full", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("no space left", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryReadLineTagsOffLock(string folder, out Dictionary<(string Id, double At), LineTag>? index)
@@ -1307,7 +2840,8 @@ public sealed partial class SessionStore
         if (!File.Exists(file)) return false;
         try
         {
-            var tags = JsonSerializer.Deserialize<LineTag[]>(File.ReadAllBytes(file), Json.Options);
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 16384, FileOptions.SequentialScan);
+            var tags = JsonSerializer.Deserialize<LineTag[]>(fs, Json.Options);
             if (tags == null || tags.Any(t => t == null || string.IsNullOrEmpty(t.Id))) throw new JsonException();
             index = tags.ToDictionary(t => (t.Id, t.At));
             return true;
@@ -1340,22 +2874,25 @@ public sealed partial class SessionStore
         }
     }
 
-    private void SaveSnapshot(string id)
+    private Exception? SaveSnapshotLocked(string id)
     {
-        if (string.IsNullOrEmpty(id)) return;
+        if (string.IsNullOrEmpty(id)) return null;
         Session? snapshot;
         string folder;
         bool tagsUnreadable;
         long version;
         lock (gate)
         {
-            if (!byId.TryGetValue(id, out var s)) return;
+            if (!byId.TryGetValue(id, out var s)) return null;
             folder = Folder(id);
             tagsUnreadable = s.TagsUnreadable;
             version = s.EditVersion;
             dirty.Remove(id);
-            if (!tagsUnreadable && lastSavedVersions.TryGetValue(id, out var savedVer) && savedVer == version && File.Exists(Path.Combine(folder, "session.json")))
-                return;
+            var hasPendingWal = walCounts.GetValueOrDefault(id) > 0 || File.Exists(Path.Combine(folder, WalFileName));
+            if (!tagsUnreadable && !hasPendingWal
+                && lastSavedVersions.TryGetValue(id, out var savedVer) && savedVer == version
+                && File.Exists(Path.Combine(folder, "session.json")))
+                return null;
             snapshot = SnapshotLocked(s, freezeLines: true);
         }
 
@@ -1364,7 +2901,7 @@ public sealed partial class SessionStore
             bool versionChanged = false;
             lock (gate)
             {
-                if (!byId.TryGetValue(id, out var live)) return;
+                if (!byId.TryGetValue(id, out var live)) return null;
                 ApplyLineTags(live, tagIndex);
                 live.TagsUnreadable = false;
                 if (live.EditVersion != version)
@@ -1380,35 +2917,53 @@ public sealed partial class SessionStore
             tagsUnreadable = false;
         }
 
+        var file = Path.Combine(folder, "session.json");
+        var tmp = file + ".tmp";
         try
         {
             var tags = tagsUnreadable ? null : LineTags(snapshot);
             Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder, "session.json");
-            var tmp = file + ".tmp";
-            // Stream directly to UTF-8 file using Json.Options (preserves UnsafeRelaxedJsonEscaping for CJK).
+            // Stream directly to UTF-8 file using Json.Options (preserves UnsafeRelaxedJsonEscaping for CJK) + durable flush.
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
             {
                 JsonSerializer.Serialize(fs, snapshot, Json.Options);
+                fs.Flush(flushToDisk: true);
             }
             File.Move(tmp, file, true);
-            if (tags != null) SaveTags(folder, tags);
-            SaveDeletedLines(folder, snapshot.DeletedLines);
-            lock (gate) lastSavedVersions[id] = version;
+            if (tags != null) SaveTagsDurable(folder, tags);
+            SaveDeletedLinesDurable(folder, snapshot.DeletedLines);
+            TryDeleteWalFile(folder);
+            lock (gate)
+            {
+                lastSavedVersions[id] = version;
+                walCounts.Remove(id);
+                saveFailureCounts.Remove(id);
+                ConsecutiveSaveFailures = 0;
+                LastSaveError = null;
+            }
+            return null;
         }
         catch (Exception e)
         {
             Log.Debug($"store: save failed {e.GetType().Name}");
-            var retry = false;
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            var retryDelayMs = -1;
             lock (gate)
             {
                 if (byId.ContainsKey(id))
                 {
                     dirty.Add(id);
-                    retry = true;
+                    var failures = saveFailureCounts.GetValueOrDefault(id) + 1;
+                    saveFailureCounts[id] = failures;
+                    ConsecutiveSaveFailures = failures;
+                    LastSaveError = e.Message;
+                    // Stop infinite 2s retry loop on disk-full or persistent failure; next explicit SaveNow/Mutate retries.
+                    if (!IsDiskFull(e) && failures < MaxSaveRetries)
+                        retryDelayMs = Math.Min(30_000, 2000 * (1 << (failures - 1)));
                 }
             }
-            if (retry) ScheduleSave();
+            if (retryDelayMs > 0) ScheduleSave(retryDelayMs);
+            return e;
         }
     }
 }
