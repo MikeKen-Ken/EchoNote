@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Flora.Tests;
 
+[Collection("ProjectMemory")]
 public sealed class Wave1StoragePerfTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("flora-w1-sp-").FullName;
