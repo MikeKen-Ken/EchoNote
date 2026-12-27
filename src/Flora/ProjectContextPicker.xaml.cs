@@ -65,7 +65,10 @@ public partial class ProjectContextPicker : Window
     private void Manage_Click(object sender, RoutedEventArgs e)
     {
         var id = GroupId;
-        new ProjectMemoryWindow(model, id) { Owner = this }.ShowDialog();
+        var panel = new Workspaces.Knowledge.ProjectMemoryPanel();
+        panel.Bind(model, id);
+        var host = new DetachedHostWindow(model, L.T("项目记忆"), panel, isPrivacySensitive: true) { Owner = this };
+        host.ShowDialog();
         Bind(id);
     }
 

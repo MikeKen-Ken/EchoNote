@@ -7,54 +7,7 @@ namespace Flora.App;
 
 public partial class MainWindow
 {
-    private string? mediaId;
-
-    internal void MediaReceived(string id) => Dispatcher.BeginInvoke(() =>
-    {
-        if (selected == id) RenderMedia(id);
-    });
-
-    private void RenderMedia(string id)
-    {
-        mediaId = id;
-        RecordPreview.Clear();
-        MediaRows.Children.Clear();
-        try
-        {
-            var folder = Path.Combine(model.Store.SessionFolder(id), "pocket-media");
-            foreach (var media in PocketMedia.List(folder))
-            {
-                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-                var time = new Button { Content = media.Time, Style = (Style)FindResource("Btn"), Margin = new Thickness(0, 0, 8, 0) };
-                UiText.Set(time, "ToolTip", () => L.T("回听"));
-                time.Click += (_, _) =>
-                {
-                    RecordPreview.Clear();
-                    if (selected != id) return;
-                    if (lines.Count > 0)
-                        ShowTranscriptAt(Enumerable.Range(0, lines.Count).MinBy(i => Math.Abs(lines[i].T - media.Second)));
-                    if (currentAudioPath != null || lines.Count == 0) PlayEvidence(id, media.Second);
-                };
-                row.Children.Add(time);
-                if (media.Kind == "txt")
-                {
-                    if (new FileInfo(media.Path).Length > 8192) continue;
-                    row.Children.Add(new TextBlock { Text = File.ReadAllText(media.Path), TextWrapping = TextWrapping.Wrap,
-                        VerticalAlignment = VerticalAlignment.Center });
-                }
-                else
-                {
-                    var open = new Button { Style = (Style)FindResource("Btn"), HorizontalAlignment = HorizontalAlignment.Left };
-                    UiText.Set(open, "Content", () => L.T(media.Kind == "jpg" ? "查看图片" : "播放视频"));
-                    open.Click += (_, _) => { audioPlayer.Pause(); RecordPreview.ShowMedia(() => media.Path); };
-                    row.Children.Add(open);
-                }
-                MediaRows.Children.Add(row);
-            }
-        }
-        catch { MediaRows.Children.Add(new TextBlock { Text = L.T("附件不存在或格式不支持") }); }
-        MediaCard.Visibility = MediaRows.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-    }
+    internal void MediaReceived(string id) => RecordsWorkspace.MediaReceived(id);
 }
 
 public partial class LiveMeetingPanel

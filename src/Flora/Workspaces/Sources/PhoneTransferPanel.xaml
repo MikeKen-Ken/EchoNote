@@ -1,0 +1,28 @@
+<UserControl x:Class="Flora.App.Workspaces.Sources.PhoneTransferPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}" Background="{DynamicResource Ground}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
+        <StackPanel MaxWidth="540">
+            <TextBlock Text="{local:Loc Key='手机直传'}" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="{local:Loc Key='首次扫码配对，地址变化后请重新配对。启用后台接收后，拾声在托盘运行时仍能收取录音并回传结果。'}"
+                       Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+
+            <Border Style="{StaticResource Panel}">
+                <StackPanel>
+                    <TextBlock Text="{local:Loc Key='本机局域网地址'}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                    <ComboBox x:Name="AddressBox" MinWidth="220" Margin="0,0,0,12"/>
+                    <WrapPanel Margin="0,0,0,10">
+                        <Button x:Name="StartBtn" Content="{local:Loc Key='开启接收'}" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,4" Click="Start_Click"/>
+                        <Button x:Name="ReplaceBtn" Content="{local:Loc Key='重新配对'}" Style="{StaticResource Btn}" Margin="0,0,8,4" Click="Replace_Click"/>
+                        <Button x:Name="ForgetBtn" Content="{local:Loc Key='解除配对'}" Style="{StaticResource DeleteBtn}" Margin="0,0,0,4" Click="Forget_Click"/>
+                    </WrapPanel>
+                    <CheckBox x:Name="BackgroundCheck" Content="{local:Loc Key='配对后允许后台接收'}" Click="Background_Click"/>
+                    <TextBlock x:Name="StatusText" FontSize="12.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                    <Image x:Name="QrImage" Width="210" Height="210" Margin="0,14,0,0" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

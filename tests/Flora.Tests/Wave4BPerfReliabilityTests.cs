@@ -164,8 +164,9 @@ public sealed class Wave4BPerfReliabilityTests
         Assert.DoesNotContain("while (IsListening) Thread.Sleep(1000);", mc);
 
         var main = File.ReadAllText(Path.Combine(root, "src", "Flora", "MainWindow.xaml.cs"));
+        var recCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "Workspaces", "RecordsLiveWorkspace.xaml.cs"));
         Assert.Contains("todoBadgeVersion", main);
-        Assert.Contains("lastLiveDetailVersion", main);
+        Assert.Contains("lastLiveDetailVersion", recCs);
 
         var rec = File.ReadAllText(Path.Combine(root, "src", "Flora.Android", "UI", "RecordsFragment.cs"));
         Assert.Contains("Model.Store.GetSummary(raw.Id)", rec);

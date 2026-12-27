@@ -65,33 +65,31 @@ public sealed class Wave3WinLayoutTests
         Assert.Equal("Columns", (string?)splitter.Attribute("ResizeDirection"));
         Assert.Equal("PreviousAndNext", (string?)splitter.Attribute("ResizeBehavior"));
 
-        var libraryBody = rootGrid.Elements(Wp + "DockPanel").Single(e => (string?)e.Attribute(X + "Name") == "LibraryBody");
-        Assert.Equal("3", (string?)libraryBody.Attribute("Grid.Column"));
-
-        var followup = rootGrid.Elements().Single(e => (string?)e.Attribute(X + "Name") == "Followup");
-        Assert.Equal("3", (string?)followup.Attribute("Grid.Column"));
-
-        var liveHost = rootGrid.Elements(Wp + "ContentControl").Single(e => (string?)e.Attribute(X + "Name") == "LiveHost");
-        Assert.Equal("3", (string?)liveHost.Attribute("Grid.Column"));
+        var workspaceHost = rootGrid.Elements(Wp + "Grid").Single();
+        Assert.Equal("3", (string?)workspaceHost.Attribute("Grid.Column"));
+        foreach (var wsName in new[] { "RecordsWorkspace", "ActionsWorkspace", "KnowledgeWorkspace", "SourcesWorkspace" })
+            Assert.Single(workspaceHost.Elements().Where(e => (string?)e.Attribute(X + "Name") == wsName));
 
         var dropOverlay = rootGrid.Elements(Wp + "Border").Single(e => (string?)e.Attribute(X + "Name") == "DropOverlay");
         Assert.Equal("4", (string?)dropOverlay.Attribute("Grid.ColumnSpan"));
+
+        var palette = rootGrid.Elements().Single(e => (string?)e.Attribute(X + "Name") == "CommandPalette");
+        Assert.Equal("4", (string?)palette.Attribute("Grid.ColumnSpan"));
     }
 
     [Fact]
-    public void MainWindowXaml_MigratesToolEntriesToNavRail_KeepsCompactSidebar_SyncBadge_AndEmptyCta()
+    public void MainWindowXaml_ConsolidatesNavRailToWorkspaces_KeepsCompactSidebar_SyncBadge_AndEmptyCta()
     {
         var doc = XDocument.Load(Path.Combine(FloraDir(), "MainWindow.xaml"));
         var navRail = doc.Descendants(Wp + "Border").Single(e => (string?)e.Attribute(X + "Name") == "NavRail");
         var sidebarPanel = doc.Descendants(Wp + "Border").Single(e => (string?)e.Attribute(X + "Name") == "SidebarPanel");
 
-        // 1. All migrated tool controls and preserved x:Names live inside NavRail.
+        // 1. Consolidated 4 workspace buttons + Command Palette + Theme + Settings live inside NavRail.
         foreach (var name in new[]
         {
             "Logo", "SidebarToggleBtn", "SidebarToggleIcon",
-            "InboxBtn", "FollowupBtn", "MemoryBtn", "BriefBtn", "WeChatBtn",
-            "TodosBtn", "TodoBadge", "TodoBadgeText",
-            "ImportMediaBtn", "TemplatesBtn", "GlossaryBtn",
+            "RecordsBtn", "ActionsBtn", "TodoBadge", "TodoBadgeText",
+            "KnowledgeBtn", "SourcesBtn", "CommandPaletteBtn",
             "ThemeBtn", "ThemeIcon", "SettingsBtn",
         })
         {
@@ -128,17 +126,18 @@ public sealed class Wave3WinLayoutTests
         var syncBtn = sidebarPanel.Descendants(Wp + "Button").Single(e => (string?)e.Attribute(X + "Name") == "SyncStatusBtn");
         Assert.Equal("SyncStatus_Click", (string?)syncBtn.Attribute("Click"));
 
-        // 3. Zero-meeting empty state CTA panel lives inside EmptyText with Listen & Import buttons.
-        var emptyText = doc.Descendants(Wp + "StackPanel").Single(e => (string?)e.Attribute(X + "Name") == "EmptyText");
+        // 3. Zero-meeting empty state CTA panel lives inside RecordsLiveWorkspace EmptyText with Listen & Import buttons.
+        var recordsDoc = XDocument.Load(Path.Combine(FloraDir(), "Workspaces", "RecordsLiveWorkspace.xaml"));
+        var emptyText = recordsDoc.Descendants(Wp + "StackPanel").Single(e => (string?)e.Attribute(X + "Name") == "EmptyText");
         var actionsPanel = emptyText.Descendants(Wp + "StackPanel").Single(e => (string?)e.Attribute(X + "Name") == "EmptyActionsPanel");
         Assert.Equal("Collapsed", (string?)actionsPanel.Attribute("Visibility"));
         var listenCta = actionsPanel.Descendants(Wp + "Button").Single(e => (string?)e.Attribute(X + "Name") == "EmptyListenBtn");
-        Assert.Equal("Listen_Click", (string?)listenCta.Attribute("Click"));
+        Assert.Equal("EmptyListen_Click", (string?)listenCta.Attribute("Click"));
         var importCta = actionsPanel.Descendants(Wp + "Button").Single(e => (string?)e.Attribute(X + "Name") == "EmptyImportBtn");
-        Assert.Equal("ImportMedia_Click", (string?)importCta.Attribute("Click"));
+        Assert.Equal("EmptyImport_Click", (string?)importCta.Attribute("Click"));
 
-        // 4. Detail page keeps AudioReplayBar bottom-docked and all action buttons intact.
-        var detail = doc.Descendants(Wp + "DockPanel").Single(e => (string?)e.Attribute(X + "Name") == "Detail");
+        // 4. Detail page keeps AudioReplayBar bottom-docked and all action buttons intact inside RecordsLiveWorkspace.
+        var detail = recordsDoc.Descendants(Wp + "DockPanel").Single(e => (string?)e.Attribute(X + "Name") == "Detail");
         var audioBar = detail.Elements(Wp + "Border").Single(e => (string?)e.Attribute(X + "Name") == "AudioReplayBar");
         Assert.Equal("Bottom", (string?)audioBar.Attribute("DockPanel.Dock"));
         foreach (var name in new[] { "TitleBox", "ResumeBtn", "AskBtn", "TextSizeBtn", "SpeakerDisplayBox", "TemplateBox", "NotesBtn" })
@@ -167,7 +166,7 @@ public sealed class Wave3WinLayoutTests
         Assert.Contains("private bool manualSyncInFlight;", main);
         Assert.Contains("private void RenderSyncStatusBadge()", main);
         Assert.Contains("private void SyncStatus_Click(", main);
-        Assert.Contains("if (st.State == SyncState.Syncing || manualSyncInFlight) return;", main);
+        Assert.Contains("if (model.Sync.Status.State == SyncState.Syncing || manualSyncInFlight) return;", main);
         Assert.Contains("manualSyncInFlight = true;", main);
         Assert.Contains("manualSyncInFlight = false;", main);
         Assert.Contains("private async Task TriggerManualSyncAsync()", main);
@@ -175,12 +174,12 @@ public sealed class Wave3WinLayoutTests
         Assert.Contains("OpenSettingsTab(4)", main);
 
         // Drop fallback delegates to unified non-modal OpenMediaImport instead of modal OpenMediaImportWindow.ShowDialog().
-        Assert.Contains("OpenMediaImport(fallbackOnly[0]);", main);
+        Assert.Contains("OpenMediaImport(fallback[0]);", main);
         Assert.Contains("OpenMediaImport(mediaFiles[0]);", main);
         Assert.DoesNotContain("OpenMediaImportWindow", main);
         Assert.DoesNotContain("new MediaImportWindow(", main);
 
-        var stateUpdatedMatch = Regex.Match(main, @"(?s)private void StateUpdated\(\)\s*=>\s*Dispatcher\.BeginInvoke\(\(\)\s*=>\s*\{(?<body>.*?)\r?\n    \}\);");
+        var stateUpdatedMatch = Regex.Match(main, @"(?s)private void StateUpdated\(\)\s*=>\s*Dispatcher\.BeginInvoke\(\(\)\s*=>\s*\{(?<body>.*?)\}\);");
         Assert.True(stateUpdatedMatch.Success, "StateUpdated handler missing.");
         Assert.Contains("RenderSyncStatusBadge();", stateUpdatedMatch.Groups["body"].Value);
 
@@ -198,9 +197,11 @@ public sealed class Wave3WinLayoutTests
         Assert.Contains("FavoriteOnly.IsChecked != true", emptyBody);
         Assert.Contains("archiveScope != 2", emptyBody);
         Assert.Contains("OriginFilter.SelectedIndex == 1 || threads.Count == 0", emptyBody);
-        Assert.Contains("EmptyActionsPanel.Visibility = showWelcomeCta ? Visibility.Visible : Visibility.Collapsed;", emptyBody);
-        Assert.Contains("没有匹配的对话", emptyBody);
-        Assert.Contains("请在「微信来源」中关联导出目录。", emptyBody);
+        Assert.Contains("RecordsWorkspace.ShowEmptyLibrary(showWelcomeCta, isWeChatOnly, linkedFolder == null);", emptyBody);
+        var recCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        Assert.Contains("EmptyActionsPanel.Visibility = showWelcomeCta ? Visibility.Visible : Visibility.Collapsed;", recCs);
+        Assert.Contains("没有匹配的对话", recCs);
+        Assert.Contains("导入与数据源 › 微信来源", recCs);
     }
 
     [Fact]

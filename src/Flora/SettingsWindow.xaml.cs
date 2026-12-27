@@ -184,8 +184,25 @@ public partial class SettingsWindow : Window
             CancelFetch();
             KeyBox.Clear();
         };
-        Activated += (_, _) => { _ = RefreshDevices(); RenderVoices(); RenderVoiceClone(); RenderVoiceLibraryCount(); RenderModels(); RenderSyncStatus(); };
+        Activated += (_, _) => { _ = RefreshDevices(); RenderVoices(); RenderVoiceClone(); RenderVoiceLibraryCount(); RenderModels(); RenderSyncStatus(); PairingPanel.Bind(model); McpPanel.LoadPermissions(); };
         ClonePromptBox.Text = VoiceCloneProvider.DefaultSampleText;
+        WireDirtyTracking();
+        RenderProviders();
+        RenderKey();
+        RenderCable();
+        _ = RefreshDevices();
+        RenderVoices();
+        RenderVoiceClone(reloadFields: true);
+        InitRemoteAsrUi();
+        RenderModels();
+        InitSyncUi();
+        PairingPanel.Bind(model);
+        McpPanel.Bind(model);
+        loading = false;
+    }
+
+    private void WireDirtyTracking()
+    {
         UrlBox.TextChanged += (_, _) => { DraftChanged(); MarkAiCardDirty(true); };
         NameBox.TextChanged += (_, _) => { if (!loading && !closing && editing != null) MarkAiCardDirty(true); };
         ModelBox.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
@@ -213,16 +230,6 @@ public partial class SettingsWindow : Window
         SyncPassBox.PasswordChanged += (_, _) => MarkSyncDirty(true);
         SyncPassphraseBox.PasswordChanged += (_, _) => MarkSyncDirty(true);
         SyncPathStyleOn.Click += (_, _) => MarkSyncDirty(true);
-        RenderProviders();
-        RenderKey();
-        RenderCable();
-        _ = RefreshDevices();
-        RenderVoices();
-        RenderVoiceClone(reloadFields: true);
-        InitRemoteAsrUi();
-        RenderModels();
-        InitSyncUi();
-        loading = false;
     }
 
     private static void Fill(ComboBox box, (string Tag, string Text)[] items, string selected)
@@ -2469,12 +2476,6 @@ public partial class SettingsWindow : Window
 
     private async void SyncNow_Click(object sender, RoutedEventArgs e) => await RunSyncAndRefreshAsync();
 
-    private void SyncPair_Click(object sender, RoutedEventArgs e)
-    {
-        var win = new PairingWindow(model) { Owner = this };
-        win.ShowDialog();
-    }
-
     private async Task RunSyncAndRefreshAsync()
     {
         SyncNowBtn.IsEnabled = false;
@@ -2638,6 +2639,13 @@ public partial class SettingsWindow : Window
                         card.Visibility = hit ? orig : Visibility.Collapsed;
                         if (hit) tabMatches++;
                     }
+                    else if (child is UserControl uc)
+                    {
+                        var orig = searchSavedVisibility[child];
+                        var hit = orig != Visibility.Collapsed && CollectSearchableText(uc).Contains(query, StringComparison.OrdinalIgnoreCase);
+                        uc.Visibility = hit ? orig : Visibility.Collapsed;
+                        if (hit) tabMatches++;
+                    }
                     else if (child is TextBlock tb)
                     {
                         var orig = searchSavedVisibility[child];
@@ -2656,15 +2664,10 @@ public partial class SettingsWindow : Window
             }
         }
 
-        if (query.Length > 0 && !currentHasMatch && firstMatchedTab != null)
-            Pages.SelectedItem = firstMatchedTab;
-
+        if (query.Length > 0 && !currentHasMatch && firstMatchedTab != null) Pages.SelectedItem = firstMatchedTab;
         if (SettingsSearchCount != null)
         {
-            if (query.Length == 0)
-            {
-                SettingsSearchCount.Visibility = Visibility.Collapsed;
-            }
+            if (query.Length == 0) SettingsSearchCount.Visibility = Visibility.Collapsed;
             else
             {
                 SettingsSearchCount.Visibility = Visibility.Visible;
@@ -2686,32 +2689,18 @@ public partial class SettingsWindow : Window
             if (!seen.Add(node)) return;
             switch (node)
             {
-                case TextBlock tb when !string.IsNullOrWhiteSpace(tb.Text):
-                    buf.Append(tb.Text).Append(' ');
-                    break;
-                case ContentControl cc when cc.Content is string s && !string.IsNullOrWhiteSpace(s):
-                    buf.Append(s).Append(' ');
-                    break;
+                case TextBlock tb when !string.IsNullOrWhiteSpace(tb.Text): buf.Append(tb.Text).Append(' '); break;
+                case ContentControl cc when cc.Content is string s && !string.IsNullOrWhiteSpace(s): buf.Append(s).Append(' '); break;
                 case ComboBox cb:
                     foreach (var item in cb.Items)
-                    {
-                        if (item is ComboBoxItem cbi && cbi.Content is string cs)
-                            buf.Append(cs).Append(' ');
-                    }
+                        if (item is ComboBoxItem cbi && cbi.Content is string cs) buf.Append(cs).Append(' ');
                     break;
             }
-            // Traverse both visual and logical trees so unselected TabItems (not yet in the visual tree) are searchable.
             if (node is Visual || node is System.Windows.Media.Media3D.Visual3D)
-            {
-                var count = VisualTreeHelper.GetChildrenCount(node);
-                for (var i = 0; i < count; i++)
+                for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
                     Collect(VisualTreeHelper.GetChild(node, i), buf, seen);
-            }
             foreach (var logical in LogicalTreeHelper.GetChildren(node))
-            {
-                if (logical is DependencyObject child)
-                    Collect(child, buf, seen);
-            }
+                if (logical is DependencyObject child) Collect(child, buf, seen);
         }
     }
 

@@ -602,10 +602,10 @@ public sealed class Wave2SpeechAudioTests : IDisposable
     }
 
     [Fact]
-    public void MediaImportWindow_AndInboxController_WireGlossaryFixAndContextToQwenImport()
+    public void MediaImportPanel_AndInboxController_WireGlossaryFixAndContextToQwenImport()
     {
         var root = RepoRoot();
-        var importCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "MediaImportWindow.cs"));
+        var importCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "Workspaces", "Sources", "MediaImportPanel.xaml.cs"));
         var inboxCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "InboxController.cs"));
 
         Assert.Contains("Glossary.FixWithDetails(text)", importCs);

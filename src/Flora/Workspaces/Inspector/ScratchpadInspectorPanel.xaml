@@ -1,0 +1,6 @@
+<UserControl x:Class="Flora.App.Workspaces.Inspector.ScratchpadInspectorPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource Ground}">
+    <ContentPresenter x:Name="EditorHost"/>
+</UserControl>

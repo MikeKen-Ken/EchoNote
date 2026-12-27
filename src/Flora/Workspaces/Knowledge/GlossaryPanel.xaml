@@ -1,0 +1,119 @@
+<UserControl x:Class="Flora.App.Workspaces.Knowledge.GlossaryPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}" Background="{DynamicResource Ground}"
+             PreviewKeyDown="Panel_PreviewKeyDown">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="280"/>
+            <ColumnDefinition Width="1"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <DockPanel Grid.Column="0" Background="{DynamicResource Surface}">
+            <StackPanel DockPanel.Dock="Top" Margin="14,12,14,8">
+                <DockPanel Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Right" Content="{local:Loc Key='＋ 新建'}" Style="{StaticResource PrimaryBtn}" Padding="10,4" FontSize="12" Click="New_Click"/>
+                    <TextBlock x:Name="CountText" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBox x:Name="SearchBox" Style="{StaticResource Field}" Tag="{local:Loc Key='搜索词条或常见错写'}" TextChanged="Search_Changed"/>
+                <WrapPanel Margin="0,8,0,0">
+                    <Button x:Name="CandidatesBtn" Content="{local:Loc Key='从会议里找词'}" Style="{StaticResource Btn}" FontSize="11.5" Padding="8,4" Margin="0,0,6,4" Click="Candidates_Click"/>
+                    <Button Content="{local:Loc Key='导入'}" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="6,4" Margin="0,0,4,4" Click="Import_Click"/>
+                    <Button Content="{local:Loc Key='导出'}" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="6,4" Margin="0,0,0,4" Click="Export_Click"/>
+                </WrapPanel>
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8,0,8,12">
+                <StackPanel x:Name="ListHost"/>
+            </ScrollViewer>
+        </DockPanel>
+
+        <Border Grid.Column="1" Background="{DynamicResource Line}"/>
+
+        <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Padding="20,16">
+            <StackPanel MaxWidth="620">
+                <DockPanel Margin="0,0,0,12">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="DeleteBtn" Content="{local:Loc Key='删除'}" Style="{StaticResource DeleteBtn}" Padding="10,5" Margin="0,0,8,0" Click="Delete_Click"/>
+                        <Button x:Name="SaveBtn" Content="{local:Loc Key='保存'}" Style="{StaticResource PrimaryBtn}" Padding="14,5" Click="Save_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TitleText" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="SavedText" FontSize="12" Foreground="{DynamicResource OnAirText}" Margin="0,0,0,10"/>
+
+                <Border Style="{StaticResource Panel}">
+                    <StackPanel>
+                        <TextBlock Text="{local:Loc Key='标准写法（区分大小写）'}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                        <TextBox x:Name="TextBox" Style="{StaticResource Field}" TextChanged="Field_Changed" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="{local:Loc Key='常被认错成（多个用逗号分隔）'}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                        <TextBox x:Name="MisheardBox" Style="{StaticResource Field}" TextChanged="Field_Changed" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="{local:Loc Key='指定译法（例如：en=EchoNote，多语种逗号分隔）'}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                        <TextBox x:Name="TranslationBox" Style="{StaticResource Field}" TextChanged="Field_Changed" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="{local:Loc Key='补充说明（仅用于 AI 辅助理解）'}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                        <TextBox x:Name="NoteBox" Style="{StaticResource Field}" TextChanged="Field_Changed" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="{local:Loc Key='词库分组（留空表示通用词条）'}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="GroupBox" IsEditable="True" SelectionChanged="Group_Selected" Margin="0,0,0,10"/>
+
+                        <CheckBox x:Name="EnabledBox" Content="{local:Loc Key='启用该词条'}" IsChecked="True" Margin="0,0,0,6" Click="Field_Changed"/>
+                        <CheckBox x:Name="ExactBox" Content="{local:Loc Key='仅按精确同音/错写替换（不开启模糊匹配）'}" Click="Field_Changed"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Panel}">
+                    <StackPanel>
+                        <TextBlock Text="{local:Loc Key='试一下纠正效果'}" Style="{StaticResource Overline}"/>
+                        <TextBox x:Name="TryBox" Style="{StaticResource Field}" Tag="{local:Loc Key='输入一句话试试自动纠正效果'}" TextChanged="Try_Changed"/>
+                        <TextBlock x:Name="TryResult" FontSize="13.5" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        <TextBlock x:Name="TryFixes" FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Inline Popup for Group Scope (replaces GroupScopeWindow) -->
+        <Popup x:Name="ScopePopup" PlacementTarget="{Binding ElementName=ListHost}" Placement="Center" StaysOpen="False" AllowsTransparency="True">
+            <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18" Width="380">
+                <StackPanel>
+                    <TextBlock x:Name="ScopeTitleText" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                    <TextBlock Text="{local:Loc Key='只在选中模板的会议里按这组词纠正、翻译和写纪要；其他会议不受影响。'}" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,6,0,10"/>
+                    <RadioButton x:Name="ScopeAllRadio" Content="{local:Loc Key='所有会议都用'}" GroupName="glossaryScope" IsChecked="True" Margin="0,0,0,6"/>
+                    <RadioButton x:Name="ScopeSomeRadio" Content="{local:Loc Key='只在这些模板的会议里用：'}" GroupName="glossaryScope"/>
+                    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" Margin="18,6,0,12">
+                        <StackPanel x:Name="ScopeTemplateList"/>
+                    </ScrollViewer>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="{local:Loc Key='取消'}" Style="{StaticResource Btn}" Margin="0,0,8,0" Click="ScopeCancel_Click"/>
+                        <Button Content="{local:Loc Key='保存'}" Style="{StaticResource PrimaryBtn}" Click="ScopeSave_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- Inline Popup for Candidates (replaces GlossaryCandidatesWindow) -->
+        <Popup x:Name="CandidatesPopup" PlacementTarget="{Binding ElementName=CandidatesBtn}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+            <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18" Width="460" MaxHeight="520">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="{local:Loc Key='从会议里找词'}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                        <TextBlock Text="{local:Loc Key='AI 纪要在过往会议里标出、词库还没有的词。勾选后一键加入词库。'}" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                        <Button x:Name="CandIgnoreBtn" Content="{local:Loc Key='忽略所选'}" Style="{StaticResource Btn}" Margin="0,0,8,0" Click="CandIgnore_Click"/>
+                        <Button x:Name="CandAddBtn" Style="{StaticResource PrimaryBtn}" Click="CandAdd_Click"/>
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <StackPanel x:Name="CandListPanel"/>
+                            <TextBlock x:Name="CandEmptyText" Text="{local:Loc Key='没有新的候选词'}" Foreground="{DynamicResource Muted}" Visibility="Collapsed" Margin="0,16"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

@@ -6,7 +6,7 @@ using Flora.Localization;
 
 namespace Flora.App;
 
-/// Dedicated global voiceprint library management window (accessible from Settings and SpeakersWindow).
+/// Dedicated global voiceprint library management window (accessible from Settings and SpeakersInspectorPanel).
 /// Stores only normalized embedding vectors — never raw audio.
 public sealed class VoiceLibraryWindow : Window
 {

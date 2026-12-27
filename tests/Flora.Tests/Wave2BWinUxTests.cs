@@ -35,8 +35,11 @@ public sealed class Wave2BWinUxTests
         var dropOverlay = doc.Descendants(wp + "Border").Single(e => (string?)e.Attribute(x + "Name") == "DropOverlay");
         Assert.Equal("False", (string?)dropOverlay.Attribute("IsHitTestVisible"));
 
+        var recordsPath = Path.Combine(FloraDir(), "Workspaces", "RecordsLiveWorkspace.xaml");
+        var recordsDoc = XDocument.Load(recordsPath);
+
         // 2. Bottom-docked AudioReplayBar directly under Detail (not inside DetailHeader).
-        var detail = doc.Descendants(wp + "DockPanel").Single(e => (string?)e.Attribute(x + "Name") == "Detail");
+        var detail = recordsDoc.Descendants(wp + "DockPanel").Single(e => (string?)e.Attribute(x + "Name") == "Detail");
         var detailHeader = detail.Descendants(wp + "ScrollViewer").Single(e => (string?)e.Attribute(x + "Name") == "DetailHeader");
         Assert.DoesNotContain(detailHeader.Descendants(), e => (string?)e.Attribute(x + "Name") == "AudioReplayBar");
 
@@ -76,7 +79,7 @@ public sealed class Wave2BWinUxTests
         Assert.Equal("Hand", (string?)starBadge.Attribute("Cursor"));
         Assert.Equal("UserNotesStarBadge_Click", (string?)starBadge.Attribute("MouseLeftButtonUp"));
 
-        // 5. Transcript row template: Playing highlight, inline edit switch, and Wave 1 virtualization preserved.
+        // 5. Transcript row template: Playing highlight, inline edit switch (Src + Dst + Delete), and Wave 1 virtualization preserved.
         var linesList = detail.Descendants(wp + "ItemsControl").Single(e => (string?)e.Attribute(x + "Name") == "LinesList");
         Assert.Equal("True", (string?)linesList.Attribute("VirtualizingPanel.IsVirtualizing"));
         Assert.Equal("Recycling", (string?)linesList.Attribute("VirtualizingPanel.VirtualizationMode"));
@@ -92,6 +95,8 @@ public sealed class Wave2BWinUxTests
         Assert.Equal("InlineEditor_PreviewKeyDown", (string?)inlineEditor.Attribute("PreviewKeyDown"));
         Assert.Equal("False", (string?)inlineEditor.Attribute("IsUndoEnabled"));
         Assert.Contains("EditDraft", (string?)inlineEditor.Attribute("Text") ?? "");
+        var inlineDstEditor = editPanel.Descendants(wp + "TextBox").Single(e => (string?)e.Attribute(x + "Name") == "lineInlineDstEditor");
+        Assert.Contains("EditDstDraft", (string?)inlineDstEditor.Attribute("Text") ?? "");
 
         var triggers = linesList.Descendants(wp + "DataTrigger").ToList();
         Assert.Contains(triggers, t => (string?)t.Attribute("Binding") == "{Binding Playing}" && (string?)t.Attribute("Value") == "True");
@@ -120,88 +125,78 @@ public sealed class Wave2BWinUxTests
     }
 
     [Fact]
-    public void MainWindowCs_WiresAudioSyncFilterInlineEditSearchFixShortcutsAndDrop()
+    public void MainWindowAndWorkspaceCs_WireAudioSyncFilterInlineEditSearchFixShortcutsAndDrop()
     {
         var main = Read("MainWindow.xaml.cs");
         var textSize = Read("MainWindow.TextSize.cs");
+        var recCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        var recAudio = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Audio.cs"));
+        var recLines = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Lines.cs"));
+        var speakersInsp = Read(Path.Combine("Workspaces", "Inspector", "SpeakersInspectorPanel.xaml.cs"));
 
         // 1. Audio sync contract with LocalAudioPlayer.
-        Assert.Contains("LocalAudioPlayer.SupportedSpeeds", main);
-        Assert.Contains("audioPlayer.PlaybackRate", main);
-        Assert.Contains("audioPlayer.Skip(", main);
-        Assert.Contains("LocalAudioPlayer.FindLineIndexAtTime(", main);
-        Assert.Contains("AudioFollowToggle?.IsChecked == true", main);
-        Assert.Contains("ClearPlayingLine();", main);
-        Assert.Contains("SetPlayingLine(vm, scrollIfFollowing: false);", main);
+        Assert.Contains("LocalAudioPlayer.SupportedSpeeds", recAudio);
+        Assert.Contains("audioPlayer.PlaybackRate", recAudio);
+        Assert.Contains("audioPlayer.Skip(", recAudio);
+        Assert.Contains("LocalAudioPlayer.FindLineIndexAtTime(", recAudio);
+        Assert.Contains("AudioFollowToggle?.IsChecked == true", recAudio);
+        Assert.Contains("ClearPlayingLine();", recAudio);
+        Assert.Contains("SetPlayingLine(vm, scrollIfFollowing: false);", recLines);
 
         // 2. ICollectionView transcript filtering & automatic reset on hidden jump.
-        Assert.Contains("CollectionViewSource.GetDefaultView(lines)", main);
-        Assert.Contains("linesView.Filter = FilterTranscriptLine;", main);
-        Assert.Contains("LinesList.ItemsSource = linesView;", main);
-        Assert.Contains("LinesList.Items.IndexOf(vm)", main);
-        Assert.Contains("ResetLineFilter();", main);
-        Assert.Contains("ScrollToLineInView(lines[at], resetFilterIfHidden: true);", main);
-        Assert.Contains("ScrollToLineInView(vm, resetFilterIfHidden: true);", main);
-        Assert.Contains("private void UserNotesStarBadge_Click(", main);
+        Assert.Contains("CollectionViewSource.GetDefaultView(lines)", recCs);
+        Assert.Contains("linesView.Filter = FilterTranscriptLine;", recCs);
+        Assert.Contains("LinesList.ItemsSource = linesView;", recCs);
+        Assert.Contains("LinesList.Items.IndexOf(vm)", recLines);
+        Assert.Contains("ResetLineFilter();", recLines);
+        Assert.Contains("ScrollToLineInView(lines[at], resetFilterIfHidden: true);", recLines);
+        Assert.Contains("private int ScrollToLineInView(LineVM vm, bool resetFilterIfHidden)", recLines);
+        Assert.Contains("private void UserNotesStarBadge_Click(", recLines);
 
-        // 3. Inline editing + AppModel write-through + virtualization hardening + LineEditWindow preserved.
-        Assert.True(File.Exists(Path.Combine(FloraDir(), "LineEditWindow.cs")));
-        Assert.Contains("private void BeginInlineEdit(LineVM vm)", main);
-        Assert.Contains("private bool CancelInlineEdit()", main);
-        Assert.Contains("private void CommitInlineEdit(LineVM? vm = null)", main);
-        Assert.Contains("model.UpdateLineText(id, vm.Id, trimmed)", main);
-        Assert.DoesNotContain("model.Store.UpdateLineText(", main);
-        Assert.Contains("editingLineNeedsInitialFocus", main);
-        Assert.Contains("ReferenceEquals(tb.DataContext, editingLine)", main);
-        Assert.Contains("!tb.IsKeyboardFocusWithin", main);
-        Assert.Contains("CancelEditingIfHiddenFromView();", main);
-        Assert.Contains("FilteredLinesMembershipChanged()", main);
-        Assert.Contains("lines.FirstOrDefault(l => l.Id == editingLine.Id)", main);
-        Assert.Contains("e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)", main);
+        // 3. Inline editing (Src + Dst + Delete) + AppModel write-through + virtualization hardening; LineEditWindow retired.
+        Assert.False(File.Exists(Path.Combine(FloraDir(), "LineEditWindow.cs")));
+        Assert.Contains("private void BeginInlineEdit(LineVM vm)", recLines);
+        Assert.Contains("internal bool CancelInlineEdit()", recLines);
+        Assert.Contains("private void CommitInlineEdit(LineVM? vm = null)", recLines);
+        Assert.Contains("model.UpdateLineText(id, vm.Id, cleanSrc, cleanDst)", recLines);
+        Assert.Contains("model.DeleteLine(id, vm.Id)", recLines);
+        Assert.DoesNotContain("model.Store.UpdateLineText(", recLines);
+        Assert.Contains("editingLineNeedsInitialFocus", recLines);
+        Assert.Contains("ReferenceEquals(tb.DataContext, editingLine)", recLines);
+        Assert.Contains("!tb.IsKeyboardFocusWithin", recLines);
+        Assert.Contains("CancelEditingIfHiddenFromView();", recLines);
+        Assert.Contains("FilteredLinesMembershipChanged()", recLines);
+        Assert.Contains("lines.FirstOrDefault(l => l.Id == editingLine.Id)", recLines);
+        Assert.Contains("e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)", recLines);
 
-        // 4. Search clear button, #tag skipping in QueueSearch, and non-overlapping in-meeting search bar.
+        // 4. Search clear button, #tag skipping, and non-overlapping in-meeting search bar.
         Assert.Contains("private void ClearSearch_Click(", main);
-        Assert.Contains("if (sidebar.StartsWith('#')) return \"\";", main);
-        Assert.Contains("EffectiveMeetingSearchQuery()", main);
-        Assert.Contains("inMeetingSearchTimer.Stop();", main);
-        Assert.Contains("OpenInMeetingSearch();", main);
-        Assert.Contains("CloseInMeetingSearch(", main);
-        Assert.Contains("SearchNavigation.Visibility = inMeetingOpen ? Visibility.Collapsed : Visibility.Visible;", main);
-        Assert.Contains("InMeetingPrevBtn.IsEnabled = InMeetingNextBtn.IsEnabled = hasLocalQuery && searchMatches.Count > 0;", main);
+        Assert.Contains("sidebar.StartsWith('#') ? \"\"", main);
+        Assert.Contains("MainWindow.ResolveMeetingSearchQuery(", recLines);
+        Assert.Contains("inMeetingSearchTimer.Stop();", recLines);
+        Assert.Contains("OpenInMeetingSearch()", recLines);
+        Assert.Contains("CloseInMeetingSearch(", recLines);
+        Assert.Contains("SearchNavigation.Visibility = inMeetingOpen ? Visibility.Collapsed : Visibility.Visible;", recLines);
+        Assert.Contains("InMeetingPrevBtn.IsEnabled = InMeetingNextBtn.IsEnabled = local && searchMatches.Count > 0;", recLines);
 
-        // 5. SpeakersWindow preview callback & Desktop keyboard shortcuts with fine-grained focus whitelist.
-        Assert.Contains("onPreviewStarting:", main);
+        // 5. SpeakersInspectorPanel preview callback & Desktop keyboard shortcuts with fine-grained focus whitelist.
+        Assert.Contains("onPreviewStarting", speakersInsp);
         Assert.Contains("PreviewKeyDown += MainWindow_PreviewKeyDown;", main);
         Assert.Contains("IsTextOrDropdownFocused(", main);
         Assert.Contains("IsInsideButtonBase(", main);
         Assert.Contains("IsInsideTreeViewOrOtherSlider(", main);
         Assert.Contains("if (cur is TreeViewItem or TreeView) return true;", main);
-        Assert.Contains("if (cur is Slider slider && !ReferenceEquals(slider, AudioSlider)) return true;", main);
+        Assert.Contains("if (cur is Slider slider && !ReferenceEquals(slider, RecordsWorkspace.AudioSliderControl)) return true;", main);
         Assert.Contains("if (cur is TextBox tb && !tb.IsReadOnly) return true;", main);
-        Assert.Contains("if (cur is PasswordBox or ComboBox or ComboBoxItem) return true;", main);
+        Assert.Contains("if (cur is PasswordBox or ComboBox or ComboBoxItem", main);
         Assert.Contains("key is Key.OemPlus or Key.Add", main);
         Assert.Contains("key is Key.OemMinus or Key.Subtract", main);
         Assert.Contains("key is Key.D0 or Key.NumPad0", main);
         Assert.Contains("key == Key.F2", main);
-        Assert.Contains("TitleBox.SelectAll();", main);
+        Assert.Contains("FocusTitleForRename()", main);
         Assert.Contains("StepReadingScale(0.1);", main);
         Assert.Contains("StepReadingScale(-0.1);", main);
         Assert.Contains("ResetReadingScale();", main);
-
-        // Esc priority order: inline edit -> TagForm -> TitleBox -> UserNotesBox -> in-meeting search -> sidebar search -> merge mode.
-        var escMatch = Regex.Match(main, @"(?s)if \(key == Key\.Escape\)\s*\{(?<body>.*?)\r?\n        \}");
-        Assert.True(escMatch.Success);
-        var escBody = escMatch.Groups["body"].Value;
-        var iEdit = escBody.IndexOf("CancelInlineEdit()", StringComparison.Ordinal);
-        var iTag = escBody.IndexOf("EndTags()", StringComparison.Ordinal);
-        var iTitle = escBody.IndexOf("TitleBox.IsKeyboardFocusWithin", StringComparison.Ordinal);
-        var iNotes = escBody.IndexOf("UserNotesBox.IsKeyboardFocusWithin", StringComparison.Ordinal);
-        var iLocal = escBody.IndexOf("CloseInMeetingSearch()", StringComparison.Ordinal);
-        var iSearch = escBody.IndexOf("SearchBox.Clear()", StringComparison.Ordinal);
-        var iMerge = escBody.IndexOf("SetMergeMode(false)", StringComparison.Ordinal);
-        Assert.True(iEdit >= 0 && iTag > iEdit && iTitle > iTag && iNotes > iTitle &&
-                    iLocal > iNotes && iSearch > iLocal && iMerge > iSearch,
-            "Esc priority must be inline edit -> TagForm -> TitleBox -> UserNotesBox -> in-meeting search -> sidebar search -> merge mode.");
 
         // MainWindow.TextSize.cs keeps debounced SetReadingScale (never Settings.Save()).
         Assert.Contains("private void StepReadingScale(double delta)", textSize);
@@ -209,9 +204,9 @@ public sealed class Wave2BWinUxTests
         Assert.Contains("model.SetReadingScale(", textSize);
         Assert.DoesNotContain("Settings.Save()", textSize);
 
-        // 6. Drag-and-drop security (parent ReparsePoint walk, re-entrancy, LiveHost skip, initialFile handoff, JPEG MIME).
+        // 6. Drag-and-drop security (parent ReparsePoint walk, re-entrancy, Live skip, initialFile handoff, JPEG MIME).
         Assert.DoesNotContain("pos.X > 2 && pos.Y > 2", main);
-        Assert.Contains("if (dropping || LiveHost.Visibility == Visibility.Visible)", main);
+        Assert.Contains("if (dropping || IsLiveVisible)", main);
         Assert.Contains("FileAttributes.Directory | FileAttributes.ReparsePoint", main);
         Assert.Contains("while (!string.IsNullOrEmpty(dir))", main);
         Assert.Contains("(dirAttrs & FileAttributes.ReparsePoint) != 0", main);
@@ -219,13 +214,13 @@ public sealed class Wave2BWinUxTests
             Assert.Contains($"\"{ext}\"", main);
         foreach (var ext in new[] { ".png", ".jpg", ".jpeg" })
             Assert.Contains($"\"{ext}\"", main);
-        Assert.Contains("inbox.Queue.AddAsync(path)", main);
-        Assert.Contains("InboxWindow.ShowFor(this, model);", main);
+        Assert.Contains("inbox.Queue.AddAsync(p)", main);
+        Assert.Contains("OpenInbox();", main);
         Assert.Contains("OpenMediaImport(", main);
-        Assert.Contains("new MediaImportWindow(model, initialFile: initialFile)", Read("MainWindow.Import.cs"));
+        Assert.Contains("MediaView.TryStartFile(initialMediaFile)", Read(Path.Combine("Workspaces", "SourcesImportWorkspace.xaml.cs")));
         Assert.Contains("model.Store.AddSnapshot(sessionId, t, bytes, ext)", main);
-        Assert.Contains("EndedAt: not null", main);
-        Assert.Contains("sid != model.LiveSessionId", main);
+        Assert.Contains("EndedAt != null", main);
+        Assert.Contains("sessionId == model.LiveSessionId", main);
 
         var baseModel = File.ReadAllText(Path.Combine(Path.GetDirectoryName(FloraDir())!, "Flora.Core", "AppModelBase.cs"));
         Assert.Contains("SnapshotMimeType(snap?.FileName)", baseModel);

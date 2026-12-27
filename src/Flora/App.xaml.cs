@@ -419,32 +419,23 @@ public partial class App : Application
         return mainWindow?.OpenSearchMeeting(id, term) == true;
     }
 
-    private TemplateWindow? templateWindow;
-    private GlossaryWindow? glossaryWindow;
-
     public void OpenGlossary()
     {
-        if (glossaryWindow == null)
-        {
-            glossaryWindow = new GlossaryWindow(Model);
-            glossaryWindow.Closed += (_, _) => glossaryWindow = null;
-        }
-        Bring(glossaryWindow);
+        var window = Library();
+        window.OpenGlossary();
+        Bring(window);
     }
 
     public void OpenTemplates(string? select = null)
     {
-        if (templateWindow == null)
-        {
-            templateWindow = new TemplateWindow(Model, select);
-            templateWindow.Closed += (_, _) => templateWindow = null;
-        }
-        Bring(templateWindow);
+        var window = Library();
+        window.OpenTemplates(select);
+        Bring(window);
     }
 
     public void OpenSettings() => OpenSettingsTab(0);
 
-    public void OpenSettingsTab(int tabIndex)
+    public void OpenSettingsTab(int tabIndex, string? searchQuery = null)
     {
         UiWatch.Time("open settings", () =>
         {
@@ -455,6 +446,8 @@ public partial class App : Application
             }
             if (tabIndex >= 0 && tabIndex < settingsWindow.Pages.Items.Count)
                 settingsWindow.Pages.SelectedIndex = tabIndex;
+            if (!string.IsNullOrWhiteSpace(searchQuery))
+                settingsWindow.SettingsSearchBox.Text = searchQuery;
             Bring(settingsWindow);
         });
     }

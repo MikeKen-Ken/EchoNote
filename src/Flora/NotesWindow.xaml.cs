@@ -1,3 +1,4 @@
+using Flora.App.Workspaces.Inspector;
 using Flora.Localization;
 using System.Collections.ObjectModel;
 using System.Windows;
@@ -352,7 +353,7 @@ public partial class LiveMeetingPanel : UserControl
     public void ApplyCapturable()
     {
         bool hide = model.Settings.HideFromCaptures;
-        if (!host.IsLoaded || host.LiveHost.Visibility != Visibility.Visible) return;
+        if (!host.IsLoaded || !host.IsLiveVisible) return;
         bool applied = model.ApplyCaptureSetting(host);
         bool hideFailed = hide && !applied;
         CoachSharing.Visibility = hideFailed ? Visibility.Visible : Visibility.Collapsed;
@@ -606,7 +607,8 @@ public partial class LiveMeetingPanel : UserControl
         bool newRun = !clock.IsEnabled || model.LiveSessionId != sessionId;
         if (newRun)
         {
-            coachDrawerOpen = model.CoachView.Enabled;
+            // Collapsible AI Coach Drawer starts collapsed by default to preserve full transcript/notes reading width.
+            coachDrawerOpen = false;
             lastNotesKey = null;
             NotesScroll.ScrollToTop();
             FollowLatest.Visibility = Visibility.Collapsed;

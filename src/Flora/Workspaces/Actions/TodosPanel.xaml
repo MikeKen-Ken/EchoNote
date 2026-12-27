@@ -1,0 +1,39 @@
+<UserControl x:Class="Flora.App.Workspaces.Actions.TodosPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}" Background="{DynamicResource Ground}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="20,14">
+            <StackPanel>
+                <DockPanel>
+                    <Button x:Name="ExportAllBtn" DockPanel.Dock="Right" Content="{local:Loc Key='导出日历 (.ics)'}" Style="{StaticResource PrimaryBtn}"
+                            Padding="14,6" FontSize="12.5" VerticalAlignment="Center" Click="ExportAll_Click"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{local:Loc Key='全局待办中心'}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                        <TextBlock x:Name="StatsText" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,12,0,0">
+                    <Border DockPanel.Dock="Left" Background="{DynamicResource Ground}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="2" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="FilterPending" Content="{local:Loc Key='待完成'}" GroupName="todoFilterWs" Style="{StaticResource Seg}" IsChecked="True" Padding="10,4" Checked="StatusFilter_Changed"/>
+                            <RadioButton x:Name="FilterAll" Content="{local:Loc Key='全部'}" GroupName="todoFilterWs" Style="{StaticResource Seg}" Padding="10,4" Checked="StatusFilter_Changed"/>
+                            <RadioButton x:Name="FilterDone" Content="{local:Loc Key='已完成'}" GroupName="todoFilterWs" Style="{StaticResource Seg}" Padding="10,4" Checked="StatusFilter_Changed"/>
+                        </StackPanel>
+                    </Border>
+                    <ComboBox x:Name="SourceBox" DockPanel.Dock="Left" Width="108" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
+                    <ComboBox x:Name="OwnerBox" DockPanel.Dock="Left" Width="108" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
+                    <ComboBox x:Name="GroupBox" DockPanel.Dock="Left" Width="108" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
+                    <Grid>
+                        <TextBox x:Name="SearchBox" Style="{StaticResource Field}" Padding="10,5" FontSize="12.5" TextChanged="Search_TextChanged"/>
+                        <TextBlock x:Name="SearchHint" Text="{local:Loc Key='搜索待办或会议…'}" Foreground="{DynamicResource Faint}" FontSize="12.5" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    </Grid>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="ListPanel" Margin="20,14,20,20"/>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

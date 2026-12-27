@@ -18,48 +18,50 @@ public class Wave1WinUiTests
     private static string Read(string fileName) => File.ReadAllText(Path.Combine(FloraDir(), fileName));
 
     [Fact]
-    public void MainWindowGatesTodoBadgeHiddenDetailsComboBoxesAndAsyncSnapshots()
+    public void MainWindowAndRecordsWorkspaceGateTodoBadgeHiddenDetailsComboBoxesAndAsyncSnapshots()
     {
         var main = Read("MainWindow.xaml.cs");
         var lib = Read("MainWindow.Library.cs");
         var conv = Read("MainWindow.Conversations.cs");
-        var todo = Read("TodoCenterWindow.cs");
+        var recCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        var recAudio = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Audio.cs"));
+        var todo = Read(Path.Combine("Workspaces", "Actions", "TodosPanel.xaml.cs"));
+        var actionsWs = Read(Path.Combine("Workspaces", "ActionsTodosWorkspace.xaml.cs"));
 
-        // RefreshList must not call RefreshTodoBadge unconditionally before the liveOnly fast path.
-        var refreshListMatch = Regex.Match(main, @"(?s)private void RefreshList\(string\? targetId = null\)\s*\{(?<body>.*?)var rows = ConversationRows\(q\);");
+        // RefreshList must not call UpdateTodoBadge unconditionally before the liveOnly fast path.
+        var refreshListMatch = Regex.Match(lib, @"(?s)internal void RefreshList\(string\? selectId = null\)\s*\{(?<body>.*?)var rows = ConversationRows\(");
         Assert.True(refreshListMatch.Success, "Could not locate RefreshList preamble.");
         var body = refreshListMatch.Groups["body"].Value;
-        var liveOnlyIndex = body.IndexOf("if (liveOnly", StringComparison.Ordinal);
-        var todoBadgeIndex = body.IndexOf("RefreshTodoBadge(", StringComparison.Ordinal);
+        var liveOnlyIndex = body.IndexOf("if (liveOnlyPending", StringComparison.Ordinal);
+        var todoBadgeIndex = body.IndexOf("UpdateTodoBadge(", StringComparison.Ordinal);
         Assert.True(liveOnlyIndex >= 0, "liveOnly fast path missing.");
-        Assert.True(todoBadgeIndex > liveOnlyIndex, "RefreshTodoBadge must only run after the liveOnly fast path when dirty.");
-        Assert.Contains("if (todoBadgeDirty) RefreshTodoBadge();", body);
+        Assert.True(todoBadgeIndex > liveOnlyIndex, "UpdateTodoBadge must only run after the liveOnly fast path when dirty.");
+        Assert.Contains("if (todoBadgeDirty) UpdateTodoBadge();", body);
 
-        // Hidden detail gating when LibraryBody is not visible, with RefreshSelectedDetails fallback on ShowLibrary.
-        Assert.Contains("if (LibraryBody.Visibility != Visibility.Visible)", main);
-        Assert.Contains("detailDirty = true;", main);
-        Assert.Contains("if (becameVisible && LibraryBody.Visibility == Visibility.Visible && detailDirty)", main);
+        // Hidden detail gating when RecordsWorkspace detail is not visible, with RefreshSelectedDetails fallback on ShowLibrary.
+        Assert.Contains("if (!RecordsWorkspace.IsDetailVisible)", lib);
+        Assert.Contains("detailDirty = true;", lib);
+        Assert.Contains("if (detailDirty)", main);
         Assert.Contains("RefreshSelectedDetails();", main);
-        Assert.Contains("if (LibraryBody.Visibility != Visibility.Visible)", lib);
 
         // Dirty flags raised on notes change, archive, delete, merge, manual todo toggle, and immediate badge update on sync success.
         Assert.Contains("todoBadgeDirty = true;", main);
         Assert.Contains("model.Sync.Status.State == SyncState.Succeeded", main);
         Assert.Contains("todoBadgeDirty = true;", lib);
         Assert.Contains("todoBadgeDirty = true;", conv);
-        Assert.Contains("internal event Action? TodoToggled;", todo);
+        Assert.Contains("public event Action? TodoToggled;", todo);
         Assert.Contains("TodoToggled?.Invoke();", todo);
-        Assert.Contains("win.TodoToggled += OnTodoToggled;", main);
-        Assert.Contains("win.TodoToggled -= OnTodoToggled;", main);
+        Assert.Contains("NotifyTodosChanged();", actionsWs);
 
         // ComboBox dirty checks avoid clearing & recreating ComboBoxItems on unchanged renders.
-        Assert.Contains("speakerDisplayBoxKey", main);
-        Assert.Contains("speakerDisplayItemsKey", main);
-        Assert.Contains("templateBoxItemsKey", main);
-        Assert.Contains("templateBoxSelectedId", main);
+        var recLines = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Lines.cs"));
+        Assert.Contains("speakerDisplayBoxKey", recCs);
+        Assert.Contains("speakerDisplayItemsKey", recLines);
+        Assert.Contains("templateBoxItemsKey", recCs);
+        Assert.Contains("templateBoxSelectedId", recLines);
 
         // RenderSnapshots short-circuits on in-memory metadata key before any disk I/O, clears stale thumbnails on session switch, and decodes off UI thread.
-        var renderSnapshotsMatch = Regex.Match(main, @"(?s)private void RenderSnapshots\(Session session\)\s*\{(?<body>.*?)\r?\n    \}");
+        var renderSnapshotsMatch = Regex.Match(recAudio, @"(?s)private void RenderSnapshots\(Session session\)\s*\{(?<body>.*?)\r?\n    \}");
         Assert.True(renderSnapshotsMatch.Success);
         var snapBody = renderSnapshotsMatch.Groups["body"].Value;
         Assert.DoesNotContain("File.Exists", snapBody);
@@ -68,9 +70,9 @@ public class Wave1WinUiTests
         Assert.Contains("if (nextKey == snapshotsKey) return;", snapBody);
         Assert.Contains("snapshotsSessionId", snapBody);
         Assert.Contains("SnapshotsStrip.Children.Clear();", snapBody);
-        Assert.Contains("LoadAndRenderSnapshotsAsync", snapBody);
-        Assert.Contains("await Task.Run(() =>", main);
-        Assert.Contains("if (libraryClosed || version != snapshotsLoadVersion || selected != sessionId) return;", main);
+        Assert.Contains("LoadSnapshotsAsync", snapBody);
+        Assert.Contains("await Task.Run(() =>", recAudio);
+        Assert.Contains("if (host.IsLibraryClosed || ver != snapshotsLoadVersion || selected != sessionId) return;", recAudio);
     }
 
     [Fact]
@@ -113,7 +115,7 @@ public class Wave1WinUiTests
         XNamespace wp = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
-        foreach (var file in new[] { "MainWindow.xaml", "NotesWindow.xaml" })
+        foreach (var file in new[] { Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml"), "NotesWindow.xaml" })
         {
             var doc = XDocument.Load(Path.Combine(FloraDir(), file));
             var linesList = doc.Descendants(wp + "ItemsControl")
@@ -124,13 +126,13 @@ public class Wave1WinUiTests
             Assert.Equal("True", (string?)linesList.Attribute("ScrollViewer.CanContentScroll"));
         }
 
-        // MainWindow re-applies search highlights when virtualizing containers recycle, skipping DisconnectedItem and redundant empty renders.
-        var mainXaml = Read("MainWindow.xaml");
-        var mainCs = Read("MainWindow.xaml.cs");
-        Assert.Contains("DataContextChanged=\"LineBox_DataContextChanged\"", mainXaml);
-        Assert.Contains("private void LineBox_DataContextChanged(", mainCs);
-        Assert.Contains("box.DataContext is not LineVM", mainCs);
-        Assert.Contains("highlighted.Length == 0 && !box.HasHighlight", mainCs);
+        // RecordsLiveWorkspace re-applies search highlights when virtualizing containers recycle, skipping DisconnectedItem and redundant empty renders.
+        var recXaml = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml"));
+        var recLines = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Lines.cs"));
+        Assert.Contains("DataContextChanged=\"LineBox_DataContextChanged\"", recXaml);
+        Assert.Contains("private void LineBox_DataContextChanged(", recLines);
+        Assert.Contains("b.DataContext is LineVM", recLines);
+        Assert.Contains("highlighted.Length > 0 || b.HasHighlight", recLines);
 
         // SelectableText coalesces Text+Marks changes, avoids double ApplyHighlight, passes real PixelsPerDip, and walks realized visuals for ItemsControl.
         var st = Read("SelectableText.cs");
@@ -201,9 +203,9 @@ public class Wave1WinUiTests
     }
 
     [Fact]
-    public void AskMeetingWindowStreamsResponsesWithThrottlingAndCancellation()
+    public void AiAskPanelStreamsResponsesWithThrottlingAndCancellation()
     {
-        var cs = Read("AskMeetingWindow.cs");
+        var cs = Read(Path.Combine("Workspaces", "Inspector", "AiAskPanel.xaml.cs"));
         Assert.Contains("MeetingQa.AskSessionStreamAsync(", cs);
         Assert.Contains("MeetingQa.AskGroupStreamAsync(", cs);
         Assert.DoesNotContain("MeetingQa.AskSessionAsync(", cs);
@@ -217,12 +219,12 @@ public class Wave1WinUiTests
     }
 
     [Fact]
-    public void MainWindowAndWeChatWindowShareSingleWeChatFolderCacheAndPollingTimer()
+    public void MainWindowAndWeChatSourcePanelShareSingleWeChatFolderCacheAndPollingTimer()
     {
         var cache = Read("WeChatSharedCache.cs");
         var app = Read("App.xaml.cs");
         var conv = Read("MainWindow.Conversations.cs");
-        var wechat = Read("WeChatWindow.xaml.cs");
+        var wechat = Read(Path.Combine("Workspaces", "Sources", "WeChatSourcePanel.xaml.cs"));
 
         Assert.Contains("internal sealed class WeChatSharedCache : IDisposable", cache);
         Assert.Contains("TimeSpan.FromSeconds(8)", cache);
@@ -234,7 +236,7 @@ public class Wave1WinUiTests
         Assert.Contains("internal WeChatSharedCache WeChatCache", app);
         Assert.Contains("WeChatCache?.Dispose();", app);
 
-        // Neither MainWindow nor WeChatWindow should own its own 8s WeChat polling DispatcherTimer or call WeChatFolder.Scan directly.
+        // Neither MainWindow nor WeChatSourcePanel should own its own 8s WeChat polling DispatcherTimer or call WeChatFolder.Scan directly.
         Assert.DoesNotContain("WeChatFolder.Scan(", conv);
         Assert.DoesNotContain("DispatcherTimer", conv);
         Assert.Contains("chatCache.Attach()", conv);
@@ -245,6 +247,6 @@ public class Wave1WinUiTests
         Assert.Contains("sharedCache.Attach()", wechat);
         Assert.Contains("cacheLease?.Dispose();", wechat);
         // Single-file preview remains independent via WeChatSnapshot.ReadExport.
-        Assert.Contains("WeChatSnapshot.ReadExport(path, token)", wechat);
+        Assert.Contains("WeChatSnapshot.ReadExport(", wechat);
     }
 }

@@ -602,10 +602,10 @@ public sealed class Wave2ATodoCenterTests : IDisposable
     public void WindowsAndAndroidTodoCenters_PreserveSafetyThemeAndDebounceContracts()
     {
         var root = RepoRoot();
-        var win = File.ReadAllText(Path.Combine(root, "src", "Flora", "TodoCenterWindow.cs"));
+        var win = File.ReadAllText(Path.Combine(root, "src", "Flora", "Workspaces", "Actions", "TodosPanel.xaml.cs"));
         Assert.Contains("TodoCenter.CollectUnified(", win);
         Assert.Contains("await Task.Run(() =>", win);
-        Assert.Contains("if (closed || version != loadVersion) return;", win);
+        Assert.Contains("if (version != loadVersion) return;", win);
         Assert.Contains("cachedAll", win);
         Assert.Contains("renderedActions", win);
         Assert.Contains("expected: rendered", win);
@@ -614,11 +614,11 @@ public sealed class Wave2ATodoCenterTests : IDisposable
         Assert.Contains("searchDebounce.Stop();", win);
         Assert.Contains("TodoCenter.PromoteToCommitment(", win);
         Assert.Contains("StaleActionException", win);
-        Assert.Contains("Followup.SourceChanged()", win);
-        Assert.Contains("NotifyExternalActionChange()", win);
-        Assert.Contains("internal event Action? TodoToggled;", win);
+        Assert.Contains("public event Action? TodoToggled;", win);
         Assert.Contains("TodoToggled?.Invoke();", win);
-        Assert.Contains("ResearchWindow.OpenLibrary(", win);
+        Assert.Contains("onOpenConfirmedEditor?.Invoke()", win);
+        Assert.Contains("FollowupViewHost.SourceChanged();",
+            File.ReadAllText(Path.Combine(root, "src", "Flora", "Workspaces", "ActionsTodosWorkspace.xaml.cs")));
 
         // RenderList must filter cachedAll strictly in memory without reloading from Store or ResearchBook.
         var renderMatch = Regex.Match(win, @"(?s)private void RenderList\(\)\s*\{(?<body>.*?)\r?\n    \}");

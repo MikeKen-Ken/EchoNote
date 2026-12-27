@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -12,7 +12,7 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="&#xA;识别成 " xml:space="preserve">
+  <data name="&#10;识别成 " xml:space="preserve">
     <value>
 Recognized as </value>
   </data>
@@ -4591,7 +4591,7 @@ Recognized as </value>
   <data name="可手工补录中断期间遗漏的发言，支持按「发言人: 内容」每行一句批量插入，随后可重新生成 AI 纪要。" xml:space="preserve">
     <value>Manually insert speech missed during an outage. Supports one line per utterance in 'Speaker: text' format, then regenerate AI notes.</value>
   </data>
-  <data name="例如：&#xA;张三: 刚才断电期间确定下周三发布&#xA;李四: 我这边负责联调测试" xml:space="preserve">
+  <data name="例如：&#10;张三: 刚才断电期间确定下周三发布&#10;李四: 我这边负责联调测试" xml:space="preserve">
     <value>Example:
 Alice: We confirmed release for next Wednesday
 Bob: I will handle integration testing</value>
@@ -4945,7 +4945,7 @@ Bob: I will handle integration testing</value>
     <value>Waits in the menu bar after login, without opening windows.</value>
   </data>
   <data name="当前不是安装版（开发版），不能开机自启。" xml:space="preserve">
-    <value>This is not an installed copy (development build), so it can&#x27;t open at login.</value>
+    <value>This is not an installed copy (development build), so it can't open at login.</value>
   </data>
   <data name="识别线程数" xml:space="preserve">
     <value>Recognition threads</value>
@@ -6679,7 +6679,7 @@ Bob: I will handle integration testing</value>
     <value>✓ Save</value>
   </data>
   <data name="「{0}」将写入本机跨源承诺台账并关联原会议来源；该记录仅保存在本机，不进入云同步。" xml:space="preserve">
-    <value>&quot;{0}&quot; will be written to the local cross-source commitment ledger linked to its source meeting. It stays local and is not cloud-synced.</value>
+    <value>"{0}" will be written to the local cross-source commitment ledger linked to its source meeting. It stays local and is not cloud-synced.</value>
   </data>
   <data name="上一个匹配 (Shift+Enter)" xml:space="preserve">
     <value>Previous match (Shift+Enter)</value>
@@ -7123,7 +7123,7 @@ Bob: I will handle integration testing</value>
     <value>Another import is running. Wait or cancel before dropping more files.</value>
   </data>
   <data name="正在执行「{0}」。要取消当前后台任务并立即开始会议吗？" xml:space="preserve">
-    <value>&quot;{0}&quot; is running in the background. Cancel it and start the meeting now?</value>
+    <value>"{0}" is running in the background. Cancel it and start the meeting now?</value>
   </data>
   <data name="此前原话（{0}）：{1}" xml:space="preserve">
     <value>Earlier quote ({0}): {1}</value>
@@ -7198,7 +7198,7 @@ Bob: I will handle integration testing</value>
     <value>Glossary: spellings and translations for names, products, and terms</value>
   </data>
   <data name="试听原声（{0}）：“{1}”" xml:space="preserve">
-    <value>Preview audio ({0}): &quot;{1}&quot;</value>
+    <value>Preview audio ({0}): "{1}"</value>
   </data>
   <data name="该确认承诺已在其他窗口更新，已刷新最新状态" xml:space="preserve">
     <value>This confirmed commitment was updated in another window and has been refreshed.</value>
@@ -7349,5 +7349,593 @@ Bob: I will handle integration testing</value>
   </data>
   <data name="音色复刻成功，可点击「试听我的声音」确认效果" xml:space="preserve">
     <value>Voice cloned. Click "Preview my voice" to check the result.</value>
+  </data>
+  <data name="6 位配对解锁码" xml:space="preserve">
+    <value>6-digit pairing PIN</value>
+  </data>
+  <data name="AI 服务 · 当前使用" xml:space="preserve">
+    <value>AI Service · Active</value>
+  </data>
+  <data name="AI 服务设置" xml:space="preserve">
+    <value>AI Service Settings</value>
+  </data>
+  <data name="AI 纪要在过往会议里标出、词库还没有的词。勾选后一键加入词库。" xml:space="preserve">
+    <value>Terms flagged by AI notes in past meetings that are not yet in the glossary. Check to add.</value>
+  </data>
+  <data name="AI 追问与时间线" xml:space="preserve">
+    <value>AI Ask &amp; Timeline</value>
+  </data>
+  <data name="{0:yyyy-MM-dd HH:mm} · {1} 句" xml:space="preserve">
+    <value>{0:yyyy-MM-dd HH:mm} · {1} lines</value>
+  </data>
+  <data name="{0} 小时 {1} 分" xml:space="preserve">
+    <value>{0} hr {1} min</value>
+  </data>
+  <data name="{0} 条结果" xml:space="preserve">
+    <value>{0} results</value>
+  </data>
+  <data name="↑↓ 选择 · Enter 直达 · Esc 关闭" xml:space="preserve">
+    <value>↑↓ Select · Enter Open · Esc Close</value>
+  </data>
+  <data name="✓ 已复制 Markdown 纪要到剪贴板" xml:space="preserve">
+    <value>✓ Markdown summary copied to clipboard</value>
+  </data>
+  <data name="一键复制 Markdown 纪要" xml:space="preserve">
+    <value>Copy Markdown Summary</value>
+  </data>
+  <data name="一键复制 Markdown 纪要 (Ctrl+Shift+C)" xml:space="preserve">
+    <value>Copy Markdown Summary (Ctrl+Shift+C)</value>
+  </data>
+  <data name="下载并转写" xml:space="preserve">
+    <value>Download &amp; Transcribe</value>
+  </data>
+  <data name="云同步未开启 · 点击前往「设置 › 集成与云同步」" xml:space="preserve">
+    <value>Cloud sync off · Click to open Settings › Integrations &amp; Sync</value>
+  </data>
+  <data name="仅按精确同音/错写替换（不开启模糊匹配）" xml:space="preserve">
+    <value>Replace exact aliases only (no fuzzy matching)</value>
+  </data>
+  <data name="从队列中移除这条记录？" xml:space="preserve">
+    <value>Remove this item from the queue?</value>
+  </data>
+  <data name="使用本地 Qwen3-ASR 1.7B GPU 引擎（高精度中文/英文/方言）" xml:space="preserve">
+    <value>Use local Qwen3-ASR 1.7B GPU engine (high-accuracy CN/EN/dialects)</value>
+  </data>
+  <data name="保留本机压缩录音以支持逐字稿点句回听" xml:space="preserve">
+    <value>Keep compressed local audio for click-to-replay transcript</value>
+  </data>
+  <data name="偏好与习惯" xml:space="preserve">
+    <value>Preferences</value>
+  </data>
+  <data name="停止监听" xml:space="preserve">
+    <value>Stop Watching</value>
+  </data>
+  <data name="停靠回主窗口" xml:space="preserve">
+    <value>Dock to Main Window</value>
+  </data>
+  <data name="全局命令面板" xml:space="preserve">
+    <value>Command Palette</value>
+  </data>
+  <data name="全局搜索与命令 (Ctrl+K)" xml:space="preserve">
+    <value>Search &amp; Commands (Ctrl+K)</value>
+  </data>
+  <data name="共享保护" xml:space="preserve">
+    <value>Share Protection</value>
+  </data>
+  <data name="关联后仅在本机记住目录，微信记录只读，不上传或同步。可在左侧栏或 Ctrl+K 搜索所有微信消息。" xml:space="preserve">
+    <value>Folder is saved locally only; WeChat exports stay read-only and are never uploaded. Search via sidebar or Ctrl+K.</value>
+  </data>
+  <data name="关联客户（仅本机，MCP 自动剥离）" xml:space="preserve">
+    <value>Customer tag (local only, stripped from MCP)</value>
+  </data>
+  <data name="关闭右侧抽屉" xml:space="preserve">
+    <value>Close Inspector Drawer</value>
+  </data>
+  <data name="切换会议实时录音与转写" xml:space="preserve">
+    <value>Start or stop live meeting transcription</value>
+  </data>
+  <data name="切换到会议记录与实时面板" xml:space="preserve">
+    <value>Switch to Records &amp; Live workspace</value>
+  </data>
+  <data name="切换浅色 / 深色主题" xml:space="preserve">
+    <value>Toggle Light / Dark theme</value>
+  </data>
+  <data name="创建" xml:space="preserve">
+    <value>Create</value>
+  </data>
+  <data name="加入文件…" xml:space="preserve">
+    <value>Add Files…</value>
+  </data>
+  <data name="单个文件快速转写成会议记录，或粘贴网页视频链接自动下载音轨识别。" xml:space="preserve">
+    <value>Transcribe a single audio/video file or paste a video URL to extract and transcribe.</value>
+  </data>
+  <data name="原记忆内容：" xml:space="preserve">
+    <value>Prior memory:</value>
+  </data>
+  <data name="只看本分组" xml:space="preserve">
+    <value>This group only</value>
+  </data>
+  <data name="同分组" xml:space="preserve">
+    <value>Same group</value>
+  </data>
+  <data name="同声传译 · 按键说话" xml:space="preserve">
+    <value>Simultaneous · Push-to-Talk</value>
+  </data>
+  <data name="同声传译 · 播报声音" xml:space="preserve">
+    <value>Simultaneous · Voice Output</value>
+  </data>
+  <data name="同声传译 · 虚拟麦克风" xml:space="preserve">
+    <value>Simultaneous · Virtual Mic</value>
+  </data>
+  <data name="同时记住 TA 的声纹（跨会议自动识别）" xml:space="preserve">
+    <value>Remember this voiceprint (auto-identify across meetings)</value>
+  </data>
+  <data name="向会议内容提问" xml:space="preserve">
+    <value>Ask about the meeting</value>
+  </data>
+  <data name="启用该词条" xml:space="preserve">
+    <value>Enable term</value>
+  </data>
+  <data name="命令面板" xml:space="preserve">
+    <value>Command Palette</value>
+  </data>
+  <data name="在「设置 › 集成与云同步」里接入一个大模型后可以生成纪要。" xml:space="preserve">
+    <value>Configure an LLM in Settings › Integrations &amp; Sync to generate notes.</value>
+  </data>
+  <data name="在「设置 › 集成与云同步」里接入大模型后可以生成纪要。" xml:space="preserve">
+    <value>Configure an LLM in Settings › Integrations &amp; Sync to generate notes.</value>
+  </data>
+  <data name="在左侧栏创建新的会议分组" xml:space="preserve">
+    <value>Create a new meeting group in sidebar</value>
+  </data>
+  <data name="在当前微信来源与会议中快速检索" xml:space="preserve">
+    <value>Quickly search across WeChat exports and meetings</value>
+  </data>
+  <data name="基于本场或同分组会议的逐字稿与纪要进行流式问答，支持追问细节与核对结论。" xml:space="preserve">
+    <value>Streaming Q&amp;A grounded in transcripts and notes from this meeting or group.</value>
+  </data>
+  <data name="复制 IDE 开发上下文" xml:space="preserve">
+    <value>Copy IDE Dev Context</value>
+  </data>
+  <data name="复制失败，请手动复制上方命令。" xml:space="preserve">
+    <value>Copy failed. Please copy the command above manually.</value>
+  </data>
+  <data name="复制当前会议纪要与逐字稿 (Ctrl+Shift+C)" xml:space="preserve">
+    <value>Copy current meeting notes and transcript (Ctrl+Shift+C)</value>
+  </data>
+  <data name="完成后系统提示" xml:space="preserve">
+    <value>Notify when done</value>
+  </data>
+  <data name="对话追问" xml:space="preserve">
+    <value>Q&amp;A Follow-up</value>
+  </data>
+  <data name="导入完成" xml:space="preserve">
+    <value>Import Complete</value>
+  </data>
+  <data name="导入音视频或链接" xml:space="preserve">
+    <value>Import Media or URL</value>
+  </data>
+  <data name="将使用本机 Qwen3-ASR 1.7B GPU 引擎转写，支持词库上下文增强与 VAD 批处理。" xml:space="preserve">
+    <value>Uses local Qwen3-ASR 1.7B GPU engine with glossary context &amp; VAD batching.</value>
+  </data>
+  <data name="已加入 {0} 个文件，{1} 个失败或不支持。" xml:space="preserve">
+    <value>Queued {0} files ({1} failed or unsupported).</value>
+  </data>
+  <data name="已加入录音收件箱 {0} 个文件" xml:space="preserve">
+    <value>Added {0} files to Recording Inbox</value>
+  </data>
+  <data name="已同步 {0:HH:mm}" xml:space="preserve">
+    <value>Synced {0:HH:mm}</value>
+  </data>
+  <data name="已复制 mcp.json 配置，可直接粘贴到客户端 MCP 设置。" xml:space="preserve">
+    <value>Copied mcp.json config; paste directly into your client MCP settings.</value>
+  </data>
+  <data name="已导出 {0}" xml:space="preserve">
+    <value>Exported {0}</value>
+  </data>
+  <data name="已打开单文件导出 · {0} 条消息" xml:space="preserve">
+    <value>Opened single export · {0} messages</value>
+  </data>
+  <data name="已改名为「{0}」" xml:space="preserve">
+    <value>Renamed to "{0}"</value>
+  </data>
+  <data name="已改名为「{0}」并记住 TA 的声纹" xml:space="preserve">
+    <value>Renamed to "{0}" and voiceprint remembered</value>
+  </data>
+  <data name="常被认错成（多个用逗号分隔）" xml:space="preserve">
+    <value>Common misrecognitions (comma-separated)</value>
+  </data>
+  <data name="开始实时收听" xml:space="preserve">
+    <value>Start Live Listening</value>
+  </data>
+  <data name="弹出到独立窗口（支持副屏停靠，隐私视图自动防录屏）" xml:space="preserve">
+    <value>Pop out to secondary window (auto capture-protected for private views)</value>
+  </data>
+  <data name="当前使用常规识别引擎。" xml:space="preserve">
+    <value>Using standard recognition engine.</value>
+  </data>
+  <data name="当前使用常规识别引擎；勾选上方可使用 Qwen3-ASR GPU 引擎。" xml:space="preserve">
+    <value>Using standard engine; check above to use Qwen3-ASR GPU.</value>
+  </data>
+  <data name="录音收件箱、导入音视频、手机直传与微信关联" xml:space="preserve">
+    <value>Recording Inbox, Media Import, Phone Transfer &amp; WeChat Link</value>
+  </data>
+  <data name="录音收件箱暂不可用，请检查数据目录权限。" xml:space="preserve">
+    <value>Recording Inbox unavailable; check data folder permissions.</value>
+  </data>
+  <data name="待办与跟进" xml:space="preserve">
+    <value>Actions &amp; Follow-ups</value>
+  </data>
+  <data name="待同步 {0}" xml:space="preserve">
+    <value>Pending {0}</value>
+  </data>
+  <data name="微信来源关联" xml:space="preserve">
+    <value>WeChat Source Link</value>
+  </data>
+  <data name="快捷命令" xml:space="preserve">
+    <value>Command</value>
+  </data>
+  <data name="恢复本地底稿" xml:space="preserve">
+    <value>Restore Local Draft</value>
+  </data>
+  <data name="或从视频链接导入" xml:space="preserve">
+    <value>Or import from video URL</value>
+  </data>
+  <data name="手机直传暂不可用" xml:space="preserve">
+    <value>Phone Transfer Unavailable</value>
+  </data>
+  <data name="打开单个导出文件…" xml:space="preserve">
+    <value>Open Single Export File…</value>
+  </data>
+  <data name="打开对话与实时" xml:space="preserve">
+    <value>Open Records &amp; Live</value>
+  </data>
+  <data name="打开导入与数据源" xml:space="preserve">
+    <value>Open Sources &amp; Import</value>
+  </data>
+  <data name="打开所在文件夹" xml:space="preserve">
+    <value>Open Folder</value>
+  </data>
+  <data name="打开知识与复盘" xml:space="preserve">
+    <value>Open Knowledge &amp; Review</value>
+  </data>
+  <data name="打开行动与待办" xml:space="preserve">
+    <value>Open Actions &amp; Todos</value>
+  </data>
+  <data name="拖拽单个音视频到这里（拖入多个文件会自动送入录音收件箱）" xml:space="preserve">
+    <value>Drop a single audio/video file here (multiple files auto-queue into Inbox)</value>
+  </data>
+  <data name="拖拽录音文件到这里，或点击右上角加入批量转写队列。" xml:space="preserve">
+    <value>Drop audio files here or click Add Files to queue batch transcription.</value>
+  </data>
+  <data name="指定译法（例如：en=EchoNote，多语种逗号分隔）" xml:space="preserve">
+    <value>Target translations (e.g. en=EchoNote, comma-separated)</value>
+  </data>
+  <data name="按声纹区分不同发言人" xml:space="preserve">
+    <value>Identify speakers by voiceprint</value>
+  </data>
+  <data name="按证据追问" xml:space="preserve">
+    <value>Ask by Evidence</value>
+  </data>
+  <data name="提问" xml:space="preserve">
+    <value>Ask</value>
+  </data>
+  <data name="搜索会议、微信消息、待办、项目记忆、设置或快捷命令…" xml:space="preserve">
+    <value>Search meetings, WeChat, todos, project memory, settings, or commands…</value>
+  </data>
+  <data name="搜索记忆、来源或客户" xml:space="preserve">
+    <value>Search memory, source, or customer</value>
+  </data>
+  <data name="搜索设置项（如：远程 ASR、隐藏共享、词库、同步、MCP）" xml:space="preserve">
+    <value>Search settings (e.g. Remote ASR, Capture, Glossary, Sync, MCP)</value>
+  </data>
+  <data name="搜索词条或常见错写" xml:space="preserve">
+    <value>Search terms or aliases</value>
+  </data>
+  <data name="新建项目分组" xml:space="preserve">
+    <value>New Project Group</value>
+  </data>
+  <data name="无法保存分组，请检查数据目录权限。" xml:space="preserve">
+    <value>Failed to save group. Check data folder permissions.</value>
+  </data>
+  <data name="无法获取当前程序路径。" xml:space="preserve">
+    <value>Unable to resolve current executable path.</value>
+  </data>
+  <data name="无法读取该导出文件。" xml:space="preserve">
+    <value>Failed to read this export file.</value>
+  </data>
+  <data name="暂无项目分组，可先在工作区中新建分组。" xml:space="preserve">
+    <value>No project groups yet. Create one in the workspace sidebar.</value>
+  </data>
+  <data name="更换工具程序" xml:space="preserve">
+    <value>Change Tool</value>
+  </data>
+  <data name="未指定" xml:space="preserve">
+    <value>Unassigned</value>
+  </data>
+  <data name="未能加入录音收件箱，请检查格式和权限。" xml:space="preserve">
+    <value>Failed to queue files into Recording Inbox. Check format and permissions.</value>
+  </data>
+  <data name="未配置 AI 服务" xml:space="preserve">
+    <value>AI Service Not Configured</value>
+  </data>
+  <data name="本场会议未保留本地录音，可在「设置 › 会议与纪要」开启录音回听" xml:space="preserve">
+    <value>No local audio kept. Enable audio retention in Settings › Meeting &amp; Notes.</value>
+  </data>
+  <data name="本机局域网地址" xml:space="preserve">
+    <value>Local LAN URL</value>
+  </data>
+  <data name="本项目全部" xml:space="preserve">
+    <value>All in project</value>
+  </data>
+  <data name="来源与导入" xml:space="preserve">
+    <value>Sources &amp; Import</value>
+  </data>
+  <data name="来源与待办编辑器" xml:space="preserve">
+    <value>Sources &amp; Action Editor</value>
+  </data>
+  <data name="来源出处" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="来源编辑器" xml:space="preserve">
+    <value>Source Editor</value>
+  </data>
+  <data name="松开鼠标导入 {0} 个音视频文件" xml:space="preserve">
+    <value>Release to import {0} media files</value>
+  </data>
+  <data name="查看全局待办、重点跟进与已确认承诺" xml:space="preserve">
+    <value>View unified todos, follow-ups &amp; confirmed commitments</value>
+  </data>
+  <data name="查看项目记忆、日周复盘、词库与纪要模板" xml:space="preserve">
+    <value>View project memory, daily/weekly reviews, glossary &amp; templates</value>
+  </data>
+  <data name="标准写法（区分大小写）" xml:space="preserve">
+    <value>Canonical spelling (case-sensitive)</value>
+  </data>
+  <data name="核心决策" xml:space="preserve">
+    <value>Key Decision</value>
+  </data>
+  <data name="清空背景" xml:space="preserve">
+    <value>Clear Context</value>
+  </data>
+  <data name="独立窗口" xml:space="preserve">
+    <value>Pop Out</value>
+  </data>
+  <data name="生成一次性 PIN 加密二维码或配对码，在手机版「设置 › 云同步」扫码或粘贴即可一键导入云同步与 AI 服务，全程本机加密。" xml:space="preserve">
+    <value>Generate a one-time PIN-encrypted QR code or pairing payload to import Cloud Sync and AI keys on mobile.</value>
+  </data>
+  <data name="生成手机配对码" xml:space="preserve">
+    <value>Generate Pairing Code</value>
+  </data>
+  <data name="监听文件夹…" xml:space="preserve">
+    <value>Watch Folder…</value>
+  </data>
+  <data name="知识与复盘" xml:space="preserve">
+    <value>Knowledge &amp; Review</value>
+  </data>
+  <data name="移除记录" xml:space="preserve">
+    <value>Remove Entry</value>
+  </data>
+  <data name="立即切换应用外观主题" xml:space="preserve">
+    <value>Toggle application color theme</value>
+  </data>
+  <data name="筛选原话、结论或微信消息" xml:space="preserve">
+    <value>Filter quotes, decisions, or WeChat messages</value>
+  </data>
+  <data name="类别" xml:space="preserve">
+    <value>Category</value>
+  </data>
+  <data name="粘贴 B站 / YouTube / 网页视频链接" xml:space="preserve">
+    <value>Paste Bilibili / YouTube / Video URL</value>
+  </data>
+  <data name="约束条件" xml:space="preserve">
+    <value>Constraint</value>
+  </data>
+  <data name="结束当前会议" xml:space="preserve">
+    <value>End Current Meeting</value>
+  </data>
+  <data name="给一组同项目、同客户或同主题的会议建一个分组：" xml:space="preserve">
+    <value>Create a group for meetings sharing a project, client, or topic:</value>
+  </data>
+  <data name="编辑原文与译文" xml:space="preserve">
+    <value>Edit Source &amp; Translation</value>
+  </data>
+  <data name="自动区分发言人" xml:space="preserve">
+    <value>Auto-separate speakers</value>
+  </data>
+  <data name="自动生成 AI 纪要" xml:space="preserve">
+    <value>Auto-generate AI notes</value>
+  </data>
+  <data name="范围：{0} · 同分组全部会议" xml:space="preserve">
+    <value>Scope: {0} · All meetings in group</value>
+  </data>
+  <data name="范围：仅当前会议" xml:space="preserve">
+    <value>Scope: Current meeting only</value>
+  </data>
+  <data name="补充说明（仅用于 AI 辅助理解）" xml:space="preserve">
+    <value>Notes (context hint for AI only)</value>
+  </data>
+  <data name="记录与实时" xml:space="preserve">
+    <value>Records &amp; Live</value>
+  </data>
+  <data name="记忆内容" xml:space="preserve">
+    <value>Memory Content</value>
+  </data>
+  <data name="设置 › 会议与纪要" xml:space="preserve">
+    <value>Settings › Meeting &amp; Notes</value>
+  </data>
+  <data name="设置 › 发言人与声纹" xml:space="preserve">
+    <value>Settings › Speakers &amp; Voiceprints</value>
+  </data>
+  <data name="设置 › 字幕与翻译" xml:space="preserve">
+    <value>Settings › Subtitles &amp; Translation</value>
+  </data>
+  <data name="设置 › 语音与词库" xml:space="preserve">
+    <value>Settings › Speech &amp; Glossary</value>
+  </data>
+  <data name="设置 › 通用" xml:space="preserve">
+    <value>Settings › General</value>
+  </data>
+  <data name="设置 › 集成与云同步" xml:space="preserve">
+    <value>Settings › Integrations &amp; Sync</value>
+  </data>
+  <data name="证据多选溯源" xml:space="preserve">
+    <value>Multi-Evidence Q&amp;A</value>
+  </data>
+  <data name="识别选项" xml:space="preserve">
+    <value>Transcription Options</value>
+  </data>
+  <data name="词库分组（留空表示通用词条）" xml:space="preserve">
+    <value>Glossary scope (blank for global)</value>
+  </data>
+  <data name="译文（留空可清除）" xml:space="preserve">
+    <value>Translation (leave blank to clear)</value>
+  </data>
+  <data name="试一下纠正效果" xml:space="preserve">
+    <value>Test Correction</value>
+  </data>
+  <data name="语音与词库" xml:space="preserve">
+    <value>Speech &amp; Glossary</value>
+  </data>
+  <data name="请先在「设置 › 集成与云同步」中配置 AI 服务。" xml:space="preserve">
+    <value>Configure an AI service in Settings › Integrations &amp; Sync first.</value>
+  </data>
+  <data name="请先配置 AI 大模型后再提问。" xml:space="preserve">
+    <value>Configure an LLM before asking questions.</value>
+  </data>
+  <data name="请先配置 AI 大模型，配置完成后即可追问会议细节。" xml:space="preserve">
+    <value>Configure an LLM to ask follow-up questions about meetings.</value>
+  </data>
+  <data name="请在「导入与数据源 › 微信来源」中关联导出目录。" xml:space="preserve">
+    <value>Link your WeChat export folder in Sources &amp; Import › WeChat.</value>
+  </data>
+  <data name="输入一句话试试自动纠正效果" xml:space="preserve">
+    <value>Enter a sentence to preview glossary correction</value>
+  </data>
+  <data name="输入新的分组名称：" xml:space="preserve">
+    <value>Enter new group name:</value>
+  </data>
+  <data name="这场会议还没有纪要，点击下方或上方「生成纪要」即可开始整理。" xml:space="preserve">
+    <value>No notes yet. Click Generate Notes below or above to start.</value>
+  </data>
+  <data name="选中多条证据后向 AI 提问" xml:space="preserve">
+    <value>Select multiple evidence items to ask AI</value>
+  </data>
+  <data name="选择录音监听文件夹" xml:space="preserve">
+    <value>Select folder to watch for recordings</value>
+  </data>
+  <data name="选择本地音视频文件…" xml:space="preserve">
+    <value>Choose Audio / Video File…</value>
+  </data>
+  <data name="配置 AI 服务" xml:space="preserve">
+    <value>Configure AI Service</value>
+  </data>
+  <data name="集成与云同步" xml:space="preserve">
+    <value>Integrations &amp; Sync</value>
+  </data>
+  <data name="需求与约定" xml:space="preserve">
+    <value>Requirement</value>
+  </data>
+  <data name="首次扫码配对，地址变化后请重新配对。启用后台接收后，拾声在托盘运行时仍能收取录音并回传结果。" xml:space="preserve">
+    <value>Scan once to pair; re-pair if LAN IP changes. Background mode keeps receiving files while minimized to tray.</value>
+  </data>
+  <data name="＋ 新建" xml:space="preserve">
+    <value>+ New</value>
+  </data>
+  <data name="已复制 Markdown 纪要" xml:space="preserve">
+    <value>Markdown notes copied</value>
+  </data>
+  <data name="记住声纹（跨会议自动识别）" xml:space="preserve">
+    <value>Remember voiceprint (auto-recognize across meetings)</value>
+  </data>
+  <data name="搜索会议、设置或快捷操作…" xml:space="preserve">
+    <value>Search meetings, settings, or actions…</value>
+  </data>
+  <data name="未找到匹配结果" xml:space="preserve">
+    <value>No matching results</value>
+  </data>
+  <data name="快捷操作" xml:space="preserve">
+    <value>Quick Actions</value>
+  </data>
+  <data name="打开设置" xml:space="preserve">
+    <value>Open Settings</value>
+  </data>
+  <data name="切换翻译字幕" xml:space="preserve">
+    <value>Toggle Subtitle Translation</value>
+  </data>
+  <data name="打开待办中心" xml:space="preserve">
+    <value>Open Todo Center</value>
+  </data>
+  <data name="打开纪要模板" xml:space="preserve">
+    <value>Open Templates</value>
+  </data>
+  <data name="切换侧边栏" xml:space="preserve">
+    <value>Toggle Sidebar</value>
+  </data>
+  <data name="展开/收起 AI 参谋" xml:space="preserve">
+    <value>Toggle AI Coach</value>
+  </data>
+  <data name="快捷键" xml:space="preserve">
+    <value>Keyboard Shortcuts</value>
+  </data>
+  <data name="我方" xml:space="preserve">
+    <value>Me</value>
+  </data>
+  <data name="对方" xml:space="preserve">
+    <value>Other</value>
+  </data>
+  <data name="还没有项目分组" xml:space="preserve">
+    <value>No project groups yet</value>
+  </data>
+  <data name="实时面板内搜索逐字稿…" xml:space="preserve">
+    <value>Search live transcript…</value>
+  </data>
+  <data name="允许客户端 MCP 只读查询已授权的会议与项目记忆（不含客户名、微信与个人随手记）。" xml:space="preserve">
+    <value>Allow MCP clients read-only access to authorized meetings and project memory (excludes customer names, WeChat, and scratchpad notes).</value>
+  </data>
+  <data name="可在本机其他 AI 编程工具中通过 MCP 只读检索已授权会议。" xml:space="preserve">
+    <value>Query authorized meetings read-only via MCP from local AI coding tools.</value>
+  </data>
+  <data name="全部勾选" xml:space="preserve">
+    <value>Select All</value>
+  </data>
+  <data name="全部取消" xml:space="preserve">
+    <value>Clear All</value>
+  </data>
+  <data name="已取消全部授权。" xml:space="preserve">
+    <value>All authorizations revoked.</value>
+  </data>
+  <data name="已保存 MCP 授权。" xml:space="preserve">
+    <value>MCP authorizations saved.</value>
+  </data>
+  <data name="已复制 mcp.json 配置。" xml:space="preserve">
+    <value>mcp.json configuration copied.</value>
+  </data>
+  <data name="跳转" xml:space="preserve">
+    <value>Jump</value>
+  </data>
+  <data name="开启 AI 参谋后，将实时提炼重点、建议答复并提醒风险。" xml:space="preserve">
+    <value>Enable AI Coach for live focus points, reply suggestions, and risk alerts.</value>
+  </data>
+  <data name="暂未开启" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="同时收听我的麦克风" xml:space="preserve">
+    <value>Include my microphone</value>
+  </data>
+  <data name="以后自动开启" xml:space="preserve">
+    <value>Auto-enable next time</value>
+  </data>
+  <data name="快捷键一览" xml:space="preserve">
+    <value>Shortcuts</value>
+  </data>
+  <data name="搜索：⌘F · 侧边栏/参谋：⌘B · 字号：⌘+/⌘-/⌘0 · 命令面板：⌘K · 复制 MD：⌘⇧C · 播放/暂停：Space · 快进/退：←/→" xml:space="preserve">
+    <value>Search: ⌘F · Sidebar/Coach: ⌘B · Text Size: ⌘+/⌘-/⌘0 · Palette: ⌘K · Copy MD: ⌘⇧C · Play/Pause: Space · Seek: ←/→</value>
+  </data>
+  <data name="结束当前会议？" xml:space="preserve">
+    <value>End current meeting?</value>
+  </data>
+  <data name="将停止录音并自动整理最终纪要。" xml:space="preserve">
+    <value>Recording will stop and final meeting notes will be generated automatically.</value>
   </data>
 </root>

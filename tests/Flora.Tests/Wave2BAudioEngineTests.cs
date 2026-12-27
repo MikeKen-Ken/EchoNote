@@ -30,10 +30,10 @@ public sealed class Wave2BAudioEngineTests : IDisposable
     }
 
     [Fact]
-    public void SpeakersWindow_AndWindowsAudioArchive_MatchWave2BContracts()
+    public void SpeakersInspectorPanel_AndWindowsAudioArchive_MatchWave2BContracts()
     {
         var root = RepoRoot();
-        var speakersCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "SpeakersWindow.cs"));
+        var speakersCs = File.ReadAllText(Path.Combine(root, "src", "Flora", "Workspaces", "Inspector", "SpeakersInspectorPanel.xaml.cs"));
         var audioCs = File.ReadAllText(Path.Combine(root, "src", "Flora.Platform.Windows", "WindowsAudioArchive.cs"));
 
         // LocalAudioPlayer exact cross-module contract + atomic ResetWith & tightened EOF threshold.
@@ -48,8 +48,8 @@ public sealed class Wave2BAudioEngineTests : IDisposable
         Assert.Contains("TimeSpan.FromMilliseconds(50)", audioCs);
         Assert.DoesNotContain("TimeSpan.FromMilliseconds(150)", audioCs);
 
-        // SpeakersWindow independent previewPlayer lifecycle, handle-releasing Unload, exception guard & onPreviewStarting contract.
-        Assert.Contains("public SpeakersWindow(AppModel model, string sessionId, Action? onPreviewStarting = null)", speakersCs);
+        // SpeakersInspectorPanel independent previewPlayer lifecycle, handle-releasing Unload, exception guard & onPreviewStarting contract.
+        Assert.Contains("public void Bind(AppModel appModel, string? sid, Action? previewStartingCallback = null)", speakersCs);
         Assert.Contains("onPreviewStarting?.Invoke();", speakersCs);
         Assert.Contains("private readonly LocalAudioPlayer previewPlayer = new();", speakersCs);
         Assert.Contains("previewPlayer.StateChanged += OnPreviewStateChanged;", speakersCs);
@@ -57,9 +57,8 @@ public sealed class Wave2BAudioEngineTests : IDisposable
         Assert.Contains("previewPlayer.Unload();", speakersCs);
         Assert.Contains("previewPlayer.Dispose();", speakersCs);
         Assert.Contains("previewStopTimer.Stop();", speakersCs);
-        Assert.Contains("AudioArchive.FindAudioFile(model.Store.SessionFolder(SessionId))", speakersCs);
-        Assert.Contains("!model.IsListening", speakersCs);
-        Assert.Contains("public Button Preview = preview;", speakersCs);
+        Assert.Contains("AudioArchive.FindAudioFile(model.Store.SessionFolder(sessionId))", speakersCs);
+        Assert.Contains("!model!.IsListening", speakersCs);
         Assert.Contains("FloraIcons.Play", speakersCs);
         Assert.Contains("FloraIcons.Stop", speakersCs);
         Assert.Contains("L.T(\"试听\")", speakersCs);
@@ -75,14 +74,13 @@ public sealed class Wave2BAudioEngineTests : IDisposable
         Assert.Contains("previewPlayer.Unload();", stopPreviewMatch.Groups["body"].Value);
         Assert.DoesNotContain("previewPlayer.Pause()", stopPreviewMatch.Groups["body"].Value);
 
-        var modelStateMatch = Regex.Match(speakersCs, @"(?s)private void ModelStateChanged\(\).*?\{(?<body>.*?)\r?\n    \}\)\);");
+        var modelStateMatch = Regex.Match(speakersCs, @"(?s)private void ModelStateChanged\(\) => Dispatcher\.BeginInvoke\(\(\) =>\s*\{(?<body>.*?)\r?\n    \}\);");
         Assert.True(modelStateMatch.Success, "Could not locate ModelStateChanged().");
         var modelStateBody = modelStateMatch.Groups["body"].Value;
-        Assert.Contains("if (model.IsListening)", modelStateBody);
+        Assert.Contains("if (model.IsListening) StopPreview();", modelStateBody);
         Assert.DoesNotContain("model.IsListening && previewPlayer.IsPlaying", modelStateBody);
-        Assert.Contains("previewPlayer.Unload();", modelStateBody);
 
-        var onPreviewStateMatch = Regex.Match(speakersCs, @"(?s)private void OnPreviewStateChanged\(\).*?\{(?<body>.*?)\r?\n    \}\)\);");
+        var onPreviewStateMatch = Regex.Match(speakersCs, @"(?s)private void OnPreviewStateChanged\(\) => Dispatcher\.BeginInvoke\(\(\) =>\s*\{(?<body>.*?)\r?\n    \}\);");
         Assert.True(onPreviewStateMatch.Success, "Could not locate OnPreviewStateChanged().");
         Assert.Contains("previewPlayer.Unload();", onPreviewStateMatch.Groups["body"].Value);
 

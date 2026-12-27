@@ -544,9 +544,7 @@ public partial class FollowupView : UserControl
         var priorExcerpt = Evidence.Excerpt(change.Before.Text.Trim(), "", 120);
         var sourceText = $"{L.T("需求变化")} · {Describe(change.After)}";
         var banner = L.F("此前原话（{0}）：{1}", Describe(change.Before), priorExcerpt);
-        var dialog = ProjectMemoryWindow.ForDraft(model, groupId, MemoryKind.Requirement, latestText, sourceText, banner);
-        dialog.Owner = host;
-        dialog.ShowDialog();
+        host.OpenProjectMemoryForDraft(groupId, MemoryKind.Requirement, latestText, sourceText, banner);
     }
 
     private async void Confirm_Click(object sender, RoutedEventArgs e)

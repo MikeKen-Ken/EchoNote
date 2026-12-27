@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -12,7 +12,7 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="&#xA;识别成 " xml:space="preserve">
+  <data name="&#10;识别成 " xml:space="preserve">
     <value>
 認識結果： </value>
   </data>
@@ -4591,7 +4591,7 @@
   <data name="可手工补录中断期间遗漏的发言，支持按「发言人: 内容」每行一句批量插入，随后可重新生成 AI 纪要。" xml:space="preserve">
     <value>中断中に抜けた発言を手動で補完できます。「話者名: 内容」形式で複数行の一括挿入に対応し、後から AI 議事録を再生成できます。</value>
   </data>
-  <data name="例如：&#xA;张三: 刚才断电期间确定下周三发布&#xA;李四: 我这边负责联调测试" xml:space="preserve">
+  <data name="例如：&#10;张三: 刚才断电期间确定下周三发布&#10;李四: 我这边负责联调测试" xml:space="preserve">
     <value>例：
 田中: 停電中に来週水曜のリリースで合意しました
 佐藤: 結合テストは私が担当します</value>
@@ -7349,5 +7349,593 @@
   </data>
   <data name="音色复刻成功，可点击「试听我的声音」确认效果" xml:space="preserve">
     <value>音声のクローンが完了しました。「自分の声を試聴」で確認できます</value>
+  </data>
+  <data name="6 位配对解锁码" xml:space="preserve">
+    <value>6桁のペアリングPIN</value>
+  </data>
+  <data name="AI 服务 · 当前使用" xml:space="preserve">
+    <value>AIサービス · 使用中</value>
+  </data>
+  <data name="AI 服务设置" xml:space="preserve">
+    <value>AIサービス設定</value>
+  </data>
+  <data name="AI 纪要在过往会议里标出、词库还没有的词。勾选后一键加入词库。" xml:space="preserve">
+    <value>AI議事録で抽出された未登録の用語です。選択して用語集へ追加できます。</value>
+  </data>
+  <data name="AI 追问与时间线" xml:space="preserve">
+    <value>AI質問とタイムライン</value>
+  </data>
+  <data name="{0:yyyy-MM-dd HH:mm} · {1} 句" xml:space="preserve">
+    <value>{0:yyyy-MM-dd HH:mm} · {1} 発言</value>
+  </data>
+  <data name="{0} 小时 {1} 分" xml:space="preserve">
+    <value>{0}時間{1}分</value>
+  </data>
+  <data name="{0} 条结果" xml:space="preserve">
+    <value>{0} 件の結果</value>
+  </data>
+  <data name="↑↓ 选择 · Enter 直达 · Esc 关闭" xml:space="preserve">
+    <value>↑↓ 選択 · Enter 決定 · Esc 閉じる</value>
+  </data>
+  <data name="✓ 已复制 Markdown 纪要到剪贴板" xml:space="preserve">
+    <value>✓ Markdown議事録をクリップボードにコピーしました</value>
+  </data>
+  <data name="一键复制 Markdown 纪要" xml:space="preserve">
+    <value>Markdown議事録をコピー</value>
+  </data>
+  <data name="一键复制 Markdown 纪要 (Ctrl+Shift+C)" xml:space="preserve">
+    <value>Markdown議事録をコピー (Ctrl+Shift+C)</value>
+  </data>
+  <data name="下载并转写" xml:space="preserve">
+    <value>ダウンロードして文字起こし</value>
+  </data>
+  <data name="云同步未开启 · 点击前往「设置 › 集成与云同步」" xml:space="preserve">
+    <value>クラウド同期オフ · クリックして「設定 › 連携と同期」へ</value>
+  </data>
+  <data name="仅按精确同音/错写替换（不开启模糊匹配）" xml:space="preserve">
+    <value>完全一致の誤記のみ置換（あいまい一致なし）</value>
+  </data>
+  <data name="从队列中移除这条记录？" xml:space="preserve">
+    <value>この項目をキューから削除しますか？</value>
+  </data>
+  <data name="使用本地 Qwen3-ASR 1.7B GPU 引擎（高精度中文/英文/方言）" xml:space="preserve">
+    <value>ローカル Qwen3-ASR 1.7B GPU エンジンを使用（高精度）</value>
+  </data>
+  <data name="保留本机压缩录音以支持逐字稿点句回听" xml:space="preserve">
+    <value>文ごとの再生用に圧縮音声をローカル保持</value>
+  </data>
+  <data name="偏好与习惯" xml:space="preserve">
+    <value>設定・好み</value>
+  </data>
+  <data name="停止监听" xml:space="preserve">
+    <value>監視を停止</value>
+  </data>
+  <data name="停靠回主窗口" xml:space="preserve">
+    <value>メインウィンドウに戻す</value>
+  </data>
+  <data name="全局命令面板" xml:space="preserve">
+    <value>コマンドパレット</value>
+  </data>
+  <data name="全局搜索与命令 (Ctrl+K)" xml:space="preserve">
+    <value>検索とコマンド (Ctrl+K)</value>
+  </data>
+  <data name="共享保护" xml:space="preserve">
+    <value>画面共有保護</value>
+  </data>
+  <data name="关联后仅在本机记住目录，微信记录只读，不上传或同步。可在左侧栏或 Ctrl+K 搜索所有微信消息。" xml:space="preserve">
+    <value>リンク先フォルダはローカルのみに保存され、読み取り専用で同期されません。サイドバーまたは Ctrl+K で検索できます。</value>
+  </data>
+  <data name="关联客户（仅本机，MCP 自动剥离）" xml:space="preserve">
+    <value>顧客タグ（ローカルのみ・MCPから除外）</value>
+  </data>
+  <data name="关闭右侧抽屉" xml:space="preserve">
+    <value>右ドロワーを閉じる</value>
+  </data>
+  <data name="切换会议实时录音与转写" xml:space="preserve">
+    <value>ライブ録音と文字起こしを切り替え</value>
+  </data>
+  <data name="切换到会议记录与实时面板" xml:space="preserve">
+    <value>記録・ライブワークスペースへ移動</value>
+  </data>
+  <data name="切换浅色 / 深色主题" xml:space="preserve">
+    <value>ライト / ダークテーマを切り替え</value>
+  </data>
+  <data name="创建" xml:space="preserve">
+    <value>作成</value>
+  </data>
+  <data name="加入文件…" xml:space="preserve">
+    <value>ファイルを追加…</value>
+  </data>
+  <data name="单个文件快速转写成会议记录，或粘贴网页视频链接自动下载音轨识别。" xml:space="preserve">
+    <value>単一ファイルの文字起こし、または動画URLから音声を抽出して文字起こしします。</value>
+  </data>
+  <data name="原记忆内容：" xml:space="preserve">
+    <value>元の記憶：</value>
+  </data>
+  <data name="只看本分组" xml:space="preserve">
+    <value>このグループのみ</value>
+  </data>
+  <data name="同分组" xml:space="preserve">
+    <value>同じグループ</value>
+  </data>
+  <data name="同声传译 · 按键说话" xml:space="preserve">
+    <value>同時通訳 · プッシュツートーク</value>
+  </data>
+  <data name="同声传译 · 播报声音" xml:space="preserve">
+    <value>同時通訳 · 音声出力</value>
+  </data>
+  <data name="同声传译 · 虚拟麦克风" xml:space="preserve">
+    <value>同時通訳 · 仮想マイク</value>
+  </data>
+  <data name="同时记住 TA 的声纹（跨会议自动识别）" xml:space="preserve">
+    <value>この声紋も記憶する（次回以降自動識別）</value>
+  </data>
+  <data name="向会议内容提问" xml:space="preserve">
+    <value>会議内容について質問</value>
+  </data>
+  <data name="启用该词条" xml:space="preserve">
+    <value>この用語を有効化</value>
+  </data>
+  <data name="命令面板" xml:space="preserve">
+    <value>コマンドパレット</value>
+  </data>
+  <data name="在「设置 › 集成与云同步」里接入一个大模型后可以生成纪要。" xml:space="preserve">
+    <value>「設定 › 連携と同期」でLLMを設定すると議事録を生成できます。</value>
+  </data>
+  <data name="在「设置 › 集成与云同步」里接入大模型后可以生成纪要。" xml:space="preserve">
+    <value>「設定 › 連携と同期」でLLMを設定すると議事録を生成できます。</value>
+  </data>
+  <data name="在左侧栏创建新的会议分组" xml:space="preserve">
+    <value>サイドバーに新しい会議グループを作成</value>
+  </data>
+  <data name="在当前微信来源与会议中快速检索" xml:space="preserve">
+    <value>WeChat履歴と会議をすばやく検索</value>
+  </data>
+  <data name="基于本场或同分组会议的逐字稿与纪要进行流式问答，支持追问细节与核对结论。" xml:space="preserve">
+    <value>この会議やグループの文字起こしと議事録に基づきストリーミングで質問できます。</value>
+  </data>
+  <data name="复制 IDE 开发上下文" xml:space="preserve">
+    <value>IDE向け開発コンテキストをコピー</value>
+  </data>
+  <data name="复制失败，请手动复制上方命令。" xml:space="preserve">
+    <value>コピーに失敗しました。上のコマンドを手動でコピーしてください。</value>
+  </data>
+  <data name="复制当前会议纪要与逐字稿 (Ctrl+Shift+C)" xml:space="preserve">
+    <value>現在の議事録と文字起こしをコピー (Ctrl+Shift+C)</value>
+  </data>
+  <data name="完成后系统提示" xml:space="preserve">
+    <value>完了時にシステム通知</value>
+  </data>
+  <data name="对话追问" xml:space="preserve">
+    <value>対話フォローアップ</value>
+  </data>
+  <data name="导入完成" xml:space="preserve">
+    <value>インポート完了</value>
+  </data>
+  <data name="导入音视频或链接" xml:space="preserve">
+    <value>音声・動画またはURLをインポート</value>
+  </data>
+  <data name="将使用本机 Qwen3-ASR 1.7B GPU 引擎转写，支持词库上下文增强与 VAD 批处理。" xml:space="preserve">
+    <value>ローカル Qwen3-ASR 1.7B GPU エンジンで用語集強化・VADバッチ処理を行います。</value>
+  </data>
+  <data name="已加入 {0} 个文件，{1} 个失败或不支持。" xml:space="preserve">
+    <value>{0} 件をキューに追加（{1} 件失敗または非対応）</value>
+  </data>
+  <data name="已加入录音收件箱 {0} 个文件" xml:space="preserve">
+    <value>録音インボックスに {0} 件追加しました</value>
+  </data>
+  <data name="已同步 {0:HH:mm}" xml:space="preserve">
+    <value>同期済み {0:HH:mm}</value>
+  </data>
+  <data name="已复制 mcp.json 配置，可直接粘贴到客户端 MCP 设置。" xml:space="preserve">
+    <value>mcp.json 設定をコピーしました。クライアントのMCP設定に貼り付けられます。</value>
+  </data>
+  <data name="已导出 {0}" xml:space="preserve">
+    <value>{0} をエクスポートしました</value>
+  </data>
+  <data name="已打开单文件导出 · {0} 条消息" xml:space="preserve">
+    <value>単一エクスポートを開きました · {0} 件</value>
+  </data>
+  <data name="已改名为「{0}」" xml:space="preserve">
+    <value>「{0}」に名前を変更しました</value>
+  </data>
+  <data name="已改名为「{0}」并记住 TA 的声纹" xml:space="preserve">
+    <value>「{0}」に改名し声紋を記憶しました</value>
+  </data>
+  <data name="常被认错成（多个用逗号分隔）" xml:space="preserve">
+    <value>誤認識されやすい表記（カンマ区切り）</value>
+  </data>
+  <data name="开始实时收听" xml:space="preserve">
+    <value>ライブ文字起こしを開始</value>
+  </data>
+  <data name="弹出到独立窗口（支持副屏停靠，隐私视图自动防录屏）" xml:space="preserve">
+    <value>別ウィンドウで開く（サブディスプレイ対応・共有保護）</value>
+  </data>
+  <data name="当前使用常规识别引擎。" xml:space="preserve">
+    <value>現在は標準認識エンジンを使用中です。</value>
+  </data>
+  <data name="当前使用常规识别引擎；勾选上方可使用 Qwen3-ASR GPU 引擎。" xml:space="preserve">
+    <value>標準エンジンを使用中。上のチェックで Qwen3-ASR GPU を有効化できます。</value>
+  </data>
+  <data name="录音收件箱、导入音视频、手机直传与微信关联" xml:space="preserve">
+    <value>録音インボックス、メディア取り込み、スマホ転送、WeChat連携</value>
+  </data>
+  <data name="录音收件箱暂不可用，请检查数据目录权限。" xml:space="preserve">
+    <value>録音インボックスを利用できません。データフォルダ権限を確認してください。</value>
+  </data>
+  <data name="待办与跟进" xml:space="preserve">
+    <value>タスクとフォローアップ</value>
+  </data>
+  <data name="待同步 {0}" xml:space="preserve">
+    <value>同期待ち {0}</value>
+  </data>
+  <data name="微信来源关联" xml:space="preserve">
+    <value>WeChatソース連携</value>
+  </data>
+  <data name="快捷命令" xml:space="preserve">
+    <value>クイックコマンド</value>
+  </data>
+  <data name="恢复本地底稿" xml:space="preserve">
+    <value>ローカル下書きを復元</value>
+  </data>
+  <data name="或从视频链接导入" xml:space="preserve">
+    <value>または動画URLから取り込み</value>
+  </data>
+  <data name="手机直传暂不可用" xml:space="preserve">
+    <value>スマホ転送は利用できません</value>
+  </data>
+  <data name="打开单个导出文件…" xml:space="preserve">
+    <value>単一エクスポートファイルを開く…</value>
+  </data>
+  <data name="打开对话与实时" xml:space="preserve">
+    <value>記録・ライブを開く</value>
+  </data>
+  <data name="打开导入与数据源" xml:space="preserve">
+    <value>ソースと取り込みを開く</value>
+  </data>
+  <data name="打开所在文件夹" xml:space="preserve">
+    <value>フォルダを開く</value>
+  </data>
+  <data name="打开知识与复盘" xml:space="preserve">
+    <value>ナレッジと振り返りを開く</value>
+  </data>
+  <data name="打开行动与待办" xml:space="preserve">
+    <value>タスク・フォローアップを開く</value>
+  </data>
+  <data name="拖拽单个音视频到这里（拖入多个文件会自动送入录音收件箱）" xml:space="preserve">
+    <value>単一の音声・動画をドロップ（複数はインボックスに追加）</value>
+  </data>
+  <data name="拖拽录音文件到这里，或点击右上角加入批量转写队列。" xml:space="preserve">
+    <value>音声ファイルをドロップするか右上からバッチ文字起こしに追加します。</value>
+  </data>
+  <data name="指定译法（例如：en=EchoNote，多语种逗号分隔）" xml:space="preserve">
+    <value>訳語指定（例: en=EchoNote、カンマ区切り）</value>
+  </data>
+  <data name="按声纹区分不同发言人" xml:space="preserve">
+    <value>声紋で話者を識別</value>
+  </data>
+  <data name="按证据追问" xml:space="preserve">
+    <value>根拠を指定して質問</value>
+  </data>
+  <data name="提问" xml:space="preserve">
+    <value>質問する</value>
+  </data>
+  <data name="搜索会议、微信消息、待办、项目记忆、设置或快捷命令…" xml:space="preserve">
+    <value>会議、WeChat、タスク、プロジェクト記憶、設定、コマンドを検索…</value>
+  </data>
+  <data name="搜索记忆、来源或客户" xml:space="preserve">
+    <value>記憶・ソース・顧客を検索</value>
+  </data>
+  <data name="搜索设置项（如：远程 ASR、隐藏共享、词库、同步、MCP）" xml:space="preserve">
+    <value>設定を検索（例: リモートASR、共有保護、用語集、同期、MCP）</value>
+  </data>
+  <data name="搜索词条或常见错写" xml:space="preserve">
+    <value>用語や誤認識表記を検索</value>
+  </data>
+  <data name="新建项目分组" xml:space="preserve">
+    <value>新規プロジェクトグループ</value>
+  </data>
+  <data name="无法保存分组，请检查数据目录权限。" xml:space="preserve">
+    <value>グループを保存できません。フォルダ権限を確認してください。</value>
+  </data>
+  <data name="无法获取当前程序路径。" xml:space="preserve">
+    <value>現在の実行ファイルパスを取得できません。</value>
+  </data>
+  <data name="无法读取该导出文件。" xml:space="preserve">
+    <value>エクスポートファイルを読み込めませんでした。</value>
+  </data>
+  <data name="暂无项目分组，可先在工作区中新建分组。" xml:space="preserve">
+    <value>プロジェクトグループがありません。サイドバーから作成できます。</value>
+  </data>
+  <data name="更换工具程序" xml:space="preserve">
+    <value>ツールを変更</value>
+  </data>
+  <data name="未指定" xml:space="preserve">
+    <value>未割り当て</value>
+  </data>
+  <data name="未能加入录音收件箱，请检查格式和权限。" xml:space="preserve">
+    <value>録音インボックスへ追加できません。形式と権限を確認してください。</value>
+  </data>
+  <data name="未配置 AI 服务" xml:space="preserve">
+    <value>AIサービス未設定</value>
+  </data>
+  <data name="本场会议未保留本地录音，可在「设置 › 会议与纪要」开启录音回听" xml:space="preserve">
+    <value>ローカル音声は保持されていません。「設定 › 会議と議事録」で有効にできます。</value>
+  </data>
+  <data name="本机局域网地址" xml:space="preserve">
+    <value>ローカルLANアドレス</value>
+  </data>
+  <data name="本项目全部" xml:space="preserve">
+    <value>プロジェクト全体</value>
+  </data>
+  <data name="来源与导入" xml:space="preserve">
+    <value>ソースと取り込み</value>
+  </data>
+  <data name="来源与待办编辑器" xml:space="preserve">
+    <value>ソース・タスクエディタ</value>
+  </data>
+  <data name="来源出处" xml:space="preserve">
+    <value>出典</value>
+  </data>
+  <data name="来源编辑器" xml:space="preserve">
+    <value>ソースエディタ</value>
+  </data>
+  <data name="松开鼠标导入 {0} 个音视频文件" xml:space="preserve">
+    <value>ドロップして {0} 件のメディアを取り込む</value>
+  </data>
+  <data name="查看全局待办、重点跟进与已确认承诺" xml:space="preserve">
+    <value>統合タスク・フォローアップ・確定事項を表示</value>
+  </data>
+  <data name="查看项目记忆、日周复盘、词库与纪要模板" xml:space="preserve">
+    <value>プロジェクト記憶・振り返り・用語集・テンプレートを表示</value>
+  </data>
+  <data name="标准写法（区分大小写）" xml:space="preserve">
+    <value>正式表記（大文字・小文字区別）</value>
+  </data>
+  <data name="核心决策" xml:space="preserve">
+    <value>重要な決定</value>
+  </data>
+  <data name="清空背景" xml:space="preserve">
+    <value>背景をクリア</value>
+  </data>
+  <data name="独立窗口" xml:space="preserve">
+    <value>別ウィンドウ</value>
+  </data>
+  <data name="生成一次性 PIN 加密二维码或配对码，在手机版「设置 › 云同步」扫码或粘贴即可一键导入云同步与 AI 服务，全程本机加密。" xml:space="preserve">
+    <value>使い捨てPIN暗号化QRまたはペアリングコードを生成し、モバイル版の「設定 › クラウド同期」で読み取ると同期とAI設定を安全に移行できます。</value>
+  </data>
+  <data name="生成手机配对码" xml:space="preserve">
+    <value>モバイルペアリングコードを生成</value>
+  </data>
+  <data name="监听文件夹…" xml:space="preserve">
+    <value>監視フォルダ…</value>
+  </data>
+  <data name="知识与复盘" xml:space="preserve">
+    <value>ナレッジと振り返り</value>
+  </data>
+  <data name="移除记录" xml:space="preserve">
+    <value>履歴を削除</value>
+  </data>
+  <data name="立即切换应用外观主题" xml:space="preserve">
+    <value>アプリのテーマをすぐ切り替え</value>
+  </data>
+  <data name="筛选原话、结论或微信消息" xml:space="preserve">
+    <value>発言・決定・WeChatメッセージを絞り込む</value>
+  </data>
+  <data name="类别" xml:space="preserve">
+    <value>カテゴリ</value>
+  </data>
+  <data name="粘贴 B站 / YouTube / 网页视频链接" xml:space="preserve">
+    <value>Bilibili / YouTube / 動画URLを貼り付け</value>
+  </data>
+  <data name="约束条件" xml:space="preserve">
+    <value>制約条件</value>
+  </data>
+  <data name="结束当前会议" xml:space="preserve">
+    <value>現在の会議を終了</value>
+  </data>
+  <data name="给一组同项目、同客户或同主题的会议建一个分组：" xml:space="preserve">
+    <value>プロジェクト・顧客・テーマごとに会議グループを作成：</value>
+  </data>
+  <data name="编辑原文与译文" xml:space="preserve">
+    <value>原文と訳文を編集</value>
+  </data>
+  <data name="自动区分发言人" xml:space="preserve">
+    <value>話者を自動分離</value>
+  </data>
+  <data name="自动生成 AI 纪要" xml:space="preserve">
+    <value>AI議事録を自動生成</value>
+  </data>
+  <data name="范围：{0} · 同分组全部会议" xml:space="preserve">
+    <value>範囲: {0} · グループ内の全会議</value>
+  </data>
+  <data name="范围：仅当前会议" xml:space="preserve">
+    <value>範囲: この会議のみ</value>
+  </data>
+  <data name="补充说明（仅用于 AI 辅助理解）" xml:space="preserve">
+    <value>補足説明（AI補助理解用）</value>
+  </data>
+  <data name="记录与实时" xml:space="preserve">
+    <value>記録とライブ</value>
+  </data>
+  <data name="记忆内容" xml:space="preserve">
+    <value>記憶内容</value>
+  </data>
+  <data name="设置 › 会议与纪要" xml:space="preserve">
+    <value>設定 › 会議と議事録</value>
+  </data>
+  <data name="设置 › 发言人与声纹" xml:space="preserve">
+    <value>設定 › 話者と声紋</value>
+  </data>
+  <data name="设置 › 字幕与翻译" xml:space="preserve">
+    <value>設定 › 字幕と翻訳</value>
+  </data>
+  <data name="设置 › 语音与词库" xml:space="preserve">
+    <value>設定 › 音声と用語集</value>
+  </data>
+  <data name="设置 › 通用" xml:space="preserve">
+    <value>設定 › 一般</value>
+  </data>
+  <data name="设置 › 集成与云同步" xml:space="preserve">
+    <value>設定 › 連携とクラウド同期</value>
+  </data>
+  <data name="证据多选溯源" xml:space="preserve">
+    <value>複数根拠で質問</value>
+  </data>
+  <data name="识别选项" xml:space="preserve">
+    <value>文字起こしオプション</value>
+  </data>
+  <data name="词库分组（留空表示通用词条）" xml:space="preserve">
+    <value>用語集グループ（空欄で共通）</value>
+  </data>
+  <data name="译文（留空可清除）" xml:space="preserve">
+    <value>訳文（空欄で削除）</value>
+  </data>
+  <data name="试一下纠正效果" xml:space="preserve">
+    <value>補正をテスト</value>
+  </data>
+  <data name="语音与词库" xml:space="preserve">
+    <value>音声と用語集</value>
+  </data>
+  <data name="请先在「设置 › 集成与云同步」中配置 AI 服务。" xml:space="preserve">
+    <value>先に「設定 › 連携と同期」でAIサービスを設定してください。</value>
+  </data>
+  <data name="请先配置 AI 大模型后再提问。" xml:space="preserve">
+    <value>AIモデルを設定してから質問してください。</value>
+  </data>
+  <data name="请先配置 AI 大模型，配置完成后即可追问会议细节。" xml:space="preserve">
+    <value>AIモデルを設定すると会議の詳細を追って質問できます。</value>
+  </data>
+  <data name="请在「导入与数据源 › 微信来源」中关联导出目录。" xml:space="preserve">
+    <value>「ソースと取り込み › WeChat」でエクスポート先フォルダを連携してください。</value>
+  </data>
+  <data name="输入一句话试试自动纠正效果" xml:space="preserve">
+    <value>一文入力して自動補正をプレビュー</value>
+  </data>
+  <data name="输入新的分组名称：" xml:space="preserve">
+    <value>新しいグループ名を入力：</value>
+  </data>
+  <data name="这场会议还没有纪要，点击下方或上方「生成纪要」即可开始整理。" xml:space="preserve">
+    <value>まだ議事録がありません。「議事録を生成」をクリックして作成してください。</value>
+  </data>
+  <data name="选中多条证据后向 AI 提问" xml:space="preserve">
+    <value>複数の根拠を選んでAIに質問</value>
+  </data>
+  <data name="选择录音监听文件夹" xml:space="preserve">
+    <value>録音を監視するフォルダを選択</value>
+  </data>
+  <data name="选择本地音视频文件…" xml:space="preserve">
+    <value>ローカル音声・動画を選択…</value>
+  </data>
+  <data name="配置 AI 服务" xml:space="preserve">
+    <value>AIサービスを設定</value>
+  </data>
+  <data name="集成与云同步" xml:space="preserve">
+    <value>連携とクラウド同期</value>
+  </data>
+  <data name="需求与约定" xml:space="preserve">
+    <value>要件・合意事項</value>
+  </data>
+  <data name="首次扫码配对，地址变化后请重新配对。启用后台接收后，拾声在托盘运行时仍能收取录音并回传结果。" xml:space="preserve">
+    <value>初回スキャンでペアリング（IP変更時は再ペアリング）。バックグラウンド受信を有効にするとトレイ常駐中も受信できます。</value>
+  </data>
+  <data name="＋ 新建" xml:space="preserve">
+    <value>＋ 新規</value>
+  </data>
+  <data name="已复制 Markdown 纪要" xml:space="preserve">
+    <value>Markdown 議事録をコピーしました</value>
+  </data>
+  <data name="记住声纹（跨会议自动识别）" xml:space="preserve">
+    <value>声紋を記憶（会議をまたいで自動認識）</value>
+  </data>
+  <data name="搜索会议、设置或快捷操作…" xml:space="preserve">
+    <value>会議・設定・操作を検索…</value>
+  </data>
+  <data name="未找到匹配结果" xml:space="preserve">
+    <value>一致する結果がありません</value>
+  </data>
+  <data name="快捷操作" xml:space="preserve">
+    <value>クイック操作</value>
+  </data>
+  <data name="打开设置" xml:space="preserve">
+    <value>設定を開く</value>
+  </data>
+  <data name="切换翻译字幕" xml:space="preserve">
+    <value>字幕翻訳を切り替え</value>
+  </data>
+  <data name="打开待办中心" xml:space="preserve">
+    <value>Todo センターを開く</value>
+  </data>
+  <data name="打开纪要模板" xml:space="preserve">
+    <value>テンプレートを開く</value>
+  </data>
+  <data name="切换侧边栏" xml:space="preserve">
+    <value>サイドバーを切り替え</value>
+  </data>
+  <data name="展开/收起 AI 参谋" xml:space="preserve">
+    <value>AI コーチを切り替え</value>
+  </data>
+  <data name="快捷键" xml:space="preserve">
+    <value>ショートカット</value>
+  </data>
+  <data name="我方" xml:space="preserve">
+    <value>自分</value>
+  </data>
+  <data name="对方" xml:space="preserve">
+    <value>相手</value>
+  </data>
+  <data name="还没有项目分组" xml:space="preserve">
+    <value>プロジェクトグループがまだありません</value>
+  </data>
+  <data name="实时面板内搜索逐字稿…" xml:space="preserve">
+    <value>ライブ文字起こしを検索…</value>
+  </data>
+  <data name="允许客户端 MCP 只读查询已授权的会议与项目记忆（不含客户名、微信与个人随手记）。" xml:space="preserve">
+    <value>MCP クライアントに承認済みの会議とプロジェクト記憶の読み取り専用アクセスを許可します（顧客名・WeChat・個人メモは除外）。</value>
+  </data>
+  <data name="可在本机其他 AI 编程工具中通过 MCP 只读检索已授权会议。" xml:space="preserve">
+    <value>ローカルの AI 開発ツールから MCP 経由で承認済み会議を読み取り専用で検索できます。</value>
+  </data>
+  <data name="全部勾选" xml:space="preserve">
+    <value>すべて選択</value>
+  </data>
+  <data name="全部取消" xml:space="preserve">
+    <value>すべて解除</value>
+  </data>
+  <data name="已取消全部授权。" xml:space="preserve">
+    <value>すべての認可を取り消しました。</value>
+  </data>
+  <data name="已保存 MCP 授权。" xml:space="preserve">
+    <value>MCP 認可を保存しました。</value>
+  </data>
+  <data name="已复制 mcp.json 配置。" xml:space="preserve">
+    <value>mcp.json 設定をコピーしました。</value>
+  </data>
+  <data name="跳转" xml:space="preserve">
+    <value>移動</value>
+  </data>
+  <data name="开启 AI 参谋后，将实时提炼重点、建议答复并提醒风险。" xml:space="preserve">
+    <value>AI コーチを有効にすると、リアルタイムで要点・返答提案・リスクを表示します。</value>
+  </data>
+  <data name="暂未开启" xml:space="preserve">
+    <value>オフ</value>
+  </data>
+  <data name="同时收听我的麦克风" xml:space="preserve">
+    <value>自分のマイクも含める</value>
+  </data>
+  <data name="以后自动开启" xml:space="preserve">
+    <value>次回から自動で有効化</value>
+  </data>
+  <data name="快捷键一览" xml:space="preserve">
+    <value>ショートカット一覧</value>
+  </data>
+  <data name="搜索：⌘F · 侧边栏/参谋：⌘B · 字号：⌘+/⌘-/⌘0 · 命令面板：⌘K · 复制 MD：⌘⇧C · 播放/暂停：Space · 快进/退：←/→" xml:space="preserve">
+    <value>検索: ⌘F · サイドバー/コーチ: ⌘B · 文字サイズ: ⌘+/⌘-/⌘0 · パレット: ⌘K · MDコピー: ⌘⇧C · 再生/停止: Space · シーク: ←/→</value>
+  </data>
+  <data name="结束当前会议？" xml:space="preserve">
+    <value>現在の会議を終了しますか？</value>
+  </data>
+  <data name="将停止录音并自动整理最终纪要。" xml:space="preserve">
+    <value>録音を停止し、最終議事録を自動でまとめます。</value>
   </data>
 </root>

@@ -1,0 +1,54 @@
+<UserControl x:Class="Flora.App.Workspaces.Settings.SettingsMcpPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}">
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <TextBlock Text="{local:Loc Key='会议 MCP 授权'}" Style="{StaticResource Overline}"/>
+            <TextBlock TextWrapping="Wrap" Style="{StaticResource Helper}" Margin="0,0,0,10"
+                       Text="{local:Loc Key='仅允许客户端只读访问勾选会议的标题、纪要和逐字稿窗口，以及单独勾选的项目记忆分组（不含客户名）。客户端可能将结果发送给模型。微信和个人备注不在范围内。'}"/>
+            <DockPanel Margin="0,0,0,8">
+                <Button x:Name="CopyMcpConfigBtn" DockPanel.Dock="Right" Content="{local:Loc Key='复制 mcp.json'}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="CopyMcpConfig_Click"/>
+                <TextBox x:Name="Command" Style="{StaticResource Field}" IsReadOnly="True" TextWrapping="Wrap"/>
+            </DockPanel>
+            <WrapPanel Margin="0,0,0,8">
+                <TextBlock VerticalAlignment="Center" Margin="0,0,8,0" Text="{local:Loc Key='按分组选择'}"/>
+                <ComboBox x:Name="McpGroupPicker" Width="168" DisplayMemberPath="Name" SelectionChanged="McpGroup_Changed" Margin="0,2,8,2"/>
+                <Button x:Name="CheckGroupBtn" Content="{local:Loc Key='勾选本组'}" Style="{StaticResource Btn}" Margin="0,2,6,2" Click="CheckMcpGroup_Click"/>
+                <Button x:Name="UncheckGroupBtn" Content="{local:Loc Key='取消本组'}" Style="{StaticResource Btn}" Margin="0,2,0,2" Click="UncheckMcpGroup_Click"/>
+            </WrapPanel>
+            <ListBox x:Name="Meetings" MaxHeight="190" Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Margin="0,0,0,10">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <CheckBox Margin="6,4" IsChecked="{Binding Granted, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Content="{Binding Name}"/>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <Border Background="{DynamicResource FieldBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
+                <StackPanel>
+                    <TextBlock FontWeight="SemiBold" FontSize="12.5" Text="{local:Loc Key='项目记忆只读授权（可选，不含客户名）'}"/>
+                    <TextBlock Style="{StaticResource Helper}" Margin="0,2,0,6" Text="{local:Loc Key='与会议授权独立，默认全部不勾选。仅开放已勾选分组的项目记忆条目，自动剥离客户名字段。'}"/>
+                    <TextBlock x:Name="MemoryGroupsEmpty" Style="{StaticResource Helper}" Visibility="Collapsed" Margin="0" Text="{local:Loc Key='暂无项目分组，可先在工作区中新建分组。'}"/>
+                    <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="MemoryGroups">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel IsItemsHost="True"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox Margin="0,2,14,2" IsChecked="{Binding Granted, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Content="{Binding Name}"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="SaveGrantBtn" Style="{StaticResource PrimaryBtn}" Content="{local:Loc Key='保存授权'}" Margin="0,0,8,0" Click="Grant_Click"/>
+                    <Button Content="{local:Loc Key='全部撤销'}" Style="{StaticResource Btn}" Click="Revoke_Click"/>
+                </StackPanel>
+                <TextBlock x:Name="McpNoticeText" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12" Foreground="{DynamicResource Primary}" TextWrapping="Wrap"/>
+            </DockPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

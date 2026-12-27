@@ -200,8 +200,7 @@ public partial class CoachHistoryView : UserControl
         var banner = !string.IsNullOrWhiteSpace(entry.Difference)
             ? L.F("来自重点记录的变更提示（{0}），请核对后点击「确认保存」。", clock)
             : L.F("来自会议重点记录（{0}），请核对后点击「确认保存」。", clock);
-        var dialog = ProjectMemoryWindow.ForDraft(appModel, groupId, kind, draftText, source, banner);
-        dialog.Owner = Window.GetWindow(this);
-        dialog.ShowDialog();
+        if (Window.GetWindow(this) is MainWindow main)
+            main.OpenProjectMemoryForDraft(groupId, kind, draftText, source, banner);
     }
 }

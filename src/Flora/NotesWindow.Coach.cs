@@ -18,6 +18,8 @@ public partial class LiveMeetingPanel
 
     private bool coachEnabled;
     private bool coachDrawerOpen;
+    private string? lastSeenBriefKey;
+    private bool coachUnread;
 
     private void SyncCoachDrawerVisibility()
     {
@@ -26,6 +28,7 @@ public partial class LiveMeetingPanel
         CoachPanel.Visibility = liveActive && coachDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
         if (liveActive)
         {
+            if (coachDrawerOpen) coachUnread = false;
             var view = model.CoachView;
             CoachToggleDot.Fill = !view.Enabled ? Theme.NightMuted
                 : view.State is CoachState.Paused or CoachState.RateLimited or CoachState.Failed or CoachState.InvalidKey or CoachState.NoService or CoachState.Timeout
@@ -34,6 +37,8 @@ public partial class LiveMeetingPanel
             UiText.Set(CoachToggleLabel, "Text", () => view.Enabled ? L.T("AI 参谋") : L.T("AI 参谋（未开启）"));
             CoachToggleBtn.Background = coachDrawerOpen ? Theme.PrimarySoft : Theme.NightRaised;
             CoachToggleBtn.BorderBrush = coachDrawerOpen ? Theme.PrimarySoftBorder : Theme.NightBorder;
+            if (CoachUnreadDot != null)
+                CoachUnreadDot.Visibility = coachUnread && !coachDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
         }
         ArrangeOverview();
     }
@@ -41,6 +46,7 @@ public partial class LiveMeetingPanel
     private void CoachToggle_Click(object sender, RoutedEventArgs e)
     {
         coachDrawerOpen = !coachDrawerOpen;
+        if (coachDrawerOpen) coachUnread = false;
         SyncCoachDrawerVisibility();
     }
 
@@ -149,6 +155,12 @@ public partial class LiveMeetingPanel
         if (coachEnabled != view.Enabled) CoachScroll.ScrollToTop();
         coachEnabled = view.Enabled;
         if (justEnabled) coachDrawerOpen = true;
+        var briefKey = view.Enabled && view.Brief != null ? $"{view.Brief.At}:{view.Brief.Focus}:{view.Brief.Reply}" : null;
+        if (briefKey != null && briefKey != lastSeenBriefKey)
+        {
+            lastSeenBriefKey = briefKey;
+            if (!coachDrawerOpen) coachUnread = true;
+        }
         SyncCoachDrawerVisibility();
         var state = view.State;
         var brief = view.Enabled ? view.Brief : null;
@@ -287,22 +299,14 @@ public partial class LiveMeetingPanel
         var stamp = meeting != null ? $"{meeting.StartedAt.ToLocalTime():yyyy-MM-dd HH:mm} · {clock}" : clock;
         var proposedSource = $"{L.T("会议原话")} · {stamp} · {title}";
 
-        var dialog = ProjectMemoryWindow.ForUpdate(model, prior, proposedText, proposedSource, comparison.Difference);
-        dialog.Owner = host;
-        dialog.ShowDialog();
+        host.OpenProjectMemoryForUpdate(prior, proposedText, proposedSource, comparison.Difference);
     }
 
     private void TrackPromise_Click(object sender, RoutedEventArgs e)
     {
         var cue = renderedCommitment ?? model.CoachView.Commitment;
         if (cue == null) return;
-        if (host.Followup.Visibility == Visibility.Visible)
-        {
-            host.Followup.FocusPromises(cue.Quote);
-            return;
-        }
-        host.Followup.PreparePromises(cue.Quote);
-        host.FollowupBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        host.OpenFollowupPromises(cue.Quote);
     }
 
     private async void CopyReply_Click(object sender, RoutedEventArgs e)

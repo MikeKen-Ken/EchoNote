@@ -61,7 +61,8 @@ public sealed class Wave4AWinUxThemeTests
         Assert.False(string.IsNullOrWhiteSpace((string?)recordsBtn.Attribute("ToolTip")));
         Assert.False(string.IsNullOrWhiteSpace((string?)recordsBtn.Attribute("AutomationProperties.Name")));
 
-        var slider = xaml.Descendants(Wp + "Slider").Single(e => (string?)e.Attribute(X + "Name") == "AudioSlider");
+        var recordsXaml = XDocument.Load(Path.Combine(FloraDir(), "Workspaces", "RecordsLiveWorkspace.xaml"));
+        var slider = recordsXaml.Descendants(Wp + "Slider").Single(e => (string?)e.Attribute(X + "Name") == "AudioSlider");
         Assert.Equal("100", (string?)slider.Attribute("MinWidth"));
 
         var dropOverlay = xaml.Descendants(Wp + "Border").Single(e => (string?)e.Attribute(X + "Name") == "DropOverlay");
@@ -71,9 +72,11 @@ public sealed class Wave4AWinUxThemeTests
         Assert.Contains("ComputeEffectiveMaxSidebarWidth", cs);
         Assert.Contains("LeaveFollowup()", cs);
         Assert.Contains("followupReturnToLive", cs);
-        Assert.Contains("HandleEscape()", cs);
-        Assert.Contains("SnapshotLightboxWindow", cs);
-        Assert.DoesNotContain(".ShowDialog();", cs.Substring(cs.IndexOf("ExpandNotes_Click", StringComparison.Ordinal), 800));
+
+        var recCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        Assert.Contains("HandleEscape()", recCs);
+        Assert.Contains("SnapshotLightboxWindow", Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Audio.cs")));
+        Assert.DoesNotContain(".ShowDialog();", recCs);
     }
 
     [Fact]
@@ -115,9 +118,9 @@ public sealed class Wave4AWinUxThemeTests
 
         foreach (var file in new[]
         {
-            "Dialog.cs", "GroupScopeWindow.cs", "InsertLinesWindow.cs", "LineEditWindow.cs",
-            "MergeSessionsWindow.cs", "TermFixWindow.cs", "UpdateWindow.cs",
-            "AskMeetingWindow.cs", "MeetingPromptWindow.cs", "ScratchpadWindow.cs",
+            "Dialog.cs", "InsertLinesWindow.cs", "MergeSessionsWindow.cs",
+            "TermFixWindow.cs", "UpdateWindow.cs", "MeetingPromptWindow.cs",
+            "SpeakerRenamePopup.cs", "CommandPaletteOverlay.xaml.cs",
         })
         {
             var src = Read(file);

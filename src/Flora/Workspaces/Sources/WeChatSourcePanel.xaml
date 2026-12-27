@@ -1,0 +1,44 @@
+<UserControl x:Class="Flora.App.Workspaces.Sources.WeChatSourcePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}" Background="{DynamicResource Ground}">
+    <DockPanel Margin="20,16">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Text="{local:Loc Key='微信来源关联'}" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock Text="{local:Loc Key='关联后仅在本机记住目录，微信记录只读，不上传或同步。可在左侧栏或 Ctrl+K 搜索所有微信消息。'}"
+                       Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+            <WrapPanel Margin="0,0,0,8">
+                <Button x:Name="LinkBtn" Content="{local:Loc Key='关联微信导出目录'}" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,4" Click="Link_Click"/>
+                <Button x:Name="ChooseBtn" Content="{local:Loc Key='打开单个导出文件…'}" Style="{StaticResource Btn}" Margin="0,0,8,4" Click="Choose_Click"/>
+                <Button x:Name="ReloadBtn" Content="{local:Loc Key='刷新'}" Style="{StaticResource Btn}" Margin="0,0,8,4" Visibility="Collapsed" Click="Reload_Click"/>
+                <Button x:Name="ForgetBtn" Content="{local:Loc Key='解除关联'}" Style="{StaticResource GhostBtn}" Margin="0,0,8,4" Visibility="Collapsed" Click="Forget_Click"/>
+                <Button x:Name="LaunchToolBtn" Content="{local:Loc Key='打开微信导出工具'}" Style="{StaticResource Btn}" Margin="0,0,8,4" Click="LaunchTool_Click"/>
+                <Button x:Name="ChangeToolBtn" Content="{local:Loc Key='更换工具程序'}" Style="{StaticResource GhostBtn}" Margin="0,0,0,4" Click="ChangeTool_Click"/>
+            </WrapPanel>
+            <TextBlock x:Name="SourceNameText" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="InfoText" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            <TextBlock x:Name="CoverageText" Style="{StaticResource Helper}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,2,0,0"/>
+            <Grid Margin="0,8,0,0">
+                <TextBox x:Name="QueryBox" Style="{StaticResource Field}" Padding="10,6,28,6" TextChanged="Query_TextChanged"/>
+                <TextBlock x:Name="QueryHint" Text="{local:Loc Key='在当前微信来源与会议中快速检索'}" Foreground="{DynamicResource Faint}" FontSize="12" Margin="11,0,28,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <Button x:Name="ClearQueryBtn" Content="×" Style="{StaticResource GhostBtn}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Padding="7,2" Margin="0,0,3,0" Visibility="Collapsed" Click="ClearQuery_Click"/>
+            </Grid>
+        </StackPanel>
+
+        <ListBox x:Name="RowsList" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                 HorizontalContentAlignment="Stretch" MouseDoubleClick="Row_DoubleClick">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Header}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Primary}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Text}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</UserControl>

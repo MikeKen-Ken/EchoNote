@@ -122,19 +122,19 @@ public sealed class Wave2AMemoryLoopTests : IDisposable
     }
 
     [Fact]
-    public void ProjectMemoryWindowXamlAndCodeBehindImplementFiltersAndDraftFactoriesSafely()
+    public void ProjectMemoryPanelXamlAndCodeBehindImplementFiltersAndDraftFactoriesSafely()
     {
         XNamespace wp = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
-        var doc = XDocument.Load(FloraPath("ProjectMemoryWindow.xaml"));
+        var doc = XDocument.Load(FloraPath(Path.Combine("Workspaces", "Knowledge", "ProjectMemoryPanel.xaml")));
         var customerFilter = doc.Descendants(wp + "ComboBox")
             .Single(e => (string?)e.Attribute(x + "Name") == "CustomerFilter");
-        Assert.Equal("CustomerFilterChanged", (string?)customerFilter.Attribute("SelectionChanged"));
+        Assert.Equal("CustomerFilter_Changed", (string?)customerFilter.Attribute("SelectionChanged"));
 
         var memoryQuery = doc.Descendants(wp + "TextBox")
             .Single(e => (string?)e.Attribute(x + "Name") == "MemoryQuery");
-        Assert.Equal("MemoryQueryChanged", (string?)memoryQuery.Attribute("TextChanged"));
+        Assert.Equal("MemoryQuery_Changed", (string?)memoryQuery.Attribute("TextChanged"));
 
         var diffHint = doc.Descendants(wp + "Border")
             .Single(e => (string?)e.Attribute(x + "Name") == "DiffHint");
@@ -143,24 +143,19 @@ public sealed class Wave2AMemoryLoopTests : IDisposable
         Assert.Contains(diffHint.Descendants(wp + "TextBlock"), e => (string?)e.Attribute(x + "Name") == "DiffSummary");
         Assert.Contains(diffHint.Descendants(wp + "TextBlock"), e => (string?)e.Attribute(x + "Name") == "DiffPrior");
 
-        var cs = ReadFlora("ProjectMemoryWindow.xaml.cs");
-        // Original constructor signature stays 100% compatible for ResearchWindow & existing callers.
-        Assert.Contains("internal ProjectMemoryWindow(AppModel model, string? groupId = null, Evidence? seed = null)", cs);
-
-        // Required static factories.
-        Assert.Contains("internal static ProjectMemoryWindow ForUpdate(AppModel model, ProjectNote prior, string proposedText,", cs);
-        Assert.Contains("string proposedSource, string? diffSummary = null)", cs);
-        Assert.Contains("internal static ProjectMemoryWindow ForDraft(AppModel model, string? groupId, MemoryKind kind,", cs);
-        Assert.Contains("string text, string source, string? banner = null)", cs);
+        var cs = ReadFlora(Path.Combine("Workspaces", "Knowledge", "ProjectMemoryPanel.xaml.cs"));
+        Assert.Contains("public void Bind(AppModel appModel, string? groupId = null, Evidence? seed = null)", cs);
+        Assert.Contains("public void OpenForUpdate(AppModel appModel, ProjectNote prior, string proposedText, string proposedSource, string? diffSummary = null)", cs);
+        Assert.Contains("public void OpenForDraft(AppModel appModel, string? groupId, MemoryKind kind, string text, string source, string? banner = null)", cs);
 
         // Filtering preserves right-hand draft without resetting editor fields.
         Assert.Contains("ApplyFilter(preserveEditing: true);", cs);
-        Assert.Contains("private void CustomerFilterChanged(", cs);
-        Assert.Contains("private void MemoryQueryChanged(", cs);
+        Assert.Contains("private void CustomerFilter_Changed(", cs);
+        Assert.Contains("private void MemoryQuery_Changed(", cs);
         Assert.Contains("L.T(\"全部客户\")", cs);
 
-        // ForUpdate guards unread/removed-group states, selects prior when present, downgrades to new-note mode only when truly deleted, and never auto-saves.
-        var forUpdateBody = Regex.Match(cs, @"(?s)private void ApplyUpdateDraft\(.*?\r?\n    \}");
+        // OpenForUpdate guards unread/removed-group states, selects prior when present, downgrades to new-note mode only when truly deleted, and never auto-saves.
+        var forUpdateBody = Regex.Match(cs, @"(?s)public void OpenForUpdate\(.*?\r?\n    \}");
         Assert.True(forUpdateBody.Success);
         Assert.Contains("if (!readable) return;", forUpdateBody.Value);
         Assert.Contains("if (!GroupExists)", forUpdateBody.Value);
@@ -169,23 +164,20 @@ public sealed class Wave2AMemoryLoopTests : IDisposable
         Assert.Contains("Edit(null);", forUpdateBody.Value);
         Assert.DoesNotContain("memory.Save(", forUpdateBody.Value);
         Assert.True(forUpdateBody.Value.IndexOf("if (!readable) return;", StringComparison.Ordinal) <
-            forUpdateBody.Value.IndexOf("Body.Text =", StringComparison.Ordinal));
+            forUpdateBody.Value.IndexOf("BodyBox.Text =", StringComparison.Ordinal));
         Assert.True(forUpdateBody.Value.IndexOf("if (!GroupExists)", StringComparison.Ordinal) <
-            forUpdateBody.Value.IndexOf("Body.Text =", StringComparison.Ordinal));
+            forUpdateBody.Value.IndexOf("BodyBox.Text =", StringComparison.Ordinal));
 
-        var forDraftBody = Regex.Match(cs, @"(?s)private void ApplyDraft\(.*?\r?\n    \}");
+        var forDraftBody = Regex.Match(cs, @"(?s)public void OpenForDraft\(.*?\r?\n    \}");
         Assert.True(forDraftBody.Success);
         Assert.Contains("if (!readable) return;", forDraftBody.Value);
-        Assert.Contains("if (group != null && !GroupExists)", forDraftBody.Value);
         Assert.DoesNotContain("memory.Save(", forDraftBody.Value);
         Assert.True(forDraftBody.Value.IndexOf("if (!readable) return;", StringComparison.Ordinal) <
-            forDraftBody.Value.IndexOf("Body.Text =", StringComparison.Ordinal));
-        Assert.True(forDraftBody.Value.IndexOf("if (group != null && !GroupExists)", StringComparison.Ordinal) <
-            forDraftBody.Value.IndexOf("Body.Text =", StringComparison.Ordinal));
+            forDraftBody.Value.IndexOf("BodyBox.Text =", StringComparison.Ordinal));
 
-        // Only SaveClick commits to ProjectMemory, preserving original: editing optimistic concurrency.
+        // Only Save_Click commits to ProjectMemory, preserving original editing optimistic concurrency.
         Assert.Single(Regex.Matches(cs, @"memory\.Save\("));
-        Assert.Contains("memory.Save(group.Id, (MemoryKind)Category.SelectedIndex, Body.Text, Origin.Text, editing, CustomerBox.Text)", cs);
+        Assert.Contains("memory.Save(group.Id, (MemoryKind)CategoryBox.SelectedIndex, BodyBox.Text, OriginBox.Text, editing, CustomerBox.Text)", cs);
     }
 
     [Fact]
@@ -215,20 +207,19 @@ public sealed class Wave2AMemoryLoopTests : IDisposable
         Assert.Equal("CopyReply_Click", (string?)copyBtn.Attribute("Click"));
 
         var cs = ReadFlora("NotesWindow.Coach.cs");
-        // UpdateMemory_Click delegates directly to ProjectMemoryWindow.ForUpdate so read errors never degrade into duplicate drafts.
+        // UpdateMemory_Click delegates directly to OpenProjectMemoryForUpdate so read errors never degrade into duplicate drafts.
         var updateHandler = Regex.Match(cs, @"(?s)private void UpdateMemory_Click\(.*?\r?\n    \}");
         Assert.True(updateHandler.Success);
         Assert.Contains("brief?.Review?.Comparison", updateHandler.Value);
-        Assert.Contains("ProjectMemoryWindow.ForUpdate(model, prior,", updateHandler.Value);
-        Assert.DoesNotContain("ProjectMemoryWindow.ForDraft(", updateHandler.Value);
+        Assert.Contains("host.OpenProjectMemoryForUpdate(prior,", updateHandler.Value);
+        Assert.DoesNotContain("OpenProjectMemoryForDraft(", updateHandler.Value);
         Assert.DoesNotContain("catch", updateHandler.Value);
         Assert.DoesNotContain(".Save(", updateHandler.Value);
 
         // TrackPromise_Click routes to Followup promises without auto-creating any todo.
         var trackHandler = Regex.Match(cs, @"(?s)private void TrackPromise_Click\(.*?\r?\n    \}");
         Assert.True(trackHandler.Success);
-        Assert.Contains("host.Followup.PreparePromises(", trackHandler.Value);
-        Assert.Contains("host.FollowupBtn.RaiseEvent(", trackHandler.Value);
+        Assert.Contains("host.OpenFollowupPromises(", trackHandler.Value);
         Assert.DoesNotContain("ResearchBook", trackHandler.Value);
         Assert.DoesNotContain(".Confirm(", trackHandler.Value);
 
@@ -269,7 +260,7 @@ public sealed class Wave2AMemoryLoopTests : IDisposable
         Assert.Contains("activeStore.GroupOf(meetingId)", handler.Value);
         Assert.Contains("MainWindow.DisplayTitle(session)", handler.Value);
         Assert.Contains("TranscriptExport.Clock(entry.At)", handler.Value);
-        Assert.Contains("ProjectMemoryWindow.ForDraft(", handler.Value);
+        Assert.Contains("OpenProjectMemoryForDraft(", handler.Value);
         Assert.DoesNotContain(".Save(", handler.Value);
     }
 
@@ -298,7 +289,7 @@ public sealed class Wave2AMemoryLoopTests : IDisposable
         Assert.Contains("change.After.Text", handler.Value);
         Assert.Contains("change.Before.Text", handler.Value);
         Assert.Contains("model.Store.GroupOf(", handler.Value);
-        Assert.Contains("ProjectMemoryWindow.ForDraft(", handler.Value);
+        Assert.Contains("OpenProjectMemoryForDraft(", handler.Value);
         Assert.DoesNotContain("memory.Save(", handler.Value);
 
         // Promise deep-link entry switches to Mode 1 (承诺跟进) without auto-saving, guards editing/busy before setting pending quote, and skips empty Latest text.

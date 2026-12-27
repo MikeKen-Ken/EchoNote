@@ -43,10 +43,12 @@ public sealed class SnapshotLightboxWindow : Window
         IReadOnlyList<SnapshotLightboxItem> items,
         int startIndex,
         Func<string, BitmapSource?> loader,
-        Action<string>? notify = null)
+        Action<string>? notify = null,
+        AppModel? model = null)
     {
         this.loader = loader;
         this.notify = notify;
+        model?.FollowCaptureSetting(this);
 
         Title = L.T("会议截图");
         Width = Math.Min(1100, SystemParameters.WorkArea.Width * 0.85);

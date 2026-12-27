@@ -16,6 +16,7 @@ public sealed class Dialog : Window
     private enum Tone { Info, Warn, Danger }
 
     private bool? choice;
+    private Func<bool>? validateAccept;
 
     /// Shows a single-button informational prompt over `owner`. Enter or Esc closes it.
     public static void Info(Window? owner, string title, string message, string okText = "确定")
@@ -49,6 +50,49 @@ public sealed class Dialog : Window
         var d = new Dialog(title, message, primaryDanger ? Tone.Warn : Tone.Info, primaryText, secondaryText, showCancel: true, dangerPrimary: primaryDanger, defaultCancel: defaultCancel);
         ShowOver(d, owner);
         return d.choice;
+    }
+
+    /// Inline single-field text prompt hosted by `Dialog`, avoiding proliferation of micro Window subclasses.
+    public static string? Prompt(Window? owner, string title, string label, string initialValue = "", string placeholder = "", string confirmText = "确定", string? helperText = null, Func<string, string?>? validate = null)
+    {
+        string? result = null;
+        var host = new Dialog(title, helperText ?? "", Tone.Info, confirmText == "确定" ? L.T("确定") : confirmText, secondaryText: null, showCancel: true, dangerPrimary: false, defaultCancel: false);
+        if (host.Content is Border card && card.Child is StackPanel body && body.Children[0] is DockPanel top && top.Children[1] is StackPanel textPanel)
+        {
+            if (string.IsNullOrWhiteSpace(helperText) && textPanel.Children.Count > 1)
+                ((FrameworkElement)textPanel.Children[1]).Visibility = Visibility.Collapsed;
+            var lbl = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(0, 12, 0, 5) };
+            lbl.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var input = new TextBox
+            {
+                Style = (Style)Application.Current.FindResource("Field"),
+                Text = initialValue,
+                Tag = placeholder,
+                MaxLength = 80,
+                Width = 300,
+            };
+            var err = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+            err.SetResourceReference(TextBlock.ForegroundProperty, "WarnText");
+            textPanel.Children.Add(lbl);
+            textPanel.Children.Add(input);
+            textPanel.Children.Add(err);
+            host.validateAccept = () =>
+            {
+                var val = input.Text.Trim();
+                var msg = validate?.Invoke(val);
+                if (msg != null)
+                {
+                    err.Text = msg;
+                    err.Visibility = Visibility.Visible;
+                    return false;
+                }
+                result = val;
+                return true;
+            };
+            host.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
+        }
+        ShowOver(host, owner);
+        return result;
     }
 
     private const uint WDA_NONE = 0x0;
@@ -153,7 +197,12 @@ public sealed class Dialog : Window
             Padding = new Thickness(18, 6, 18, 6),
             IsDefault = !focusCancel,
         };
-        ok.Click += (_, _) => { choice = true; Close(); };
+        ok.Click += (_, _) =>
+        {
+            if (validateAccept != null && !validateAccept()) return;
+            choice = true;
+            Close();
+        };
 
         var buttons = new StackPanel
         {

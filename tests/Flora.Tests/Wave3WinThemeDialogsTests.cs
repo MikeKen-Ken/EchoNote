@@ -98,25 +98,24 @@ public sealed class Wave3WinThemeDialogsTests
         Assert.Contains("Key.Escape", dialog);
         Assert.Contains("public static Window ForSnapshot(string title, string message, string confirm, bool danger)", dialog);
 
-        // Verify all 6 formerly MessageBox-using files migrated to themed Dialog helpers and security/paid prompts default to Cancel.
-        var timelineDialogCs = Read("ConversationTimelineWindow.xaml.cs");
-        Assert.Contains("Dialog.Confirm(this, Title, confirm, L.T(\"发送\"), defaultCancel: true)", timelineDialogCs);
-        var brief = Read("DeveloperBriefWindow.xaml.cs");
-        Assert.Contains("Dialog.Confirm(this, Title, L.T(key), L.T(\"确定\"), danger: true)", brief);
-        Assert.Contains("Dialog.Confirm(this, Title, prompt, L.T(\"发送\"), defaultCancel: true)", brief);
-        var inbox = Read("InboxWindow.xaml.cs");
-        Assert.Contains("Dialog.Warn(owner,", inbox);
+        // Verify all formerly MessageBox-using panels migrated to themed Dialog helpers and security/paid prompts default to Cancel.
+        var timelinePanelCs = Read(Path.Combine("Workspaces", "Inspector", "TimelineTracePanel.xaml.cs"));
+        Assert.Contains("Dialog.Confirm(Window.GetWindow(this), L.T(\"时间线与追问\"), confirm, L.T(\"发送\"), defaultCancel: true)", timelinePanelCs);
+        var brief = Read(Path.Combine("Workspaces", "Inspector", "DevBriefInspectorPanel.xaml.cs"));
+        Assert.Contains("Dialog.Confirm(Window.GetWindow(this), L.T(\"开发需求与任务清单\"),", brief);
+        Assert.Contains("danger: true", brief);
+        Assert.Contains("Dialog.Confirm(Window.GetWindow(this), L.T(\"开发需求与任务清单\"), prompt, L.T(\"发送\"), defaultCancel: true)", brief);
+        var inbox = Read(Path.Combine("Workspaces", "Sources", "InboxPanel.xaml.cs"));
+        Assert.Contains("Dialog.Warn(Window.GetWindow(this),", inbox);
         Assert.Contains("defaultCancel: true", inbox);
         Assert.Contains("danger: true", inbox);
-        Assert.Contains("Dialog.Info(this,", Read("MainWindow.Import.cs"));
-        var phone = Read("PhoneWindow.cs");
-        Assert.Contains("Dialog.Warn(this, Title,", phone);
+        var phone = Read(Path.Combine("Workspaces", "Sources", "PhoneTransferPanel.xaml.cs"));
+        Assert.Contains("Dialog.Warn(Window.GetWindow(this), L.T(\"手机直传\"),", phone);
         Assert.Contains("defaultCancel: true", phone);
         Assert.Contains("danger: true", phone);
         var wechat = Read("WeChatLauncher.cs");
-        Assert.Contains("Dialog.Info(this, Title,", wechat);
-        Assert.Contains("Dialog.Warn(this, Title,", wechat);
-        Assert.Contains("Dialog.Choose(this, Title, L.T(\"解除当前程序关联，或直接更换导出程序？\"),", wechat);
+        Assert.Contains("Dialog.Warn(", wechat);
+        Assert.Contains("Dialog.Choose(", wechat);
         Assert.DoesNotContain("选择否可更换程序", wechat);
     }
 
@@ -133,52 +132,35 @@ public sealed class Wave3WinThemeDialogsTests
     }
 
     [Fact]
-    public void HeavyWindowsAreModelessAndMediaImportSupportsModalAndModelessClose()
+    public void LegacyModalToolWindowsRetiredIntoEmbeddedWorkspacesAndDetachedHostWindow()
     {
-        var import = Read("MainWindow.Import.cs");
-        Assert.DoesNotContain(".ShowDialog(", import);
-        Assert.Contains("private ProjectMemoryWindow? memoryWindow;", import);
-        Assert.Contains("private DeveloperBriefWindow? briefWindow;", import);
-        Assert.Contains("private MediaImportWindow? importWindow;", import);
-        Assert.Contains("internal void OpenProjectMemory(string? groupId, Evidence? seed = null)", import);
-        Assert.Contains("internal void OpenMediaImport(string? initialFile = null)", import);
-        Assert.Contains("importWindow.TryStartFile(initialFile)", import);
-        Assert.Contains("if (memoryWindow.WindowState == WindowState.Minimized) memoryWindow.WindowState = WindowState.Normal;", import);
-        Assert.Contains("if (briefWindow.WindowState == WindowState.Minimized) briefWindow.WindowState = WindowState.Normal;", import);
-        Assert.Contains("window.Imported += id =>", import);
-        Assert.Contains("OpenSearchMeeting(id, \"\")", import);
-        Assert.Contains("window.Show();", import);
-        Assert.Contains("window.Closed += (_, _) =>", import);
+        foreach (var retired in new[]
+        {
+            "AskMeetingWindow.cs", "ConversationTimelineWindow.xaml.cs", "DeveloperBriefWindow.xaml.cs",
+            "InboxWindow.xaml.cs", "MediaImportWindow.cs", "ProjectMemoryWindow.xaml.cs",
+            "ResearchWindow.xaml.cs", "ScratchpadWindow.cs", "SpeakersWindow.cs",
+            "TodoCenterWindow.cs", "WeChatWindow.xaml.cs",
+        })
+        {
+            Assert.False(File.Exists(Path.Combine(FloraDir(), retired)), $"{retired} should be retired");
+        }
 
-        var timeline = Read("ConversationTimelineWindow.xaml.cs");
-        Assert.DoesNotContain(".ShowDialog(", timeline);
-        Assert.Contains("internal ConversationTimelineWindow? Timeline()", timeline);
-        Assert.Contains("private ConversationTimelineWindow? timelineWindow;", timeline);
-        Assert.Contains("timelineWindow.Activate();", timeline);
-        Assert.Contains("if (timelineWindow.WindowState == WindowState.Minimized) timelineWindow.WindowState = WindowState.Normal;", timeline);
-        Assert.Contains("timelineWindow.Close();", timeline);
-        Assert.Contains("if (timelineWindow != null)", timeline);
-        Assert.Contains("if (rememberWindow.WindowState == WindowState.Minimized) rememberWindow.WindowState = WindowState.Normal;", timeline);
-        Assert.Contains("window.Show();", timeline);
-
-        var media = Read("MediaImportWindow.cs");
-        Assert.Contains("public MediaImportWindow(AppModel model, string? initialFile = null)", media);
-        Assert.Contains("public event Action<string>? Imported;", media);
-        Assert.Contains("internal bool TryStartFile(string filePath)", media);
-        Assert.Contains("if (cancellation != null || batching) return false;", media);
-        Assert.Contains("Imported?.Invoke(importedId);", media);
-        Assert.Contains("ComponentDispatcher.IsThreadModal", media);
-        Assert.Contains("catch (InvalidOperationException)", media);
-        Assert.Contains("Close();", media);
-
-        // MainWindow.xaml.cs and MainWindow.Conversations.cs must also open MediaImport / ProjectMemory modelessly via shared helpers.
         var mainCs = Read("MainWindow.xaml.cs");
-        Assert.DoesNotContain("new MediaImportWindow(", mainCs);
+        Assert.DoesNotContain(".ShowDialog(", mainCs);
+        Assert.Contains("OpenProjectMemory(", mainCs);
         Assert.Contains("OpenMediaImport(", mainCs);
+        Assert.Contains("OpenSearchMeeting(id, \"\")", mainCs);
 
         var convCs = Read("MainWindow.Conversations.cs");
         Assert.DoesNotContain("new ProjectMemoryWindow(", convCs);
-        Assert.Contains("OpenProjectMemory(ProjectForMessage(entry), entry);", convCs);
+
+        var recCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        Assert.Contains("DetachedHostWindow", recCs);
+        Assert.Contains("OpenInspector(", recCs);
+
+        var mediaPanel = Read(Path.Combine("Workspaces", "Sources", "MediaImportPanel.xaml.cs"));
+        Assert.Contains("public bool TryStartFile(string filePath)", mediaPanel);
+        Assert.Contains("onImported?.Invoke(importedId);", mediaPanel);
     }
 
     [Fact]

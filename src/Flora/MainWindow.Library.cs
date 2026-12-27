@@ -80,20 +80,19 @@ public partial class MainWindow
             OpenSearchMeeting(merged.Id, "");
             if (choice.GenerateNotes && model.Ai.HasKey && merged.Lines.Count > 0)
             {
-                StartGenerateNotes(merged.Id);
+                RecordsWorkspace.TriggerGenerateNotes(merged.Id);
                 model.Say(L.F("已合并 {0} 场会议，正在生成完整 AI 纪要…", ids.Count));
             }
             else
             {
                 ShowDetail(merged.Id);
-                NotesScroll.ScrollToTop();
+                RecordsWorkspace.ScrollNotesToTop();
                 model.Say(L.F("已合并 {0} 场会议，可点击「生成纪要」整理完整纪要", ids.Count));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            UiText.Set(LibraryError, "Text", () => L.T("合并失败，请检查所选会议状态后重试。"));
-            LibraryError.Visibility = Visibility.Visible;
+            RecordsWorkspace.ShowLibraryError(L.T("合并失败，请检查所选会议状态后重试。"));
         }
     }
 
@@ -181,11 +180,90 @@ public partial class MainWindow
 
     private bool InLibraryScope(Session session) => MatchesArchiveScope(session.Id);
 
-    private string LibraryMeta(string id, bool includeArchive = true)
+    internal string LibraryMeta(string id, bool includeArchive = true)
     {
         var groupId = model.Store.GroupOf(id);
         var group = model.Store.Groups.FirstOrDefault(g => g.Id == groupId);
         return (group == null ? "" : " · " + group.Name) + (includeArchive && model.Store.IsArchived(id) ? " · " + L.T("已归档") : "");
+    }
+
+    internal bool MatchesLibraryScopeAndQuery(Session session, string query) =>
+        InLibraryScope(session) && (SessionSearch.Matches(session, query) || DisplayTitle(session).Contains(query, StringComparison.OrdinalIgnoreCase));
+
+    internal IReadOnlyList<string> VisibleIds() =>
+        treeGroups.SelectMany(g => g.Children).Select(r => r.Id).ToList();
+
+    internal void RefreshList(string? selectId = null)
+    {
+        if (refreshingList || libraryClosed) return;
+        refreshingList = true;
+        try
+        {
+            listShown = DateTime.UtcNow;
+            listPending = false;
+            listTimer.Stop();
+            if (liveOnlyPending && !treeDirty)
+            {
+                liveOnlyPending = false;
+                if (model.LiveSessionId is { } liveId && model.Store.GetSummary(liveId) is { } liveSummary
+                    && RecordsWorkspace.TryHandleLiveFastUpdate(liveId, liveSummary, selected ?? ""))
+                {
+                    if (todoBadgeDirty) UpdateTodoBadge();
+                    return;
+                }
+            }
+            liveOnlyPending = false;
+            var query = SearchBox.Text.Trim();
+            if (selectId == null && query.Length > 0 && !HasCachedAsyncSearch(query) && model.Store.All.Count > 25)
+                StartAsyncConversationSearch(query);
+            var rows = ConversationRows(query);
+            RefreshMeetingTree(rows, query);
+            treeDirty = false;
+            lastSessionCount = model.Store.All.Count;
+            UpdateTodoBadge();
+
+            var targetId = selectId ?? ActiveId;
+            SessionRow? targetRow = null;
+            foreach (var group in treeGroups)
+            {
+                foreach (var row in group.Children)
+                {
+                    var hit = targetId != null && row.Id == targetId && targetRow == null;
+                    row.IsSelected = hit;
+                    if (hit) targetRow = row;
+                }
+            }
+            if (targetRow == null && rows.Count > 0)
+            {
+                var first = rows[0];
+                first.IsSelected = true;
+                targetRow = first;
+            }
+            if (targetRow == null)
+            {
+                RenderLibraryEmpty(query);
+                RenderActions();
+                return;
+            }
+            if (selectId != null || targetRow.Id != ActiveId)
+                ShowRow(targetRow.Id);
+            else if (selected != null && model.Store.GetSummary(selected) is { } selSummary)
+            {
+                if (RecordsWorkspace.DidSelectedChange(selected, selSummary, out var notesChanged) || notesChanged)
+                    ShowDetail(selected);
+                else
+                    RenderActions();
+            }
+            else if (chatId != null)
+                ShowRow(chatId);
+        }
+        finally { refreshingList = false; }
+    }
+
+    private void Session_Selected(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (refreshingList || e.NewValue is not SessionRow row) return;
+        ShowRow(row.Id);
     }
 
     private void RenderLibraryEmpty(string query)
@@ -197,23 +275,13 @@ public partial class MainWindow
             && FavoriteOnly.IsChecked != true
             && archiveScope != 2
             && (OriginFilter.SelectedIndex == 1 || threads.Count == 0);
-        if (EmptyActionsPanel != null)
-            EmptyActionsPanel.Visibility = showWelcomeCta ? Visibility.Visible : Visibility.Collapsed;
-        if (showWelcomeCta)
-        {
-            UiText.Set(EmptyTitle, "Text", () => L.T("开始你的第一场会议记录"));
-            UiText.Set(EmptyHint, "Text", () => L.T("点击下方「开始收听」实时转写，或导入本地音视频文件，会议逐字稿与 AI 纪要会整理在这里。"));
-            return;
-        }
-        UiText.Set(EmptyTitle, "Text", () => L.T("没有匹配的对话"));
-        UiText.Set(EmptyHint, "Text", () => isWeChatOnly && linkedFolder == null
-            ? L.T("请在「微信来源」中关联导出目录。") : L.T("试试其他关键词，或调整分组与归档范围。"));
+        RecordsWorkspace.ShowEmptyLibrary(showWelcomeCta, isWeChatOnly, linkedFolder == null);
     }
 
     private void LibraryScope_Checked(object sender, RoutedEventArgs e)
     {
         if (SessionList == null || sender is not RadioButton { Tag: string value }) return;
-        if (Followup?.IsVisible == true) ShowLibrary();
+        if (activeWorkspace != WorkspaceKind.Records) ShowLibrary();
         archiveScope = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
         searchTimer.Stop();
         RefreshList();
@@ -222,15 +290,14 @@ public partial class MainWindow
     private void RefreshSelectedDetails()
     {
         if (selected == null) return;
-        if (LibraryBody.Visibility != Visibility.Visible)
+        if (!RecordsWorkspace.IsDetailVisible)
         {
             if (!IsChat(selected)) detailDirty = true;
             return;
         }
         var session = model.Store.Get(selected);
         var query = SearchBox.Text.Trim();
-        if (session != null && InLibraryScope(session) && (SessionSearch.Matches(session, query)
-            || DisplayTitle(session).Contains(query, StringComparison.OrdinalIgnoreCase)))
+        if (session != null && MatchesLibraryScopeAndQuery(session, query))
             ShowDetail(session.Id);
         else RefreshList();
     }
@@ -240,13 +307,12 @@ public partial class MainWindow
         try
         {
             action();
-            LibraryError.Visibility = Visibility.Collapsed;
+            RecordsWorkspace.ShowLibraryError(null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            UiText.Set(LibraryError, "Text", () => e is IOException or UnauthorizedAccessException
+            RecordsWorkspace.ShowLibraryError(e is IOException or UnauthorizedAccessException
                 ? L.T("保存失败，请检查数据目录的写入权限后重试。") : L.T("会议或分组已变更，请重新选择。"));
-            LibraryError.Visibility = Visibility.Visible;
         }
     }
 
@@ -254,9 +320,8 @@ public partial class MainWindow
 
     private void OpenNewGroup(string? meetingId)
     {
-        var dialog = new GroupNameWindow(model.Store, meetingId) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.Created == null) return;
-        expandedGroups[ProjectKey(dialog.Created.Id)] = true;
+        if (PromptCreateGroup(meetingId) is not { } created) return;
+        expandedGroups[ProjectKey(created.Id)] = true;
         RefreshList();
     }
 
@@ -285,19 +350,7 @@ public partial class MainWindow
                 if (!threads.ContainsKey(row.Id)) return;
                 row.IsSelected = true;
                 ShowRow(row.Id);
-                void Command(Button button)
-                {
-                    var entry = new MenuItem { Header = button.Content, IsEnabled = button.IsEnabled };
-                    entry.Click += (_, _) =>
-                    {
-                        if (ActiveId == row.Id) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    };
-                    menu.Items.Add(entry);
-                }
-                Command(FavoriteBtn);
-                Command(TagsBtn);
-                Command(ArchiveBtn);
-                Command(GroupBtn);
+                RecordsWorkspace.PopulateChatMenu(menu, ToggleFavoriteActive, BeginEditTags, ToggleArchiveActive, OpenMoveGroupMenu, target);
                 menu.PlacementTarget = target;
                 menu.IsOpen = true;
                 return;
@@ -331,7 +384,7 @@ public partial class MainWindow
         rename.Click += (_, _) =>
         {
             menu.IsOpen = false;
-            if (group != null) new GroupNameWindow(model.Store, editGroup: group) { Owner = this }.ShowDialog();
+            if (group != null && PromptRenameGroup(group)) RefreshList();
         };
         menu.Items.Add(rename);
         if (group != null) AddGroupExportActions(menu, group);
@@ -427,4 +480,17 @@ public partial class MainWindow
         menu.Items.Add(delete);
     }
 
+    private void DeleteSession(string id)
+    {
+        if (id == model.Store.LiveId || model.Store.Get(id) is not { } session) return;
+        if (!Dialog.Confirm(this, L.F("删除「{0}」？", session.DisplayTitle), L.T("逐字稿和纪要会一起删掉，删除后无法恢复。"), L.T("删除"), danger: true)) return;
+        LibraryAction(() =>
+        {
+            model.Store.Delete(id);
+            todoBadgeDirty = true;
+            treeDirty = true;
+            if (selected == id) LeaveMeeting();
+            RefreshList();
+        });
+    }
 }

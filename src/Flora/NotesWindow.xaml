@@ -69,6 +69,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="CoachToggleDot" Width="6.5" Height="6.5" Fill="{DynamicResource NightMuted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBlock x:Name="CoachToggleLabel" Text="{local:Loc Key='AI 参谋'}" FontSize="12" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="CoachUnreadDot" Width="6" Height="6" Fill="{DynamicResource Danger}" VerticalAlignment="Top" Margin="4,0,0,0" Visibility="Collapsed"/>
                         </StackPanel>
                     </Button>
                     <!-- My microphone on or off, mid-meeting too; off, only the PC's sound is heard. -->

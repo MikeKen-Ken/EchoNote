@@ -36,7 +36,7 @@ public partial class MainWindow
     private static bool IsChat(string id) => id.StartsWith("w:", StringComparison.Ordinal);
     private static string MarkKey(string id) => IsChat(id) ? id : ConversationShelf.Meeting(id);
     private ConversationMark Mark(string id) => marks.GetValueOrDefault(MarkKey(id), ConversationMark.Empty);
-    private string? GroupFor(string id) => !IsChat(id) ? model.Store.GroupOf(id)
+    internal string? GroupFor(string id) => !IsChat(id) ? model.Store.GroupOf(id)
         : Mark(id).Group is { } group && model.Store.Groups.Any(g => g.Id == group) ? group : null;
     private bool Archived(string id) => IsChat(id) ? Mark(id).Archived : model.Store.IsArchived(id);
 
@@ -56,7 +56,6 @@ public partial class MainWindow
             chatCacheLease = null;
             chatFolder = null;
             threads = WeChatSharedState.EmptyThreads;
-            ChatRows.ItemsSource = null;
             ConversationSourceChanged?.Invoke();
         };
         var current = chatCache.Current;
@@ -118,8 +117,7 @@ public partial class MainWindow
     private void ShowNotice(string? error = null)
     {
         var key = error ?? (marksFailed ? "无法读取本机记录，请刷新。" : notice);
-        LibraryNotice.Visibility = key == null ? Visibility.Collapsed : Visibility.Visible;
-        UiText.Set(LibraryNotice, "Text", () => key == null ? "" : L.T(key));
+        RecordsWorkspace.ShowLibraryNotice(key);
     }
 
     private void InvalidateAsyncSearch()
@@ -323,7 +321,7 @@ public partial class MainWindow
         if (SessionList == null || resetting) return;
         treeDirty = true;
         InvalidateAsyncSearch();
-        if (Followup?.IsVisible == true) ShowLibrary();
+        if (activeWorkspace != WorkspaceKind.Records) ShowLibrary();
         SetMergeMode(false);
         searchTimer.Stop();
         RefreshList();
@@ -338,22 +336,19 @@ public partial class MainWindow
         SetMergeMode(false);
     }
 
-    private void RenderActions()
+    internal void RenderActions()
     {
         var id = ActiveId;
         var mark = id == null ? ConversationMark.Empty : Mark(id);
         if (tagOwner != id) EndTags();
-        FavoriteBtn.IsEnabled = TagsBtn.IsEnabled = id != null && !marksFailed;
-        ArchiveBtn.IsEnabled = id != null && id != model.Store.LiveId && (!IsChat(id) || !marksFailed);
-        GroupBtn.IsEnabled = id != null && (!IsChat(id) || !marksFailed);
-        TimelineBtn.IsEnabled = id != null;
-        BriefBtn.IsEnabled = selected != null;
-        UiText.Set(FavoriteBtn, "Content", () => mark.Favorite ? L.T("★ 已收藏") : L.T("☆ 收藏"));
-        bool archived = id != null && Archived(id);
-        UiText.Set(ArchiveBtn, "Content", () => archived ? L.T("恢复") : L.T("归档"));
-        TagLine.Text = string.Join("   ", mark.Tags.Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(x => "#" + x));
-        TagLine.ToolTip = TagLine.Text;
-        TagLine.Visibility = TagLine.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        RecordsWorkspace.RenderActionToolbar(
+            hasId: id != null,
+            canEditMarks: id != null && (!IsChat(id) || !marksFailed),
+            canArchive: id != null && id != model.Store.LiveId && (!IsChat(id) || !marksFailed),
+            hasSessionSelected: selected != null,
+            favorite: mark.Favorite,
+            archived: id != null && Archived(id),
+            tags: mark.Tags);
         ShowNotice();
     }
 
@@ -379,37 +374,40 @@ public partial class MainWindow
         return false;
     }
 
-    private void Favorite_Click(object sender, RoutedEventArgs e)
+    internal void ToggleFavoriteActive()
     {
         if (ActiveId is { } id) SaveMark(id, Mark(id) with { Favorite = !Mark(id).Favorite });
     }
 
-    private void Archive_Click(object sender, RoutedEventArgs e)
+    internal void ToggleArchiveActive()
     {
         if (ActiveId is not { } id || id == model.Store.LiveId) return;
         if (IsChat(id)) SaveMark(id, Mark(id) with { Archived = !Archived(id) });
         else LibraryAction(() => { model.Store.SetArchived(id, !Archived(id)); todoBadgeDirty = true; treeDirty = true; RefreshList(); });
     }
 
-    private void Tags_Click(object sender, RoutedEventArgs e)
+    internal void BeginEditTags()
     {
         if (ActiveId is not { } id) return;
         tagOwner = id;
-        TagEditor.Text = Mark(id).Tags;
-        TagForm.Visibility = Visibility.Visible;
-        TagEditor.Focus();
-        TagEditor.SelectAll();
+        RecordsWorkspace.BeginEditTagsUi(Mark(id).Tags);
     }
-    private void EndTags() { tagOwner = null; TagForm.Visibility = Visibility.Collapsed; TagEditor.Clear(); }
-    private void CancelTags_Click(object sender, RoutedEventArgs e) => EndTags();
-    private void TagEditor_KeyDown(object sender, KeyEventArgs e)
+
+    internal void EndTags()
     {
-        if (e.Key == Key.Enter) { SaveTags_Click(sender, e); e.Handled = true; }
+        tagOwner = null;
+        RecordsWorkspace.EndTagsUi();
+    }
+
+    internal void HandleTagEditorKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { CommitTags(); e.Handled = true; }
         if (e.Key == Key.Escape) { EndTags(); e.Handled = true; }
     }
-    private void SaveTags_Click(object sender, RoutedEventArgs e)
+
+    internal void CommitTags()
     {
-        if (tagOwner is { } id && id == ActiveId && SaveMark(id, Mark(id) with { Tags = TagEditor.Text }))
+        if (tagOwner is { } id && id == ActiveId && SaveMark(id, Mark(id) with { Tags = RecordsWorkspace.EditedTagsText }))
         {
             EndTags();
             if (!IsChat(id)) _ = model.TryAutoExportAsync(id, quiet: true);
@@ -453,133 +451,42 @@ public partial class MainWindow
         var create = new MenuItem { Header = "＋ " + L.T("新建分组") };
         create.Click += (_, _) =>
         {
-            var dialog = new GroupNameWindow(model.Store) { Owner = this };
-            if (dialog.ShowDialog() == true && dialog.Created != null) MoveConversation(id, dialog.Created.Id);
+            if (PromptCreateGroup() is { } created)
+            {
+                expandedGroups[ProjectKey(created.Id)] = true;
+                MoveConversation(id, created.Id);
+            }
         };
         menu.Items.Add(create);
         Add(null, DefaultTitleFor(id));
         foreach (var group in model.Store.Groups) Add(group.Id, group.Name);
     }
 
-    private void Group_Click(object sender, RoutedEventArgs e)
+    internal void OpenMoveGroupMenu(FrameworkElement target)
     {
         if (ActiveId is not { } id) return;
-        var menu = new ContextMenu { PlacementTarget = GroupBtn };
+        var menu = new ContextMenu { PlacementTarget = target };
         PopulateMoves(menu, id);
         menu.IsOpen = true;
-    }
-
-    private string? chatQuery;
-    private int[] chatHits = [];
-    private void LeaveMeeting()
-    {
-        if (TitleBox.IsKeyboardFocused || UserNotesBox.IsKeyboardFocused) SearchBox.Focus();
-        selected = null;
-        detailDirty = false;
-        snapshotsLoadVersion++;
-        snapshotsKey = null;
-        snapshotsSessionId = null;
-        FocusHistory.ShowFor(model.Store, null);
-        SpeechTimeline.Show(null, lines);
-        ApplyAudioPath(null);
-        lines.Clear();
-        searchRevision++;
-        ClearHighlights();
-        searchMatches.Clear();
-        appliedSession = null;
-        SearchNavigation.Visibility = Detail.Visibility = Visibility.Collapsed;
-    }
-
-    private void LeaveChat()
-    {
-        var wasVisible = ChatDetail.Visibility == Visibility.Visible;
-        chatId = chatQuery = null;
-        chatHits = [];
-        ChatRows.ItemsSource = null;
-        ChatTitle.Text = ChatMeta.Text = ChatPosition.Text = "";
-        ChatDetail.Visibility = Visibility.Collapsed;
-        if (wasVisible) RefreshCapture();
     }
 
     private void ShowRow(string id)
     {
         if (!IsChat(id)) { ShowDetail(id); return; }
         if (!threads.TryGetValue(id, out var chat)) return;
-        if (selected != null) LeaveMeeting();
-        var q = SearchBox.Text.Trim();
-        bool sameChat = chatId == id;
-        var old = sameChat ? ChatRows.SelectedItem as WeChatMessage : null;
+        selected = null;
         chatId = id;
-        EmptyText.Visibility = Detail.Visibility = Visibility.Collapsed;
-        ChatDetail.Visibility = Visibility.Visible;
-        RefreshCapture();
-        ChatTitle.Text = chat.Title;
-        ChatMeta.Text = L.T("微信") + " · " + L.F("{0} 条消息", chat.Messages.Length) +
-            (GroupFor(id) is { } group ? " · " + model.Store.Groups.FirstOrDefault(g => g.Id == group)?.Name : "");
-        if (!sameChat || chatQuery != q || !ReferenceEquals(ChatRows.ItemsSource, chat.Messages))
-        {
-            chatHits = q.Length == 0 || q.StartsWith('#') ? [] : Enumerable.Range(0, chat.Messages.Length)
-                .Where(i => chat.Messages[i].Matches(q)).ToArray();
-            ChatRows.ItemsSource = chat.Messages;
-            var pos = old == null || q != chatQuery ? -1 : Array.IndexOf(chat.Messages, old);
-            chatQuery = q;
-            SelectChatLine(pos >= 0 ? pos : chatHits.Length > 0 ? chatHits[0] : chat.Messages.Length - 1);
-        }
-        ChatPositionChanged();
+        ShowLibrary();
+        RecordsWorkspace.ShowChatThread(chat, SearchBox.Text.Trim());
         RenderActions();
+        RefreshCapture();
     }
 
-    private void SelectChatLine(int i)
-    {
-        if (i < 0 || i >= ChatRows.Items.Count) return;
-        ChatRows.SelectedIndex = i;
-        ChatRows.ScrollIntoView(ChatRows.SelectedItem);
-    }
-    private void ChatSelection_Changed(object sender, SelectionChangedEventArgs e) => ChatPositionChanged();
-    private void ChatPositionChanged()
-    {
-        int i = ChatRows.SelectedIndex;
-        ChatTask.IsEnabled = ChatRemember.IsEnabled = i >= 0;
-        NextChat.IsEnabled = PrevChat.IsEnabled = chatHits.Length > 0;
-        int hit = Array.BinarySearch(chatHits, i);
-        ChatPosition.Text = chatHits.Length == 0 ? $"{i + 1} / {ChatRows.Items.Count}" : $"{Math.Max(0, hit + 1)} / {chatHits.Length}";
-    }
-    private void MoveChatHit(int step)
-    {
-        if (chatHits.Length == 0) return;
-        int n = Array.BinarySearch(chatHits, ChatRows.SelectedIndex);
-        int next = n < 0 ? ~n + (step > 0 ? 0 : -1) : n + step;
-        SelectChatLine(chatHits[(next + chatHits.Length) % chatHits.Length]);
-    }
-    private void PrevChat_Click(object sender, RoutedEventArgs e) => MoveChatHit(-1);
-    private void NextChat_Click(object sender, RoutedEventArgs e) => MoveChatHit(1);
     internal string? ProjectForMessage(Evidence entry)
     {
         if (entry.ConversationId is not { } id) return null;
         try { return new ResearchBook(Paths.Roaming).Read().ChatProjects.GetValueOrDefault(entry.Key) ?? GroupFor(id); }
         catch { return null; }
-    }
-
-    private void ChatRemember_Click(object sender, RoutedEventArgs e)
-    {
-        if (chatId is { } id && ChatRows.SelectedItem is WeChatMessage message)
-        {
-            var entry = Evidence.From(message);
-            OpenProjectMemory(ProjectForMessage(entry), entry);
-        }
-    }
-    private void ChatTask_Click(object sender, RoutedEventArgs e)
-    {
-        if (ChatRows.SelectedItem is WeChatMessage message) ResearchWindow.OpenLibrary(this, Evidence.From(message));
-    }
-    private void Review_Click(object sender, RoutedEventArgs e) => ResearchWindow.OpenLibrary(this);
-
-    private readonly Dictionary<(EvidenceKind, string, double?), FrameworkElement> noteLocations = [];
-    private void RegisterNote(NoteSection section, NoteItem item, FrameworkElement element)
-    {
-        var kind = TodoCenter.IsTodoSection(section) ? EvidenceKind.Task : EvidenceKind.Decision;
-        if (kind == EvidenceKind.Task || section.Key == "conclusions")
-            noteLocations.TryAdd((kind, item.Text, item.T is >= 0 and <= 31536000 ? item.T : null), element);
     }
 
     internal bool OpenLine(ConversationLine line, bool replay = true)
@@ -592,26 +499,14 @@ public partial class MainWindow
                 if (string.IsNullOrEmpty(line.LineId))
                     return replay && OpenAt(meeting, t, line.Text, line.Entry.QuoteLineId);
                 if (!ConversationTimeline.MeetingsCurrent([line], model.Store.Snapshot, model.Settings.SpeakerDisplay) ||
-                    !OpenSearchMeeting(meeting, "") || !LocateTurn(meeting, line.LineId, t)) return false;
-                if (replay && currentAudioPath != null) PlayEvidence(meeting, t);
+                    !OpenSearchMeeting(meeting, "") || !RecordsWorkspace.LocateTurn(meeting, line.LineId, t)) return false;
+                if (replay && RecordsWorkspace.HasAudio) RecordsWorkspace.ReplayAt(meeting, t);
                 return true;
             }
-            if (!OpenSearchMeeting(meeting, "") ||
-                !noteLocations.TryGetValue((line.Entry.Kind, line.Text, line.Entry.Seconds), out var location)) return false;
-            UpdateLayout();
-            location.BringIntoView();
-            return true;
+            if (!OpenSearchMeeting(meeting, "")) return false;
+            return RecordsWorkspace.TryBringNoteIntoView(line.Entry.Kind, line.Text, line.Entry.Seconds);
         }
-        if (line.Entry.ConversationId is not { } id || !threads.TryGetValue(id, out var chat)) return false;
-        var index = Array.FindIndex(chat.Messages, m => Evidence.From(m).Key == line.Entry.Key);
-        if (index < 0) return false;
-        ShowLibrary();
-        ResetConversationFilters();
-        if (!MatchesArchiveScope(id)) AllScope.IsChecked = true;
-        SearchBox.Clear();
-        RefreshList(id);
-        foreach (var g in treeGroups.Where(g => g.Children.Any(c => c.Id == id))) g.IsExpanded = true;
-        SelectChatLine(index);
-        return chatId == id;
+        if (line.Entry.ConversationId is not { } id || !threads.TryGetValue(id, out _)) return false;
+        return RecordsWorkspace.OpenChatEvidence(line.Entry);
     }
 }

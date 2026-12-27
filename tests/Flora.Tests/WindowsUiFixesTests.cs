@@ -92,20 +92,25 @@ public class WindowsUiFixesTests
     }
 
     [Fact]
-    public void MainWindowCachesSnapshotsAndNotesWithoutJsonSerialization()
+    public void MainWindowAndRecordsWorkspaceCacheSnapshotsAndNotesWithoutJsonSerialization()
     {
         var main = Read("MainWindow.xaml.cs");
-        Assert.DoesNotContain("JsonSerializer.Serialize(s.Notes)", main);
-        Assert.Contains("NotesCacheKey(s.Notes)", main);
-        Assert.Contains("snapshotCache", main);
+        var import = Read("MainWindow.Import.cs");
+        var lib = Read("MainWindow.Library.cs");
+        var recCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        var recAudio = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Audio.cs"));
+
+        Assert.DoesNotContain("JsonSerializer.Serialize(s.Notes)", recCs);
+        Assert.Contains("NotesCacheKey(", import);
+        Assert.Contains("snapshotCache", recCs);
         Assert.Contains("TryDecodeImage", main);
         Assert.Contains("File.OpenRead(path)", main);
         Assert.Contains("bmp.StreamSource = fs;", main);
-        Assert.Contains("liveOnly", main);
-        Assert.Contains("model.Store.GetSummary(liveId)", main);
-        Assert.Contains("if (selected == liveId && !IsChat(selected))", main);
-        Assert.Contains("liveSummary.EditVersion != lastLiveDetailVersion", main);
-        Assert.Contains("lastSelectedDetailVersion", main);
+        Assert.Contains("liveOnlyPending", lib);
+        Assert.Contains("model.Store.GetSummary(liveId)", lib);
+        Assert.Contains("TryHandleLiveFastUpdate(", lib);
+        Assert.Contains("liveSummary.EditVersion != lastLiveDetailVersion", recCs);
+        Assert.Contains("lastSelectedDetailVersion", recCs);
 
         var conv = Read("MainWindow.Conversations.cs");
         Assert.Contains("cachedChatRows", conv);
@@ -206,25 +211,25 @@ public class WindowsUiFixesTests
     }
 
     [Fact]
-    public void PairingWindowWrapsTaskRunAndLogsOnlyExceptionType()
+    public void SettingsPairingPanelWrapsTaskRunAndLogsOnlyExceptionType()
     {
-        var cs = Read("PairingWindow.cs");
+        var cs = Read(Path.Combine("Workspaces", "Settings", "SettingsPairingPanel.xaml.cs"));
         Assert.Contains("pairing: rebuild failed ({ex.GetType().Name})", cs);
         Assert.DoesNotContain("ex.Message", cs);
         Assert.Contains("无法生成加密二维码", cs);
     }
 
     [Fact]
-    public void PhoneHostAndPhoneWindowOffloadNetworkEnumeration()
+    public void PhoneHostAndPhoneTransferPanelOffloadNetworkEnumeration()
     {
         var host = Read("PhoneHost.cs");
         Assert.Contains("Interlocked.Exchange(ref restoring, 1)", host);
         Assert.Contains("_ = Task.Run(() =>", host);
 
-        var win = Read("PhoneWindow.cs");
-        Assert.Contains("LoadAddressesAsync()", win);
-        Assert.Contains("await Task.Run(() =>", win);
-        Assert.Contains("if (closed) return;", win);
+        var panel = Read(Path.Combine("Workspaces", "Sources", "PhoneTransferPanel.xaml.cs"));
+        Assert.Contains("LoadAddressesAsync()", panel);
+        Assert.Contains("await Task.Run(() =>", panel);
+        Assert.Contains("if (host == null) return;", panel);
     }
 
     [Fact]

@@ -760,7 +760,7 @@ public sealed class Wave2AMcpTests : IDisposable
     }
 
     [Fact]
-    public void ResearchWindowUi_WiresBatchGroupControlsCopyConfigAndProjectMemoryAuthorization()
+    public void SettingsMcpPanelUi_WiresBatchGroupControlsCopyConfigAndProjectMemoryAuthorization()
     {
         string? floraDir = null;
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
@@ -774,7 +774,7 @@ public sealed class Wave2AMcpTests : IDisposable
         }
         Assert.NotNull(floraDir);
 
-        var xaml = XDocument.Load(Path.Combine(floraDir!, "ResearchWindow.xaml"));
+        var xaml = XDocument.Load(Path.Combine(floraDir!, "Workspaces", "Settings", "SettingsMcpPanel.xaml"));
         XNamespace wp = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
@@ -787,7 +787,10 @@ public sealed class Wave2AMcpTests : IDisposable
         Assert.Single(xaml.Descendants(wp + "ListBox"), e => (string?)e.Attribute(x + "Name") == "Meetings");
         Assert.Single(xaml.Descendants(wp + "ItemsControl"), e => (string?)e.Attribute(x + "Name") == "MemoryGroups");
 
-        var cs = File.ReadAllText(Path.Combine(floraDir!, "ResearchWindow.xaml.cs"));
+        var settingsXaml = File.ReadAllText(Path.Combine(floraDir!, "SettingsWindow.xaml"));
+        Assert.Contains("SettingsMcpPanel", settingsXaml);
+
+        var cs = File.ReadAllText(Path.Combine(floraDir!, "Workspaces", "Settings", "SettingsMcpPanel.xaml.cs"));
         Assert.Contains("new(Paths.Roaming);", cs);
         Assert.Contains("private readonly ProjectMemoryAccess memoryAccess", cs);
         Assert.Contains("MeetingMcp.BuildClientConfigJson(", cs);
@@ -797,10 +800,12 @@ public sealed class Wave2AMcpTests : IDisposable
         Assert.Contains("permissionsLoaded", cs);
         Assert.Contains("if (!permissionsLoaded) return;", cs);
         Assert.Contains("SaveGrantBtn.IsEnabled = false;", cs);
-        Assert.Contains("App.Model.TryAutoExportAsync(meetings[0], quiet: true);", cs);
-        Assert.Contains("internal void NotifyExternalActionChange()", cs);
-        Assert.Contains("RefreshMcpGroupPickerLabels();", cs);
+        Assert.Contains("ApplyMcpGroupFilter();", cs);
+        Assert.Contains("SetCurrentGroupGranted(", cs);
         Assert.Contains("全部勾选", cs);
         Assert.Contains("全部取消", cs);
+
+        var confirmedCs = File.ReadAllText(Path.Combine(floraDir!, "Workspaces", "Actions", "ConfirmedActionsPanel.xaml.cs"));
+        Assert.Contains("model.TryAutoExportAsync(meetings[0], quiet: true);", confirmedCs);
     }
 }

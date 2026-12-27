@@ -58,6 +58,21 @@ public sealed class LineVM : INotifyPropertyChanged
     public bool IsEditing { get => isEditing; set => Set(ref isEditing, value); }
     private string editDraft = "";
     public string EditDraft { get => editDraft; set => Set(ref editDraft, value); }
+    private string editDstDraft = "";
+    public string EditDstDraft { get => editDstDraft; set => Set(ref editDstDraft, value); }
+    private bool showEditDst;
+    public bool ShowEditDst
+    {
+        get => showEditDst;
+        set
+        {
+            if (showEditDst == value) return;
+            showEditDst = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(EditDstVisibility));
+        }
+    }
+    public Visibility EditDstVisibility => showEditDst ? Visibility.Visible : Visibility.Collapsed;
     public static int Locate(IList<LineVM> items, string? id)
     {
         int index = -1;
@@ -291,6 +306,8 @@ public sealed class LineVM : INotifyPropertyChanged
                         Playing = prev.Playing,
                         IsEditing = prev.IsEditing,
                         EditDraft = prev.EditDraft,
+                        EditDstDraft = prev.EditDstDraft,
+                        ShowEditDst = prev.ShowEditDst,
                     };
                 }
                 else
@@ -329,6 +346,8 @@ public sealed class LineVM : INotifyPropertyChanged
                         Playing = vm.Playing,
                         IsEditing = vm.IsEditing,
                         EditDraft = vm.EditDraft,
+                        EditDstDraft = vm.EditDstDraft,
+                        ShowEditDst = vm.ShowEditDst,
                     };
             }
             var number = numbers.TryGetValue(l.Id, out var n) ? n : (int?)null;

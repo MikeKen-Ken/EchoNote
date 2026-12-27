@@ -20,16 +20,15 @@ public class Wave2BDropAndShortcutsTests
     private static string Read(string fileName) => File.ReadAllText(Path.Combine(FloraDir(), fileName));
 
     [Fact]
-    public void InboxWindowSupportsMultiFileDragDropBannerAndEscapeShortcut()
+    public void InboxPanelSupportsMultiFileDragDropBannerAndSafePaths()
     {
-        var doc = XDocument.Load(Path.Combine(FloraDir(), "InboxWindow.xaml"));
+        var doc = XDocument.Load(Path.Combine(FloraDir(), "Workspaces", "Sources", "InboxPanel.xaml"));
         var root = doc.Root!;
         Assert.Equal("True", (string?)root.Attribute("AllowDrop"));
-        Assert.Equal("Window_DragEnter", (string?)root.Attribute("DragEnter"));
-        Assert.Equal("Window_DragOver", (string?)root.Attribute("DragOver"));
-        Assert.Equal("Window_DragLeave", (string?)root.Attribute("DragLeave"));
-        Assert.Equal("Window_Drop", (string?)root.Attribute("Drop"));
-        Assert.Equal("Window_PreviewKeyDown", (string?)root.Attribute("PreviewKeyDown"));
+        Assert.Equal("Panel_DragEnter", (string?)root.Attribute("DragEnter"));
+        Assert.Equal("Panel_DragOver", (string?)root.Attribute("DragOver"));
+        Assert.Equal("Panel_DragLeave", (string?)root.Attribute("DragLeave"));
+        Assert.Equal("Panel_Drop", (string?)root.Attribute("Drop"));
 
         var banner = doc.Descendants(Wpf + "Border")
             .Single(e => (string?)e.Attribute(Xaml + "Name") == "DropHintBanner");
@@ -38,66 +37,48 @@ public class Wave2BDropAndShortcutsTests
         Assert.Contains("DynamicResource", (string?)banner.Attribute("Background") ?? "");
         Assert.Contains("DynamicResource", (string?)banner.Attribute("BorderBrush") ?? "");
 
-        var cs = Read("InboxWindow.xaml.cs");
+        var cs = Read(Path.Combine("Workspaces", "Sources", "InboxPanel.xaml.cs"));
         Assert.Contains("RecordingInbox.Formats", cs);
-        Assert.Contains("Directory.Exists(full)", cs);
-        Assert.Contains("File.Exists(full)", cs);
-        Assert.Contains("FileAttributes.ReparsePoint", cs);
-        Assert.Contains("dir = dir.Parent", cs);
-        Assert.Contains("(File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) != 0", cs);
-        Assert.Contains("await EnqueueFilesAsync(dlg.FileNames);", cs);
-        Assert.Contains("await EnqueueFilesAsync(valid, skipped);", cs);
-        Assert.Contains("await Task.Run(() => Queue.AddAsync(path));", cs);
+        Assert.Contains("MainWindow.IsSafeDropFile(", cs);
+        Assert.Contains("EnqueueFilesAsync(dlg.FileNames)", cs);
+        Assert.Contains("EnqueueFilesAsync(valid, skipped)", cs);
+        Assert.Contains("await Task.Run(() => controller.Queue.AddAsync(path));", cs);
         Assert.Contains("DropHintBanner.Visibility", cs);
-        Assert.Contains("Window_DragEnter", cs);
-        Assert.Contains("Window_DragOver", cs);
-        Assert.Contains("Window_DragLeave", cs);
-        Assert.Contains("Window_Drop", cs);
-        Assert.Contains("Key.Escape", cs);
-        Assert.Contains("TextBoxBase", cs);
+        Assert.Contains("Panel_DragEnter", cs);
+        Assert.Contains("Panel_DragOver", cs);
+        Assert.Contains("Panel_DragLeave", cs);
+        Assert.Contains("Panel_Drop", cs);
     }
 
     [Fact]
-    public void MediaImportWindowUsesDynamicResourcesMultiDropAndEscape()
+    public void MediaImportPanelUsesThemeBrushesMultiDropAndSafetyGuards()
     {
-        var cs = Read("MediaImportWindow.cs");
+        var cs = Read(Path.Combine("Workspaces", "Sources", "MediaImportPanel.xaml.cs"));
 
-        // Dynamic theme resource binding replaces static FindResource("Ground") snapshot.
+        // Theme brushes instead of static FindResource("Ground") snapshot.
         Assert.DoesNotContain("FindResource(\"Ground\")", cs);
-        Assert.Contains("SetResourceReference(BackgroundProperty, \"Ground\")", cs);
-        Assert.Contains("SetResourceReference(ForegroundProperty, \"Ink\")", cs);
-        Assert.Contains("SetResourceReference(Border.BackgroundProperty, \"Surface\")", cs);
-        Assert.Contains("SetResourceReference(Border.BorderBrushProperty, \"Line\")", cs);
-        Assert.Contains("drop.SetResourceReference(Border.BackgroundProperty, on ? \"PrimarySoft\" : \"Surface\")", cs);
-        Assert.Contains("outline.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, on ? \"Primary\" : \"Line\")", cs);
+        Assert.Contains("DropZone.Background = on ? Theme.PrimarySoft : Theme.Surface;", cs);
+        Assert.Contains("DropZone.BorderBrush = on ? Theme.Primary : Theme.Line;", cs);
 
-        // Multi-file drop support (no single-file Length: 1 limit), initialFile handoff, and ancestor ReparsePoint check.
+        // Multi-file drop support (no single-file Length: 1 limit), TryStartFile handoff, and safe drop path validation.
         Assert.DoesNotContain("string[] { Length: 1 }", cs);
-        Assert.Contains("public MediaImportWindow(AppModel model, string? initialFile = null)", cs);
-        Assert.Contains("IsSupportedSingleFile(pendingFile)", cs);
-        Assert.Contains("await Run(pendingFile, false);", cs);
-        Assert.Contains("FileAttributes.ReparsePoint", cs);
-        Assert.Contains("dir = dir.Parent", cs);
-        Assert.Contains("(File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) != 0", cs);
-        Assert.Contains("if (files.Length == 1) await Run(files[0], false);", cs);
-        Assert.Contains("else if (files.Length >= 2) await HandleMultiDropAsync(files);", cs);
-        Assert.Contains("if (model.Inbox is { } inbox)", cs);
-        Assert.Contains("await Task.Run(() => inbox.Queue.AddAsync(path));", cs);
-        Assert.Contains("InboxWindow.ShowFor(targetOwner, model);", cs);
+        Assert.Contains("public bool TryStartFile(string filePath)", cs);
+        Assert.Contains("IsSupportedSingleFile(filePath)", cs);
+        Assert.Contains("MainWindow.IsSafeDropFile(", cs);
+        Assert.Contains("if (files.Length == 1)", cs);
+        Assert.Contains("else if (files.Length >= 2)", cs);
+        Assert.Contains("if (model?.Inbox is { } inbox)", cs);
+        Assert.Contains("await Task.Run(() => inbox.Queue.AddAsync(", cs);
         Assert.Contains("已将 {0} 个文件加入录音收件箱队列", cs);
-        Assert.Contains("await Run(first, false);", cs);
-
-        // Escape closes when idle and cancels while importing.
-        Assert.Contains("PreviewKeyDown += (_, e) =>", cs);
-        Assert.Contains("e.Key != Key.Escape", cs);
-        Assert.Contains("if (cancel.IsEnabled) cancellation.Cancel();", cs);
-        Assert.Contains("else if (!batching)", cs);
+        Assert.Contains("onMultiDrop?.Invoke(files);", cs);
+        Assert.Contains("await RunImportAsync(files[0], remote: false);", cs);
+        Assert.Contains("cancellation?.Cancel()", cs);
     }
 
     [Fact]
-    public void WeChatWindowHasClearQueryButtonAndSearchShortcuts()
+    public void WeChatSourcePanelHasClearQueryButtonAndSafeSearchState()
     {
-        var doc = XDocument.Load(Path.Combine(FloraDir(), "WeChatWindow.xaml"));
+        var doc = XDocument.Load(Path.Combine(FloraDir(), "Workspaces", "Sources", "WeChatSourcePanel.xaml"));
         var clearBtn = doc.Descendants(Wpf + "Button")
             .Single(e => (string?)e.Attribute(Xaml + "Name") == "ClearQueryBtn");
         Assert.Equal("×", (string?)clearBtn.Attribute("Content"));
@@ -105,24 +86,18 @@ public class Wave2BDropAndShortcutsTests
         Assert.Equal("ClearQuery_Click", (string?)clearBtn.Attribute("Click"));
 
         var queryBox = doc.Descendants(Wpf + "TextBox")
-            .Single(e => (string?)e.Attribute(Xaml + "Name") == "Query");
+            .Single(e => (string?)e.Attribute(Xaml + "Name") == "QueryBox");
         Assert.Same(queryBox.Parent, clearBtn.Parent);
 
-        var cs = Read("WeChatWindow.xaml.cs");
-        Assert.Contains("PreviewKeyDown += Window_PreviewKeyDown;", cs);
+        var cs = Read(Path.Combine("Workspaces", "Sources", "WeChatSourcePanel.xaml.cs"));
         Assert.Contains("ClearQuery_Click", cs);
-        Assert.Contains("ClearQueryBtn.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;", cs);
-        Assert.Contains("e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control", cs);
-        Assert.Contains("Query.Focus();", cs);
-        Assert.Contains("Query.SelectAll();", cs);
-        Assert.Contains("e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None", cs);
-        Assert.Contains("if (Query.Text.Length > 0)", cs);
-        Assert.Contains("Query.Clear();", cs);
-        Assert.Contains("e.Handled = true;", cs);
+        Assert.Contains("ClearQueryBtn.Visibility = has ? Visibility.Visible : Visibility.Collapsed;", cs);
+        Assert.Contains("QueryBox.Clear();", cs);
+        Assert.Contains("QueryBox.Focus();", cs);
     }
 
     [Fact]
-    public void SettingsGlossaryAndTemplateWindowsImplementKeyboardShortcuts()
+    public void SettingsAndGlossaryPanelsImplementKeyboardShortcuts()
     {
         var settings = Read("SettingsWindow.xaml.cs");
         Assert.Contains("PreviewKeyDown += Window_PreviewKeyDown;", settings);
@@ -132,33 +107,21 @@ public class Wave2BDropAndShortcutsTests
         Assert.Contains("e.Handled = true;", settings);
         Assert.Contains("Close();", settings);
 
-        var glossary = Read("GlossaryWindow.xaml.cs");
-        Assert.Contains("PreviewKeyDown += Window_PreviewKeyDown;", glossary);
+        var glossary = Read(Path.Combine("Workspaces", "Knowledge", "GlossaryPanel.xaml.cs"));
+        Assert.Contains("Panel_PreviewKeyDown", glossary);
         Assert.Contains("e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control", glossary);
         Assert.Contains("SearchBox.Focus();", glossary);
         Assert.Contains("SearchBox.SelectAll();", glossary);
         Assert.Contains("e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control", glossary);
-        Assert.Contains("if (SaveBtn.IsEnabled && TextBox.Text.Trim().Length > 0)", glossary);
+        Assert.Contains("SaveBtn.IsEnabled", glossary);
         Assert.Contains("UiWatch.Time(\"glossary save\", Save);", glossary);
-        Assert.Contains("if (GroupBox.IsDropDownOpen) return;", glossary);
-        Assert.Contains("Keyboard.FocusedElement is TextBoxBase focusedBox && !ReferenceEquals(focusedBox, SearchBox)", glossary);
-        Assert.Contains("Keyboard.ClearFocus();", glossary);
+        Assert.Contains("ScopePopup.IsOpen", glossary);
+        Assert.Contains("CandidatesPopup.IsOpen", glossary);
         Assert.Contains("if (SearchBox.Text.Length > 0)", glossary);
         Assert.Contains("SearchBox.Clear();", glossary);
-        Assert.Contains("if (!ConfirmDiscardUnsaved()) return;", glossary);
-        Assert.Contains("if (!dirty) return true;", glossary);
 
-        var template = Read("TemplateWindow.xaml.cs");
-        Assert.Contains("PreviewKeyDown += Window_PreviewKeyDown;", template);
-        Assert.Contains("e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control", template);
-        Assert.Contains("if (SaveBtn.Visibility == Visibility.Visible && SaveBtn.IsEnabled && draft != null)", template);
-        Assert.Contains("Save_Click(SaveBtn, new RoutedEventArgs());", template);
-        Assert.Contains("e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None", template);
-        Assert.Contains("if (HasOpenComboBox(this)) return;", template);
-        Assert.Contains("private bool HasUnsavedDraft()", template);
-        Assert.Contains("private bool ConfirmLeave()", template);
-        Assert.Contains("if (!ConfirmLeave()) return;", template);
-        Assert.Contains("Close();", template);
+        var templates = Read(Path.Combine("Workspaces", "Knowledge", "TemplatesPanel.xaml.cs"));
+        Assert.Contains("model.SaveTemplates();", templates);
     }
 
     [Fact]

@@ -2,9 +2,10 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Flora.App"
+        xmlns:sett="clr-namespace:Flora.App.Workspaces.Settings"
         Foreground="{DynamicResource Ink}" FontFamily="Microsoft YaHei UI, Segoe UI"
-        Title="{local:Loc Key='设置'}" Width="640" Height="620" MinWidth="560" MinHeight="460" Background="{DynamicResource Ground}" WindowStartupLocation="CenterScreen">
-    <DockPanel Margin="24,12,24,16">
+        Title="{local:Loc Key='设置'}" Width="740" Height="660" MinWidth="600" MinHeight="480" Background="{DynamicResource Ground}" WindowStartupLocation="CenterScreen">
+    <DockPanel Margin="22,12,22,16">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <TextBlock x:Name="SettingsSearchCount" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5"
                        Foreground="{DynamicResource Muted}" Margin="10,0,0,0" Visibility="Collapsed"/>
@@ -13,7 +14,7 @@
                          TextChanged="SettingsSearch_Changed" AutomationProperties.Name="{local:Loc Key='搜索设置项'}"/>
                 <TextBlock Text="⌕" Foreground="{DynamicResource Faint}" FontSize="13.5" Margin="10,0,0,0"
                            VerticalAlignment="Center" IsHitTestVisible="False"/>
-                <TextBlock x:Name="SettingsSearchHint" Text="{local:Loc Key='搜索设置项（如：远程 ASR、隐藏共享、词库、同步）'}"
+                <TextBlock x:Name="SettingsSearchHint" Text="{local:Loc Key='搜索设置项（如：远程 ASR、隐藏共享、词库、同步、MCP）'}"
                            Foreground="{DynamicResource Faint}" FontSize="12" Margin="30,0,28,0"
                            VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
                 <Button x:Name="SettingsSearchClearBtn" Content="×" Style="{StaticResource GhostBtn}" FontSize="13"
@@ -27,8 +28,8 @@
             <Style TargetType="TabItem" BasedOn="{StaticResource PageTab}"/>
         </TabControl.Resources>
 
-        <!-- 字幕 -->
-        <TabItem Header="{local:Loc Key='字幕'}">
+        <!-- Category 1: 语音与词库 -->
+        <TabItem Header="{local:Loc Key='语音与词库'}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
                 <StackPanel>
                     <Border Style="{StaticResource Panel}">
@@ -56,7 +57,7 @@
                                 </Border>
                                 <TextBlock Text="{local:Loc Key='语音识别模型'}" Style="{StaticResource Overline}" Margin="0" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBlock x:Name="AsrBusyHint" Style="{StaticResource Helper}" Foreground="{DynamicResource Warn}" Text="{local:Loc Key='结束当前会议后可切换或删除模型'}" Visibility="Collapsed"/>
+                            <TextBlock x:Name="AsrBusyHint" Style="{StaticResource Helper}" Foreground="{DynamicResource WarnText}" Text="{local:Loc Key='结束当前会议后可切换或删除模型'}" Visibility="Collapsed"/>
                             <StackPanel x:Name="LocalAsrPanel">
                                 <DockPanel Style="{StaticResource Row}" Margin="0,8,0,0">
                                     <ComboBox x:Name="AsrThreadsBox" DockPanel.Dock="Right" MinWidth="80" SelectionChanged="AsrThreads_Changed"/>
@@ -83,7 +84,7 @@
                                                    Text="{local:Loc Key='保持本地低延迟出字，每句说完后在后台交由远程 ASR 复核纠错，并同步更新译文、发言人识别与纪要。'}"/>
                                         <DockPanel x:Name="LocalRemoteRefineWarnRow" Margin="0,6,0,0" Visibility="Collapsed">
                                             <Button DockPanel.Dock="Right" Content="{local:Loc Key='去配置远程 ASR'}" Style="{StaticResource GhostBtn}" Padding="8,2" FontSize="11.5" Click="GoRemoteAsrConfig_Click"/>
-                                            <TextBlock x:Name="LocalRemoteRefineHint" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource Warn}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="LocalRemoteRefineHint" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource WarnText}" TextWrapping="Wrap"/>
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
@@ -133,12 +134,37 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button x:Name="RemoteAsrTestBtn" Content="{local:Loc Key='测试连接'}" Style="{StaticResource Btn}" Click="RemoteAsrTest_Click"/>
                                     <Button x:Name="RemoteAsrSaveBtn" Content="{local:Loc Key='保存并应用'}" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0" Click="RemoteAsrSave_Click"/>
-                                    <TextBlock x:Name="RemoteAsrDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="RemoteAsrDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="11.5" Foreground="{DynamicResource WarnText}" Visibility="Collapsed"/>
                                     <TextBlock x:Name="RemoteAsrStatus" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>
+                    <Border Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <TextBlock Text="{local:Loc Key='词库'}" Style="{StaticResource Overline}"/>
+                            <DockPanel Style="{StaticResource Row}">
+                                <CheckBox x:Name="GlossaryOn" DockPanel.Dock="Right" Style="{StaticResource Switch}" Checked="Changed" Unchecked="Changed"/>
+                                <TextBlock Text="{local:Loc Key='识别后按词库纠正'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock x:Name="GlossaryHelp" Style="{StaticResource Helper}" TextWrapping="Wrap"/>
+                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
+                                <CheckBox x:Name="GlossaryAiOn" DockPanel.Dock="Right" Style="{StaticResource Switch}" Checked="Changed" Unchecked="Changed"/>
+                                <TextBlock Text="{local:Loc Key='疑似认错时让 AI 核对'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap"
+                                       Text="{local:Loc Key='一句话里有读音接近词条、但没到自动替换程度的字时，让大模型判断要不要改。只采纳改成词库写法的改动；会消耗你的大模型额度，默认关闭。'}"/>
+                            <Button Content="{local:Loc Key='打开词库'}" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,10,0,0" Click="Glossary_Click"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+
+        <!-- Category 2: 字幕与翻译（含同声传译） -->
+        <TabItem Header="{local:Loc Key='字幕与翻译'}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
+                <StackPanel>
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
                             <TextBlock Text="{local:Loc Key='翻译'}" Style="{StaticResource Overline}"/>
@@ -186,149 +212,7 @@
                     </Border>
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
-                            <TextBlock Text="{local:Loc Key='发言人'}" Style="{StaticResource Overline}"/>
-                            <CheckBox x:Name="VoicesOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='按声音区分不同发言人（发言人 1、发言人 2…）'}" Checked="Changed" Unchecked="Changed"/>
-                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='同一个声音说过两句后开始编号（之前的句子会一起补上）；太短的话（如“嗯”“好的”）不计入。'}"/>
-                            <CheckBox x:Name="RedoOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='会议结束后，用整场录音重新校对发言人'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
-                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='开会时只能根据已经听到的声音判断，开头几分钟和抢话容易分错；会后会拿整场的声音重新核对一遍，并更新纪要。录音只临时存在本机，校对完立即删除。'}"/>
-                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
-                                <ComboBox x:Name="SpeakerDisplayBox" DockPanel.Dock="Right" MinWidth="180" SelectionChanged="Changed"/>
-                                <TextBlock Text="{local:Loc Key='发言人显示'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='选择逐字稿、纪要和导出文件中发言人的显示方式；单场会议也可在详情页单独切换。'}"/>
-                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SpeakerKeywordsCount" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <Button Content="{local:Loc Key='管理触发词'}" Style="{StaticResource Btn}" Click="SpeakerKeywords_Click"/>
-                                </StackPanel>
-                                <TextBlock Text="{local:Loc Key='姓名识别触发词'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='对话中出现这些词时，会更快触发 AI 识别发言人姓名，并将其作为提取线索。'}"/>
-                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="VoiceLibraryCount" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <Button Content="{local:Loc Key='管理声纹库'}" Style="{StaticResource Btn}" Click="VoiceLibrary_Click"/>
-                                </StackPanel>
-                                <TextBlock Text="{local:Loc Key='跨会议全局声纹库'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='仅存声纹特征向量，不保留录音；跨会议自动认出老面孔'}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource Panel}">
-                        <StackPanel>
-                            <TextBlock Text="{local:Loc Key='词库'}" Style="{StaticResource Overline}"/>
-                            <DockPanel Style="{StaticResource Row}">
-                                <CheckBox x:Name="GlossaryOn" DockPanel.Dock="Right" Style="{StaticResource Switch}" Checked="Changed" Unchecked="Changed"/>
-                                <TextBlock Text="{local:Loc Key='识别后按词库纠正'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock x:Name="GlossaryHelp" Style="{StaticResource Helper}" TextWrapping="Wrap"/>
-                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
-                                <CheckBox x:Name="GlossaryAiOn" DockPanel.Dock="Right" Style="{StaticResource Switch}" Checked="Changed" Unchecked="Changed"/>
-                                <TextBlock Text="{local:Loc Key='疑似认错时让 AI 核对'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap"
-                                       Text="{local:Loc Key='一句话里有读音接近词条、但没到自动替换程度的字时，让大模型判断要不要改。只采纳改成词库写法的改动；会消耗你的大模型额度，默认关闭。'}"/>
-                            <Button Content="{local:Loc Key='打开词库'}" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,10,0,0" Click="Glossary_Click"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-        </TabItem>
-
-        <!-- AI 服务 -->
-        <TabItem Header="{local:Loc Key='AI 服务'}">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
-                <StackPanel>
-                    <Border Style="{StaticResource Panel}">
-                        <StackPanel>
-                            <TextBlock Text="{local:Loc Key='当前使用'}" Style="{StaticResource Overline}"/>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="{local:Loc Key='＋ 添加服务'}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="AddProvider_Click"/>
-                                <ComboBox x:Name="ActiveBox" SelectionChanged="Active_Changed"/>
-                            </DockPanel>
-                            <TextBlock x:Name="KeyState" FontSize="13" Margin="0,10,0,0" TextWrapping="Wrap"/>
-                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='用于会议纪要、整句翻译和识别发言人姓名。可以添加多个，随时切换；不设置也能用，只是没有 AI 纪要，整句翻译改用免费翻译。'}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="EditorCard" Style="{StaticResource Panel}">
-                        <StackPanel>
-                            <TextBlock Text="{local:Loc Key='服务设置'}" Style="{StaticResource Overline}"/>
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="PresetBox" DockPanel.Dock="Right" MinWidth="280" MaxDropDownHeight="420" SelectionChanged="Preset_Changed"/>
-                                <TextBlock Text="{local:Loc Key='平台'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock x:Name="PresetHint" Style="{StaticResource Helper}" Margin="0,0,0,4"/>
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBox x:Name="NameBox" DockPanel.Dock="Right" Width="280"/>
-                                <TextBlock Text="{local:Loc Key='名称'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <DockPanel Style="{StaticResource Row}">
-                                <TextBox x:Name="UrlBox" DockPanel.Dock="Right" Width="280"/>
-                                <TextBlock Text="Base URL" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <DockPanel Style="{StaticResource Row}">
-                                <PasswordBox x:Name="KeyBox" DockPanel.Dock="Right" Width="280" AutomationProperties.Name="API key"/>
-                                <Button x:Name="EditKeyBtn" Content="{local:Loc Key='填写或更换 API key'}" HorizontalAlignment="Left"
-                                        Style="{StaticResource GhostBtn}" Click="EditKey_Click"/>
-                            </DockPanel>
-                            <DockPanel Margin="0,0,0,4">
-                                <Button x:Name="KeyLink" DockPanel.Dock="Right" Content="{local:Loc Key='去申请 key ↗'}" Style="{StaticResource GhostBtn}" Click="GetKey_Click"/>
-                                <TextBlock x:Name="KeyHint" Style="{StaticResource Helper}" VerticalAlignment="Center" Margin="0"
-                                           Cursor="Hand" MouseLeftButtonDown="KeyHint_Click"/>
-                            </DockPanel>
-                            <DockPanel Style="{StaticResource Row}">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <ComboBox x:Name="ModelBox" IsEditable="True" IsTextSearchEnabled="False" Width="280" MaxDropDownHeight="360"/>
-                                </StackPanel>
-                                <TextBlock Text="{local:Loc Key='模型'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <DockPanel Margin="0,2,0,0">
-                                <Button x:Name="FetchBtn" DockPanel.Dock="Right" Content="{local:Loc Key='获取模型列表'}" Style="{StaticResource GhostBtn}" Click="FetchModels_Click"/>
-                                <TextBlock x:Name="ModelHint" Style="{StaticResource Helper}" VerticalAlignment="Center" Margin="0"/>
-                            </DockPanel>
-                            <DockPanel Margin="0,14,0,0">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="AiDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
-                                    <Button x:Name="SaveBtn" Content="{local:Loc Key='保存并验证'}" Style="{StaticResource PrimaryBtn}" Click="SaveProvider_Click"/>
-                                </StackPanel>
-                                <Button x:Name="DeleteBtn" Content="{local:Loc Key='删除这个服务'}" Style="{StaticResource DeleteBtn}"
-                                        HorizontalAlignment="Left" Click="DeleteProvider_Click"/>
-                            </DockPanel>
-                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='key 加密保存在这台电脑上，不会出现在日志和导出文件里。'}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource Panel}">
-                        <StackPanel>
-                            <TextBlock Text="{local:Loc Key='纪要'}" Style="{StaticResource Overline}"/>
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="TemplateDefaultBox" DockPanel.Dock="Right" MinWidth="220" MaxDropDownHeight="420" SelectionChanged="Changed"/>
-                                <TextBlock Text="{local:Loc Key='默认模板'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <DockPanel Margin="0,0,0,6">
-                                <Button DockPanel.Dock="Right" Content="{local:Loc Key='打开模板中心'}" Style="{StaticResource GhostBtn}" Click="Templates_Click"/>
-                                <TextBlock Style="{StaticResource Helper}" Margin="0" VerticalAlignment="Center"
-                                           Text="{local:Loc Key='15 个内置模板：项目周会、站会、需求评审、复盘、客户拜访、面试……也可以自己做。'}"/>
-                            </DockPanel>
-                            <DockPanel Style="{StaticResource Row}">
-                                <ComboBox x:Name="NotesLangBox" DockPanel.Dock="Right" SelectionChanged="Changed"/>
-                                <TextBlock Text="{local:Loc Key='纪要用的语言'}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <Button x:Name="ForgetCoach" Content="{local:Loc Key='取消新会议自动开启 AI 参谋'}" Click="ForgetCoach_Click" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
-                            <CheckBox x:Name="LiveNotesOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='开会时实时整理纪要'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
-                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。'}"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-        </TabItem>
-
-        <!-- 同声传译 -->
-        <TabItem Header="{local:Loc Key='同声传译'}">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
-                <StackPanel>
-                    <Border Style="{StaticResource Panel}">
-                        <StackPanel>
-                            <TextBlock Text="{local:Loc Key='按键说话'}" Style="{StaticResource Overline}"/>
+                            <TextBlock Text="{local:Loc Key='同声传译 · 按键说话'}" Style="{StaticResource Overline}"/>
                             <CheckBox x:Name="SpeakOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='打开同声传译：按住按键说话，松开后译成对方的语言，播报进会议'}" Checked="Changed" Unchecked="Changed"/>
                             <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
                                 <Border DockPanel.Dock="Right" Background="{DynamicResource SurfaceAlt}" CornerRadius="4" Padding="2">
@@ -351,7 +235,7 @@
                     </Border>
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
-                            <TextBlock Text="{local:Loc Key='虚拟麦克风'}" Style="{StaticResource Overline}"/>
+                            <TextBlock Text="{local:Loc Key='同声传译 · 虚拟麦克风'}" Style="{StaticResource Overline}"/>
                             <DockPanel>
                                 <Button x:Name="CableBtn" DockPanel.Dock="Right" Content="{local:Loc Key='一键安装'}" Style="{StaticResource PrimaryBtn}" Click="Cable_Click"/>
                                 <TextBlock x:Name="CableText" VerticalAlignment="Center" TextWrapping="Wrap"/>
@@ -365,7 +249,7 @@
                     </Border>
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
-                            <TextBlock Text="{local:Loc Key='播报声音'}" Style="{StaticResource Overline}"/>
+                            <TextBlock Text="{local:Loc Key='同声传译 · 播报声音'}" Style="{StaticResource Overline}"/>
                             <CheckBox x:Name="CloneVoiceOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='优先用我的声音播报（云端音色克隆）'}" Checked="CloneVoiceOn_Changed" Unchecked="CloneVoiceOn_Changed"/>
                             <StackPanel x:Name="CloneVoicePanel" Margin="0,8,0,0" Visibility="Collapsed">
                                 <DockPanel Style="{StaticResource Row}">
@@ -383,7 +267,7 @@
                                 <DockPanel Margin="0,0,0,4">
                                     <TextBlock DockPanel.Dock="Left" Text="API Key" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
-                                        <TextBlock x:Name="CloneKeyDirtyHint" Text="{local:Loc Key='未保存'}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="CloneKeyDirtyHint" Text="{local:Loc Key='未保存'}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11.5" Foreground="{DynamicResource WarnText}" Visibility="Collapsed"/>
                                         <Button x:Name="CloneKeySaveBtn" Content="{local:Loc Key='保存'}" Style="{StaticResource Btn}" Click="CloneKeySave_Click"/>
                                         <Button x:Name="CloneKeyClearBtn" Content="{local:Loc Key='清除'}" Style="{StaticResource GhostBtn}" Margin="4,0,0,0" Visibility="Collapsed" Click="CloneKeyClear_Click"/>
                                     </StackPanel>
@@ -431,7 +315,6 @@
                                 <ComboBox x:Name="VoiceBox" DockPanel.Dock="Right" MinWidth="220" SelectionChanged="Voice_Changed"/>
                                 <TextBlock Text="{local:Loc Key='声音'}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <!-- No Windows voice for the language: offer to add Windows' own voice pack. -->
                             <DockPanel x:Name="VoiceMissing" Style="{StaticResource Row}" Visibility="Collapsed">
                                 <Button x:Name="VoiceInstallBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Click="VoiceInstall_Click"/>
                                 <TextBlock x:Name="VoiceMissingText" VerticalAlignment="Center" TextWrapping="Wrap"/>
@@ -446,10 +329,31 @@
             </ScrollViewer>
         </TabItem>
 
-        <!-- 会议 -->
-        <TabItem Header="{local:Loc Key='会议'}">
+        <!-- Category 3: 会议与纪要 -->
+        <TabItem Header="{local:Loc Key='会议与纪要'}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
                 <StackPanel>
+                    <Border Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <TextBlock Text="{local:Loc Key='纪要'}" Style="{StaticResource Overline}"/>
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="TemplateDefaultBox" DockPanel.Dock="Right" MinWidth="220" MaxDropDownHeight="420" SelectionChanged="Changed"/>
+                                <TextBlock Text="{local:Loc Key='默认模板'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Content="{local:Loc Key='打开模板中心'}" Style="{StaticResource GhostBtn}" Click="Templates_Click"/>
+                                <TextBlock Style="{StaticResource Helper}" Margin="0" VerticalAlignment="Center"
+                                           Text="{local:Loc Key='15 个内置模板：项目周会、站会、需求评审、复盘、客户拜访、面试……也可以自己做。'}"/>
+                            </DockPanel>
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="NotesLangBox" DockPanel.Dock="Right" SelectionChanged="Changed"/>
+                                <TextBlock Text="{local:Loc Key='纪要用的语言'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <Button x:Name="ForgetCoach" Content="{local:Loc Key='取消新会议自动开启 AI 参谋'}" Click="ForgetCoach_Click" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                            <CheckBox x:Name="LiveNotesOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='开会时实时整理纪要'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
+                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。'}"/>
+                        </StackPanel>
+                    </Border>
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
                             <TextBlock Text="{local:Loc Key='自动结束'}" Style="{StaticResource Overline}"/>
@@ -486,20 +390,108 @@
             </ScrollViewer>
         </TabItem>
 
-        <!-- 云同步 -->
-        <TabItem Header="{local:Loc Key='云同步'}">
+        <!-- Category 4: 发言人与声纹 -->
+        <TabItem Header="{local:Loc Key='发言人与声纹'}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
+                <StackPanel>
+                    <Border Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <TextBlock Text="{local:Loc Key='发言人'}" Style="{StaticResource Overline}"/>
+                            <CheckBox x:Name="VoicesOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='按声音区分不同发言人（发言人 1、发言人 2…）'}" Checked="Changed" Unchecked="Changed"/>
+                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='同一个声音说过两句后开始编号（之前的句子会一起补上）；太短的话（如“嗯”“好的”）不计入。'}"/>
+                            <CheckBox x:Name="RedoOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='会议结束后，用整场录音重新校对发言人'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
+                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='开会时只能根据已经听到的声音判断，开头几分钟和抢话容易分错；会后会拿整场的声音重新核对一遍，并更新纪要。录音只临时存在本机，校对完立即删除。'}"/>
+                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
+                                <ComboBox x:Name="SpeakerDisplayBox" DockPanel.Dock="Right" MinWidth="180" SelectionChanged="Changed"/>
+                                <TextBlock Text="{local:Loc Key='发言人显示'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='选择逐字稿、纪要和导出文件中发言人的显示方式；单场会议也可在详情页单独切换。'}"/>
+                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SpeakerKeywordsCount" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Content="{local:Loc Key='管理触发词'}" Style="{StaticResource Btn}" Click="SpeakerKeywords_Click"/>
+                                </StackPanel>
+                                <TextBlock Text="{local:Loc Key='姓名识别触发词'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='对话中出现这些词时，会更快触发 AI 识别发言人姓名，并将其作为提取线索。'}"/>
+                            <DockPanel Style="{StaticResource Row}" Margin="0,10,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="VoiceLibraryCount" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Content="{local:Loc Key='管理声纹库'}" Style="{StaticResource Btn}" Click="VoiceLibrary_Click"/>
+                                </StackPanel>
+                                <TextBlock Text="{local:Loc Key='跨会议全局声纹库'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Text="{local:Loc Key='仅存声纹特征向量，不保留录音；跨会议自动认出老面孔'}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+
+        <!-- Category 5: 集成与云同步（AI 服务 + 云同步 + 手机配对 + MCP 授权） -->
+        <TabItem Header="{local:Loc Key='集成与云同步'}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
                 <StackPanel Margin="0,0,0,12">
+                    <Border Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <TextBlock Text="{local:Loc Key='AI 服务 · 当前使用'}" Style="{StaticResource Overline}"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="{local:Loc Key='＋ 添加服务'}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="AddProvider_Click"/>
+                                <ComboBox x:Name="ActiveBox" SelectionChanged="Active_Changed"/>
+                            </DockPanel>
+                            <TextBlock x:Name="KeyState" FontSize="13" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='用于会议纪要、整句翻译和识别发言人姓名。可以添加多个，随时切换；不设置也能用，只是没有 AI 纪要，整句翻译改用免费翻译。'}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="EditorCard" Style="{StaticResource Panel}">
+                        <StackPanel>
+                            <TextBlock Text="{local:Loc Key='AI 服务设置'}" Style="{StaticResource Overline}"/>
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="PresetBox" DockPanel.Dock="Right" MinWidth="280" MaxDropDownHeight="420" SelectionChanged="Preset_Changed"/>
+                                <TextBlock Text="{local:Loc Key='平台'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock x:Name="PresetHint" Style="{StaticResource Helper}" Margin="0,0,0,4"/>
+                            <DockPanel Style="{StaticResource Row}">
+                                <TextBox x:Name="NameBox" DockPanel.Dock="Right" Width="280"/>
+                                <TextBlock Text="{local:Loc Key='名称'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Style="{StaticResource Row}">
+                                <TextBox x:Name="UrlBox" DockPanel.Dock="Right" Width="280"/>
+                                <TextBlock Text="Base URL" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Style="{StaticResource Row}">
+                                <PasswordBox x:Name="KeyBox" DockPanel.Dock="Right" Width="280" AutomationProperties.Name="API key"/>
+                                <Button x:Name="EditKeyBtn" Content="{local:Loc Key='填写或更换 API key'}" HorizontalAlignment="Left" Style="{StaticResource GhostBtn}" Click="EditKey_Click"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <Button x:Name="KeyLink" DockPanel.Dock="Right" Content="{local:Loc Key='去申请 key ↗'}" Style="{StaticResource GhostBtn}" Click="GetKey_Click"/>
+                                <TextBlock x:Name="KeyHint" Style="{StaticResource Helper}" VerticalAlignment="Center" Margin="0" Cursor="Hand" MouseLeftButtonDown="KeyHint_Click"/>
+                            </DockPanel>
+                            <DockPanel Style="{StaticResource Row}">
+                                <ComboBox x:Name="ModelBox" DockPanel.Dock="Right" IsEditable="True" IsTextSearchEnabled="False" Width="280" MaxDropDownHeight="360"/>
+                                <TextBlock Text="{local:Loc Key='模型'}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,2,0,0">
+                                <Button x:Name="FetchBtn" DockPanel.Dock="Right" Content="{local:Loc Key='获取模型列表'}" Style="{StaticResource GhostBtn}" Click="FetchModels_Click"/>
+                                <TextBlock x:Name="ModelHint" Style="{StaticResource Helper}" VerticalAlignment="Center" Margin="0"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,14,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AiDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" Foreground="{DynamicResource WarnText}" Visibility="Collapsed"/>
+                                    <Button x:Name="SaveBtn" Content="{local:Loc Key='保存并验证'}" Style="{StaticResource PrimaryBtn}" Click="SaveProvider_Click"/>
+                                </StackPanel>
+                                <Button x:Name="DeleteBtn" Content="{local:Loc Key='删除这个服务'}" Style="{StaticResource DeleteBtn}" HorizontalAlignment="Left" Click="DeleteProvider_Click"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='key 加密保存在这台电脑上，不会出现在日志和导出文件里。'}"/>
+                        </StackPanel>
+                    </Border>
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
                             <TextBlock Text="{local:Loc Key='多端云同步'}" Style="{StaticResource Overline}"/>
                             <CheckBox x:Name="SyncEnabledOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='开启云同步（Windows 与 Android 免费共享会议记录、词库与模板）'}" Checked="SyncToggle_Changed" Unchecked="SyncToggle_Changed"/>
                             <CheckBox x:Name="SyncAutoOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='启动与会议结束后自动同步'}" Margin="0,10,0,0" Checked="SyncAuto_Changed" Unchecked="SyncAuto_Changed"/>
                             <DockPanel Margin="0,12,0,0">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button x:Name="SyncPairBtn" Content="{local:Loc Key='同步配置到手机'}" Style="{StaticResource Btn}" Margin="0,0,8,0" Click="SyncPair_Click"/>
-                                    <Button x:Name="SyncNowBtn" Content="{local:Loc Key='立即同步'}" Style="{StaticResource Btn}" Click="SyncNow_Click"/>
-                                </StackPanel>
+                                <Button x:Name="SyncNowBtn" DockPanel.Dock="Right" Content="{local:Loc Key='立即同步'}" Style="{StaticResource Btn}" Click="SyncNow_Click"/>
                                 <TextBlock x:Name="SyncStateText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
                             </DockPanel>
                         </StackPanel>
@@ -507,109 +499,75 @@
                     <Border Style="{StaticResource Panel}">
                         <StackPanel>
                             <TextBlock Text="{local:Loc Key='同步服务配置'}" Style="{StaticResource Overline}"/>
-
                             <Grid Margin="0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="310"/>
-                                </Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="{local:Loc Key='服务类型'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <ComboBox x:Name="SyncPresetBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch" SelectionChanged="SyncPreset_Changed"/>
+                                <ComboBox x:Name="SyncPresetBox" Grid.Column="1" Width="310" SelectionChanged="SyncPreset_Changed"/>
                             </Grid>
-
                             <Grid Margin="0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="310"/>
-                                </Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="SyncUrlLabel" Text="{local:Loc Key='服务器地址'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="SyncUrlBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="SyncUrlBox" Grid.Column="1" Width="310"/>
                             </Grid>
-
                             <StackPanel x:Name="SyncS3Fields" Visibility="Collapsed">
                                 <Grid Margin="0,5">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="310"/>
-                                    </Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                     <TextBlock x:Name="SyncBucketLabel" Text="{local:Loc Key='存储桶 (Bucket)'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <TextBox x:Name="SyncBucketBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                    <TextBox x:Name="SyncBucketBox" Grid.Column="1" Width="310"/>
                                 </Grid>
                                 <Grid Margin="0,5">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="310"/>
-                                    </Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                     <TextBlock Text="{local:Loc Key='地域 (Region)'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <TextBox x:Name="SyncRegionBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                    <TextBox x:Name="SyncRegionBox" Grid.Column="1" Width="310"/>
                                 </Grid>
                                 <TextBlock x:Name="SyncS3Hint" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                             </StackPanel>
-
                             <Grid Margin="0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="310"/>
-                                </Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="SyncFolderLabel" Text="{local:Loc Key='同步目录'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="SyncFolderBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="SyncFolderBox" Grid.Column="1" Width="310"/>
                             </Grid>
-
                             <Grid Margin="0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="310"/>
-                                </Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="SyncUserLabel" Text="{local:Loc Key='账号'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="SyncUserBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                <TextBox x:Name="SyncUserBox" Grid.Column="1" Width="310"/>
                             </Grid>
-
                             <Grid Margin="0,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="310"/>
-                                </Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="SyncPassLabel" Text="{local:Loc Key='应用密码'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <PasswordBox x:Name="SyncPassBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                <PasswordBox x:Name="SyncPassBox" Grid.Column="1" Width="310"/>
                             </Grid>
-
                             <DockPanel Margin="0,2,0,6">
                                 <Button x:Name="SyncHelpLink" DockPanel.Dock="Right" Content="{local:Loc Key='打开控制台获取凭据 ↗'}" Style="{StaticResource GhostBtn}" Click="SyncHelp_Click"/>
                                 <TextBlock x:Name="SyncPassHint" Style="{StaticResource Helper}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
                             </DockPanel>
-
                             <CheckBox x:Name="SyncPathStyleOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='使用 Path-Style 路径模式（Cloudflare R2 / MinIO 等需要；阿里云与腾讯云请保持关闭）'}" Margin="0,4,0,6" Visibility="Collapsed"/>
-
                             <CheckBox x:Name="SyncEncryptOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='端到端加密（本地加密后再上传，云端无法读取内容）'}" Margin="0,6,0,0" Checked="SyncEncrypt_Changed" Unchecked="SyncEncrypt_Changed"/>
                             <StackPanel x:Name="SyncEncryptPanel" Margin="0,6,0,0" Visibility="Collapsed">
                                 <Grid Margin="0,5">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="310"/>
-                                    </Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
                                     <TextBlock Text="{local:Loc Key='加密口令'}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <PasswordBox x:Name="SyncPassphraseBox" Grid.Column="1" Width="310" HorizontalAlignment="Stretch"/>
+                                    <PasswordBox x:Name="SyncPassphraseBox" Grid.Column="1" Width="310"/>
                                 </Grid>
                                 <TextBlock x:Name="SyncPassphraseHint" Style="{StaticResource Helper}" TextWrapping="Wrap"/>
                             </StackPanel>
-
                             <DockPanel Margin="0,16,0,2">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SyncDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" Foreground="{DynamicResource Warn}" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="SyncDirtyHint" Text="{local:Loc Key='未保存更改'}" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" Foreground="{DynamicResource WarnText}" Visibility="Collapsed"/>
                                     <Button x:Name="SyncSaveBtn" Content="{local:Loc Key='保存并测试连接'}" Style="{StaticResource PrimaryBtn}" Click="SyncSave_Click"/>
                                 </StackPanel>
                                 <Button x:Name="SyncClearBtn" Content="{local:Loc Key='清除凭据'}" Style="{StaticResource GhostBtn}" HorizontalAlignment="Left" Click="SyncClear_Click"/>
                             </DockPanel>
                             <TextBlock x:Name="SyncFeedbackText" FontSize="12.5" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,10,0,0"
-                                       Text="{local:Loc Key='开启同步前需先填写完整信息并测试连接。仅同步已结束的会议记录、分组、词库和自定义模板；API key 与临时录音不会上传。凭据加密保存在本机，不会出现在日志和导出文件里。'}"/>
                         </StackPanel>
                     </Border>
+                    <sett:SettingsPairingPanel x:Name="PairingPanel"/>
+                    <sett:SettingsMcpPanel x:Name="McpPanel"/>
                 </StackPanel>
             </ScrollViewer>
         </TabItem>
 
-        <!-- 通用 -->
+        <!-- Category 6: 通用 -->
         <TabItem Header="{local:Loc Key='通用'}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
                 <StackPanel>
@@ -631,8 +589,7 @@
                         <StackPanel>
                             <TextBlock Text="{local:Loc Key='启动'}" Style="{StaticResource Overline}"/>
                             <CheckBox x:Name="LoginOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='登录 Windows 后自动启动'}" Checked="Changed" Unchecked="Changed"/>
-                            <CheckBox x:Name="TrayStartOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='单击通知区域图标时直接开始收听'}" Margin="0,10,0,0"
-                                      Checked="Changed" Unchecked="Changed"/>
+                            <CheckBox x:Name="TrayStartOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='单击通知区域图标时直接开始收听'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
                             <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap"
                                        Text="{local:Loc Key='关闭时，单击图标只打开实时面板，点面板上的「开始会议」才开始录制，避免误点就录。'}"/>
                         </StackPanel>

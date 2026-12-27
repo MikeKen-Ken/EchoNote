@@ -86,7 +86,7 @@ internal static class Native
         var hwnd = new WindowInteropHelper(window).Handle;
         HwndSource.FromHwnd(hwnd)?.AddHook((IntPtr _, int message, IntPtr w, IntPtr l, ref bool handled) =>
         {
-            if (message != WM_MOUSEACTIVATE || window.LiveHost.Visibility != Visibility.Visible)
+            if (message != WM_MOUSEACTIVATE || !window.IsLiveVisible)
                 return IntPtr.Zero;
             var panel = window.MeetingPanel;
             handled = true;

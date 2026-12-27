@@ -276,17 +276,18 @@ public sealed class Wave2AGroupExportTests : IDisposable
         Assert.Contains("model.TryAutoExportAsync(handledId, quiet: true)", inbox);
 
         var main = File.ReadAllText(Path.Combine(floraDir, "MainWindow.xaml.cs"));
+        var recCs = File.ReadAllText(Path.Combine(floraDir, "Workspaces", "RecordsLiveWorkspace.xaml.cs"));
         Assert.Contains("TodoCenter.CountPendingUnified(store, new ResearchBook(roaming))", main);
-        var saveTitleIdx = main.IndexOf("private void SaveTitle()", StringComparison.Ordinal);
+        var saveTitleIdx = recCs.IndexOf("private void SaveTitle()", StringComparison.Ordinal);
         Assert.True(saveTitleIdx > 0);
-        var saveTitleSnippet = main.Substring(saveTitleIdx, Math.Min(400, main.Length - saveTitleIdx));
+        var saveTitleSnippet = recCs.Substring(saveTitleIdx, Math.Min(400, recCs.Length - saveTitleIdx));
         Assert.Contains("model.TryAutoExportAsync(id, quiet: true)", saveTitleSnippet);
 
         var conversations = File.ReadAllText(Path.Combine(floraDir, "MainWindow.Conversations.cs"));
-        var saveTagsIdx = conversations.IndexOf("private void SaveTags_Click(", StringComparison.Ordinal);
+        var commitTagsIdx = conversations.IndexOf("internal void CommitTags()", StringComparison.Ordinal);
         var moveConvIdx = conversations.IndexOf("internal void MoveConversation(", StringComparison.Ordinal);
-        Assert.True(saveTagsIdx > 0 && moveConvIdx > saveTagsIdx);
-        Assert.Contains("model.TryAutoExportAsync(id, quiet: true)", conversations[saveTagsIdx..moveConvIdx]);
+        Assert.True(commitTagsIdx > 0 && moveConvIdx > commitTagsIdx);
+        Assert.Contains("model.TryAutoExportAsync(id, quiet: true)", conversations[commitTagsIdx..moveConvIdx]);
         var moveSnippet = conversations.Substring(moveConvIdx, Math.Min(900, conversations.Length - moveConvIdx));
         Assert.Contains("model.TryAutoExportAsync(id, quiet: true)", moveSnippet);
 
@@ -299,16 +300,16 @@ public sealed class Wave2AGroupExportTests : IDisposable
 
         XNamespace wp = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
-        var briefXaml = XDocument.Load(Path.Combine(floraDir, "DeveloperBriefWindow.xaml"));
+        var briefXaml = XDocument.Load(Path.Combine(floraDir, "Workspaces", "Inspector", "DevBriefInspectorPanel.xaml"));
         var buttonNames = briefXaml.Descendants(wp + "Button")
             .Select(b => (string?)b.Attribute(x + "Name"))
             .Where(n => n != null)
             .ToHashSet();
-        Assert.Contains("SaveToProject", buttonNames);
-        Assert.Contains("CopyIdeContext", buttonNames);
-        Assert.Contains("Save", buttonNames);
+        Assert.Contains("SaveToProjectBtn", buttonNames);
+        Assert.Contains("CopyIdeContextBtn", buttonNames);
+        Assert.Contains("SaveBtn", buttonNames);
 
-        var briefCs = File.ReadAllText(Path.Combine(floraDir, "DeveloperBriefWindow.xaml.cs"));
+        var briefCs = File.ReadAllText(Path.Combine(floraDir, "Workspaces", "Inspector", "DevBriefInspectorPanel.xaml.cs"));
         Assert.Contains("SessionGroupExport.TryWriteDeveloperBrief(", briefCs);
         Assert.Contains("SessionGroupExport.FormatIdeContext(", briefCs);
         Assert.Contains("已复制 IDE 开发上下文", briefCs);

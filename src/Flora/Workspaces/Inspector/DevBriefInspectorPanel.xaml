@@ -1,0 +1,33 @@
+<UserControl x:Class="Flora.App.Workspaces.Inspector.DevBriefInspectorPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}" Background="{DynamicResource Ground}">
+    <DockPanel Margin="14,12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock x:Name="MeetingTitle" FontSize="15.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="Scope" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+            <TextBlock x:Name="Service" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="PickBtn" Content="{local:Loc Key='选择项目背景'}" Style="{StaticResource Btn}" FontSize="11.5" Padding="8,4" Margin="0,0,6,4" Click="Pick_Click"/>
+                <Button x:Name="ClearContextBtn" Content="{local:Loc Key='清空背景'}" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="6,4" Margin="0,0,6,4" Click="Clear_Click"/>
+                <Button x:Name="GenerateBtn" Content="{local:Loc Key='AI 生成需求与任务'}" Style="{StaticResource PrimaryBtn}" FontSize="11.5" Padding="10,4" Margin="0,0,6,4" Click="Generate_Click"/>
+                <Button x:Name="CancelBtn" Content="{local:Loc Key='停止'}" Style="{StaticResource DangerBtn}" FontSize="11.5" Padding="8,4" Margin="0,0,6,4" Visibility="Collapsed" Click="Cancel_Click"/>
+                <Button x:Name="RestoreBtn" Content="{local:Loc Key='恢复本地底稿'}" Style="{StaticResource GhostBtn}" FontSize="11.5" Padding="6,4" Margin="0,0,0,4" Click="Restore_Click"/>
+            </WrapPanel>
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <WrapPanel>
+                <Button x:Name="CopyIdeContextBtn" Content="{local:Loc Key='复制 IDE 开发上下文'}" Style="{StaticResource Btn}" FontSize="11.5" Padding="9,4" Margin="0,0,6,4" Click="CopyIdeContext_Click"/>
+                <Button x:Name="SaveToProjectBtn" Content="{local:Loc Key='保存到项目目录'}" Style="{StaticResource Btn}" FontSize="11.5" Padding="9,4" Margin="0,0,6,4" Click="SaveToProject_Click"/>
+                <Button x:Name="SaveBtn" Content="{local:Loc Key='另存为 Markdown'}" Style="{StaticResource PrimaryBtn}" FontSize="11.5" Padding="10,4" Margin="0,0,0,4" Click="Save_Click"/>
+            </WrapPanel>
+            <TextBlock x:Name="Status" Style="{StaticResource Helper}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <TextBox x:Name="Editor" Style="{StaticResource Field}" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" FontSize="13" Padding="10,8"
+                 TextChanged="Editor_Changed"/>
+    </DockPanel>
+</UserControl>

@@ -1,0 +1,46 @@
+<UserControl x:Class="Flora.App.Workspaces.Settings.SettingsPairingPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             Foreground="{DynamicResource Ink}">
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <DockPanel Margin="0,0,0,6">
+                <Button x:Name="ToggleBtn" DockPanel.Dock="Right" Content="{local:Loc Key='生成手机配对码'}" Style="{StaticResource Btn}" Click="Toggle_Click"/>
+                <TextBlock Text="{local:Loc Key='同步配置到手机'}" Style="{StaticResource Overline}" Margin="0" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Helper}" TextWrapping="Wrap"
+                       Text="{local:Loc Key='生成一次性 PIN 加密二维码或配对码，在手机版「设置 › 云同步」扫码或粘贴即可一键导入云同步与 AI 服务，全程本机加密。'}"/>
+            <StackPanel x:Name="BodyPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                <CheckBox x:Name="IncludeSyncBox" Margin="0,0,0,6" Click="Option_Click"/>
+                <CheckBox x:Name="IncludeAiBox" Margin="0,0,0,10" Click="Option_Click"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Background="{DynamicResource OnPrimaryText}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="8">
+                        <Grid Width="156" Height="156">
+                            <Image x:Name="QrImage" Width="156" Height="156" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                            <TextBlock x:Name="EmptyNote" FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <Border Background="{DynamicResource PrimarySoft}" CornerRadius="8" Padding="12,8" Margin="0,0,0,10">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="{local:Loc Key='换一个'}" Style="{StaticResource GhostBtn}" Click="Regen_Click"/>
+                                <StackPanel>
+                                    <TextBlock Text="{local:Loc Key='6 位配对解锁码'}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                    <TextBlock x:Name="PinText" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource Primary}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <Button x:Name="CopyBtn" Content="{local:Loc Key='复制加密配对码'}" Style="{StaticResource PrimaryBtn}" HorizontalAlignment="Left" Click="Copy_Click"/>
+                        <TextBlock x:Name="CopyStatus" FontSize="11.5" Foreground="{DynamicResource OnAirText}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

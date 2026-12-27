@@ -1,0 +1,25 @@
+<UserControl x:Class="Flora.App.Workspaces.SourcesImportWorkspace"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Flora.App"
+             xmlns:src="clr-namespace:Flora.App.Workspaces.Sources"
+             Background="{DynamicResource Ground}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="18,10">
+            <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="2" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="InboxTabBtn" Content="{local:Loc Key='录音收件箱'}" GroupName="sourcesWsTab" Style="{StaticResource Seg}" IsChecked="True" Padding="12,5" Checked="SubTab_Changed"/>
+                    <RadioButton x:Name="MediaTabBtn" Content="{local:Loc Key='导入音视频'}" GroupName="sourcesWsTab" Style="{StaticResource Seg}" Padding="12,5" Checked="SubTab_Changed"/>
+                    <RadioButton x:Name="PhoneTabBtn" Content="{local:Loc Key='手机直传'}" GroupName="sourcesWsTab" Style="{StaticResource Seg}" Padding="12,5" Checked="SubTab_Changed"/>
+                    <RadioButton x:Name="WeChatTabBtn" Content="{local:Loc Key='微信来源'}" GroupName="sourcesWsTab" Style="{StaticResource Seg}" Padding="12,5" Checked="SubTab_Changed"/>
+                </StackPanel>
+            </Border>
+        </Border>
+        <Grid>
+            <src:InboxPanel x:Name="InboxView"/>
+            <src:MediaImportPanel x:Name="MediaView" Visibility="Collapsed"/>
+            <src:PhoneTransferPanel x:Name="PhoneView" Visibility="Collapsed"/>
+            <src:WeChatSourcePanel x:Name="WeChatView" Visibility="Collapsed"/>
+        </Grid>
+    </DockPanel>
+</UserControl>

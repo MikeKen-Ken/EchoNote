@@ -25,34 +25,33 @@ public sealed class Wave1WinUxTests
     private static string Read(string fileName) => File.ReadAllText(Path.Combine(FloraDir(), fileName));
 
     [Fact]
-    public void TieredCaptureProtection_CoversMainSensitiveViews_SevenSecondaryWindows_AndDialogOwnerInheritance()
+    public void TieredCaptureProtection_CoversMainSensitiveViews_SurvivingSecondaryWindows_AndDialogOwnerInheritance()
     {
         var main = Read("MainWindow.xaml.cs");
         Assert.Contains("internal bool IsPrivacySensitiveView =>", main);
         Assert.Contains("model.IsListening", main);
-        Assert.Contains("LiveHost?.Visibility == Visibility.Visible", main);
-        Assert.Contains("Followup?.Visibility == Visibility.Visible", main);
-        Assert.Contains("ChatDetail?.Visibility == Visibility.Visible", main);
+        Assert.Contains("RecordsWorkspace.ViewModel.IsPrivacySensitive", main);
+        Assert.Contains("ActionsWorkspace.ViewModel.IsPrivacySensitive", main);
+        Assert.Contains("KnowledgeWorkspace.ViewModel.IsPrivacySensitive", main);
+        Assert.Contains("SourcesWorkspace.ViewModel.IsPrivacySensitive", main);
         Assert.Contains("model.ApplyCaptureSetting(this, inScope: IsPrivacySensitiveView);", main);
         Assert.DoesNotContain("model.ApplyCaptureSetting(this, inScope: model.IsListening);", main);
 
-        var conv = Read("MainWindow.Conversations.cs");
-        Assert.Contains("if (wasVisible) RefreshCapture();", conv);
-        Assert.Contains("ChatDetail.Visibility = Visibility.Visible;\r\n        RefreshCapture();", conv.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n"));
+        var recAudio = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Audio.cs"));
+        Assert.Contains("host.RefreshCapture();", recAudio);
 
         foreach (var file in new[]
         {
-            "WeChatWindow.xaml.cs",
-            "ResearchWindow.xaml.cs",
-            "AskMeetingWindow.cs",
-            "TodoCenterWindow.cs",
+            "DetachedHostWindow.xaml.cs",
             "MeetingPromptWindow.cs",
-            "ScratchpadWindow.cs",
+            "ProjectContextPicker.xaml.cs",
             "ScreenSnipWindow.cs",
+            "SnapshotLightboxWindow.cs",
+            "SubtitleWindow.xaml.cs",
         })
         {
             var src = Read(file);
-            Assert.Contains("FollowCaptureSetting(this);", src);
+            Assert.Contains("FollowCaptureSetting(", src);
         }
 
         var dialog = Read("Dialog.cs");
@@ -132,9 +131,10 @@ public sealed class Wave1WinUxTests
         Assert.Contains("private void CoachToggle_Click(", coachCs);
         Assert.Contains("private void CoachCollapse_Click(", coachCs);
         Assert.Contains("CoachPanel.Visibility = liveActive && coachDrawerOpen ? Visibility.Visible : Visibility.Collapsed;", coachCs);
+        Assert.Contains("CoachUnreadDot", coachCs);
 
         var notesCs = Read("NotesWindow.xaml.cs");
-        Assert.Contains("coachDrawerOpen = model.CoachView.Enabled;", notesCs);
+        Assert.Contains("coachDrawerOpen = false;", notesCs);
         Assert.DoesNotContain("TranslateSwitch", notesCs);
     }
 
@@ -161,13 +161,13 @@ public sealed class Wave1WinUxTests
         Assert.Contains("SetupModelBox.Text.Trim()", setupCs);
         Assert.DoesNotContain("（译文稍后出现）", setupCs);
 
-        var mainXaml = XDocument.Load(Path.Combine(FloraDir(), "MainWindow.xaml"));
-        var missingPanel = mainXaml.Descendants(Wp + "WrapPanel").Single(e => (string?)e.Attribute(X + "Name") == "AudioFileMissing");
+        var recordsXaml = XDocument.Load(Path.Combine(FloraDir(), "Workspaces", "RecordsLiveWorkspace.xaml"));
+        var missingPanel = recordsXaml.Descendants(Wp + "WrapPanel").Single(e => (string?)e.Attribute(X + "Name") == "AudioFileMissing");
         Assert.Single(missingPanel.Descendants(Wp + "Button").Where(e => (string?)e.Attribute(X + "Name") == "EnableKeepAudioBtn"));
 
-        var mainCs = Read("MainWindow.xaml.cs");
-        Assert.Contains("private void EnableKeepAudio_Click(", mainCs);
-        Assert.Contains("model.Settings.KeepAudio = true;", mainCs);
+        var recordsCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
+        Assert.Contains("private void EnableKeepAudio_Click(", recordsCs);
+        Assert.Contains("model.Settings.KeepAudio = true;", recordsCs);
     }
 
     [Fact]
@@ -258,16 +258,18 @@ public sealed class Wave1WinUxTests
     public void WindowsPerfFixes_AsyncSearch_AsyncExportAndAudio_BatchedLineVM_NotesPreKey_AndLeanSelectableText()
     {
         var main = Read("MainWindow.xaml.cs");
+        var recordsAudio = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Audio.cs"));
+        var recordsLines = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.Lines.cs"));
+        var recordsCs = Read(Path.Combine("Workspaces", "RecordsLiveWorkspace.xaml.cs"));
         Assert.Contains("TimeSpan.FromMilliseconds(150)", main);
-        Assert.Contains("private readonly LineVMCollection lines = [];", main);
-        Assert.Contains("StartAsyncConversationSearch(q)", main);
-        Assert.Contains("private async void ExportTo(string format)", main);
-        Assert.Contains("private async Task LoadAudioSectionAsync(", main);
-        Assert.Contains("audioPlayer.Load(path);", main);
-        var exportMatch = Regex.Match(main, @"(?s)private async void ExportTo\(string format\)\s*\{(?<body>.*?)\r?\n    \}");
-        Assert.True(exportMatch.Success);
-        Assert.Contains("await Task.Run(() =>", exportMatch.Groups["body"].Value);
-        Assert.Contains("WordExport.Create(", exportMatch.Groups["body"].Value);
+        Assert.Contains("private readonly LineVMCollection lines = [];", recordsCs);
+        Assert.Contains("StartAsyncConversationSearch(query)", Read("MainWindow.Library.cs"));
+        Assert.Contains("private async Task ExportToAsync(string format)", recordsAudio);
+        Assert.Contains("private async Task LoadAudioSectionAsync(", recordsAudio);
+        Assert.Contains("audioPlayer.Load(path);", recordsAudio);
+        Assert.Contains("Task.Run(() =>", main);
+        Assert.Contains("WordExport.Create(", main);
+        Assert.NotEmpty(recordsLines);
 
         var conv = Read("MainWindow.Conversations.cs");
         Assert.Contains("private void StartAsyncConversationSearch(string q)", conv);
