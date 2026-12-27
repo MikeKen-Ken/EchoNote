@@ -37,6 +37,16 @@ public static class ReleaseCheck
         return $"{ReleasesPageUrl}/download/v{version}/";
     }
 
+    public static string VersionManifestUrl(string version)
+    {
+        if (ParseVersion(version)?.ToString(3) != version)
+            throw new InvalidDataException("Unexpected release version.");
+        return $"{ReleasesPageUrl}/download/v{version}/latest.json";
+    }
+
+    public static IReadOnlyList<string> VersionNotesUrls(string version) =>
+        [VersionManifestUrl(version), $"https://api.github.com/repos/MikeKen-Ken/EchoNote/releases/tags/v{version}"];
+
     public static bool ValidAndroidRelease(ReleaseInfo release)
     {
         var asset = release.ApkAsset;

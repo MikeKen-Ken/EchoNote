@@ -139,14 +139,26 @@ public sealed class Updates
     {
         if (available == null) return [];
         var lines = Bullets(available.TargetFullRelease.NotesMarkdown);
-        if (lines.Count > 0 || !ReleaseCheck.OnlineUpdatesEnabled) return lines;
+        if (lines.Count > 0 || !ReleaseCheck.OnlineUpdatesEnabled || string.IsNullOrWhiteSpace(AvailableVersion)) return lines;
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Flora-Updater");
-            var json = await http.GetStringAsync($"https://api.github.com/repos/MikeKen-Ken/EchoNote/releases/tags/v{AvailableVersion}");
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("body", out var body) ? Bullets(body.GetString()) : [];
+            foreach (var url in ReleaseCheck.VersionNotesUrls(AvailableVersion))
+            {
+                try
+                {
+                    var json = await http.GetStringAsync(url);
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String)
+                    {
+                        var parsed = Bullets(body.GetString());
+                        if (parsed.Count > 0) return parsed;
+                    }
+                }
+                catch (Exception e) { Log.Debug($"updates: notes source unavailable {e.GetType().Name}"); }
+            }
+            return [];
         }
         catch (Exception e)
         {

@@ -97,6 +97,19 @@ public class ReleaseCheckTests
     }
 
     [Fact]
+    public void VersionNotesPreferStaticManifestAndRejectInvalidVersions()
+    {
+        var manifest = ReleaseCheck.VersionManifestUrl("4.0.0");
+        Assert.Equal(ReleaseCheck.ReleasesPageUrl + "/download/v4.0.0/latest.json", manifest);
+        Assert.Equal(
+            [manifest, "https://api.github.com/repos/MikeKen-Ken/EchoNote/releases/tags/v4.0.0"],
+            ReleaseCheck.VersionNotesUrls("4.0.0"));
+        Assert.Throws<InvalidDataException>(() => ReleaseCheck.VersionManifestUrl("v4.0.0"));
+        Assert.Throws<InvalidDataException>(() => ReleaseCheck.VersionManifestUrl("../bad"));
+        Assert.Throws<InvalidDataException>(() => ReleaseCheck.VersionNotesUrls("4.0"));
+    }
+
+    [Fact]
     public void UpdatesUseOnlyOfficialMetadataEvenWhenTheApiIsRateLimited()
     {
         Assert.Equal(OperatingSystem.IsWindows() || OperatingSystem.IsAndroid(), ReleaseCheck.OnlineUpdatesEnabled);

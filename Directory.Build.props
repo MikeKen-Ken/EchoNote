@@ -2,9 +2,9 @@
   <PropertyGroup>
     <!-- Single version source of truth across Windows, macOS, and Android.
          Tag / release builds override via -p:Version=... / -p:ApplicationDisplayVersion=... / -p:ApplicationVersion=... -->
-    <Version Condition="'$(Version)' == ''">3.9.1</Version>
+    <Version Condition="'$(Version)' == ''">4.0.0</Version>
     <ApplicationDisplayVersion Condition="'$(ApplicationDisplayVersion)' == ''">$(Version)</ApplicationDisplayVersion>
-    <ApplicationVersion Condition="'$(ApplicationVersion)' == ''">200000</ApplicationVersion>
+    <ApplicationVersion Condition="'$(ApplicationVersion)' == ''">200001</ApplicationVersion>
     <!-- Run on whatever newer .NET the machine has; releases are self-contained anyway. -->
     <RollForward>Major</RollForward>
     <LangVersion>latest</LangVersion>
