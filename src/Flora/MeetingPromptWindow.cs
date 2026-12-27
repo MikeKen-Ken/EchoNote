@@ -27,6 +27,7 @@ public sealed class MeetingPromptWindow : Window
         ShowActivated = false;
         SizeToContent = SizeToContent.WidthAndHeight;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        if (Application.Current is App) App.Model?.FollowCaptureSetting(this);
 
         var card = new Border
         {

@@ -54,6 +54,7 @@
                     <TextBlock x:Name="ClockText" Text="00:00" Foreground="{DynamicResource NightMuted}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
                     <!-- An eye with a slash, and the words while there is room for them. -->
                     <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0" Visibility="Collapsed"
+                            MouseLeftButtonUp="Shared_Click"
                             ToolTip="{local:Loc Key='截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）'}" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="SharedIcon" Text="&#xED1A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource NightMuted}" VerticalAlignment="Center"/>
@@ -62,6 +63,14 @@
                     </Border>
                 </StackPanel>
                 <StackPanel x:Name="HeaderRight" Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
+                    <!-- Collapsible AI Coach drawer capsule -->
+                    <Button x:Name="CoachToggleBtn" Style="{StaticResource NightBtn}" Click="CoachToggle_Click" Margin="0,0,8,0" Padding="9,3"
+                            Visibility="Collapsed" ToolTip="{local:Loc Key='展开或收起 AI 参谋面板'}" AutomationProperties.Name="{local:Loc Key='AI 参谋'}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="CoachToggleDot" Width="6.5" Height="6.5" Fill="{DynamicResource NightMuted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="CoachToggleLabel" Text="{local:Loc Key='AI 参谋'}" FontSize="12" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <!-- My microphone on or off, mid-meeting too; off, only the PC's sound is heard. -->
                     <Button x:Name="MicBtn" Style="{StaticResource NightIconBtn}" Click="Mic_Click" Margin="0,0,2,0">
                         <TextBlock x:Name="MicIcon" Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/>
@@ -92,9 +101,9 @@
                         </Border>
                     </Popup>
                     <Button x:Name="StartBtn" Content="{local:Loc Key='开始新会议'}" Style="{StaticResource PrimaryBtn}" Padding="10,3" Visibility="Collapsed" Click="Start_Click"/>
-                    <Button x:Name="StopBtn" Content="{local:Loc Key='结束会议'}" Style="{StaticResource NightBtn}" Click="Stop_Click"/>
+                    <Button x:Name="StopBtn" Content="{local:Loc Key='结束会议'}" Style="{StaticResource DangerBtn}" Padding="12,3" Click="Stop_Click"/>
                     <Button x:Name="BackToLibrary" Content="{local:Loc Key='对话记录'}" Style="{StaticResource NightBtn}" Background="Transparent" BorderBrush="Transparent"
-                            Foreground="{DynamicResource NightMuted}" ToolTip="{local:Loc Key='收起面板，继续在后台收听'}" Click="Hide_Click" Margin="4,0,0,0"/>
+                            Foreground="{DynamicResource NightMuted}" ToolTip="{local:Loc Key='收起面板，继续在后台收听'}" Click="Hide_Click" Margin="18,0,0,0"/>
                 </StackPanel>
             </Grid>
 
@@ -105,7 +114,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                         <Button Content="{local:Loc Key='不结束，继续'}" Style="{StaticResource NightBtn}" Click="KeepGoing_Click"/>
                         <Button Content="{local:Loc Key='现在结束'}" Style="{StaticResource NightBtn}" Background="Transparent" BorderBrush="Transparent"
-                                Foreground="{DynamicResource WarnText}" Margin="6,0,0,0" Click="Stop_Click"/>
+                                Foreground="{DynamicResource WarnText}" Margin="6,0,0,0" Click="ForceStop_Click"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -260,21 +269,26 @@
                     </DockPanel>
                 </local:ReadingPanes>
                 <DockPanel x:Name="CoachPanel" Margin="10,0,10,0" Visibility="Collapsed">
-                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <TextBlock x:Name="FocusTitle" Text="{local:Loc Key='实时重点'}" FontSize="14" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource NightText}" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="CoachOff" Text="{local:Loc Key='未开启'}" Foreground="{DynamicResource NightMuted}"
-                                   Visibility="Collapsed" FontSize="12" VerticalAlignment="Center"/>
-                        <WrapPanel x:Name="CoachActions">
-                            <Button x:Name="CoachRefresh" Content="{local:Loc Key='立即更新'}" Style="{StaticResource PrimaryBtn}"
-                                    Click="CoachRefresh_Click" Padding="7,4" Margin="0,0,5,0"
-                                    ToolTipService.ShowOnDisabled="True"/>
-                            <Button x:Name="CoachAsk" Content="{local:Loc Key='怎么回答？'}" Style="{StaticResource NightBtn}"
-                                    ToolTipService.ShowOnDisabled="True" Click="CoachAsk_Click" Padding="7,4" Margin="0,0,5,0"/>
-                            <Button x:Name="CoachDisable" Content="{local:Loc Key='停用参谋'}" Style="{StaticResource NightBtn}"
-                                    Click="CoachDisable_Click" Padding="7,4"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button x:Name="CoachCollapseBtn" DockPanel.Dock="Right" Content="×" Style="{StaticResource NightIconBtn}"
+                                Width="26" Height="24" Padding="0" Margin="6,0,0,0" VerticalAlignment="Top"
+                                Click="CoachCollapse_Click" ToolTip="{local:Loc Key='收起 AI 参谋'}" AutomationProperties.Name="{local:Loc Key='收起 AI 参谋'}"/>
+                        <WrapPanel>
+                            <TextBlock x:Name="FocusTitle" Text="{local:Loc Key='实时重点'}" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource NightText}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="CoachOff" Text="{local:Loc Key='未开启'}" Foreground="{DynamicResource NightMuted}"
+                                       Visibility="Collapsed" FontSize="12" VerticalAlignment="Center"/>
+                            <WrapPanel x:Name="CoachActions">
+                                <Button x:Name="CoachRefresh" Content="{local:Loc Key='立即更新'}" Style="{StaticResource PrimaryBtn}"
+                                        Click="CoachRefresh_Click" Padding="7,4" Margin="0,0,5,0"
+                                        ToolTipService.ShowOnDisabled="True"/>
+                                <Button x:Name="CoachAsk" Content="{local:Loc Key='怎么回答？'}" Style="{StaticResource NightBtn}"
+                                        ToolTipService.ShowOnDisabled="True" Click="CoachAsk_Click" Padding="7,4" Margin="0,0,5,0"/>
+                                <Button x:Name="CoachDisable" Content="{local:Loc Key='停用参谋'}" Style="{StaticResource NightBtn}"
+                                        Click="CoachDisable_Click" Padding="7,4"/>
+                            </WrapPanel>
                         </WrapPanel>
-                    </WrapPanel>
+                    </DockPanel>
                     <TextBlock x:Name="CoachSharing" DockPanel.Dock="Top" Foreground="{DynamicResource WarnText}" FontSize="12"
                                Margin="0,0,0,5" Text="{local:Loc Key='无法隐藏窗口，请勿共享或录屏。'}" TextWrapping="Wrap" Visibility="Collapsed"/>
                     <ScrollViewer x:Name="CoachScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -468,8 +482,6 @@
                 </Button>
                 <Button x:Name="MediaBtn" Style="{StaticResource NightBtn}" Margin="5,0,0,0" Padding="7,4"
                         Content="{local:Loc Key='添加附件'}" Click="Media_Click" Visibility="{Binding Visibility, ElementName=StopBtn}"/>
-                <CheckBox x:Name="TranslateSwitch" Content="{local:Loc Key='翻译'}" FontSize="12" Style="{StaticResource SwitchNight}"
-                      VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="{local:Loc Key='把对方说的话译成你的语言'}" Click="Translate_Click"/>
             </WrapPanel>
             <!-- Speak-back: push-to-talk status + typed text translate-and-speak bar (Issue #15) -->
             <StackPanel x:Name="SpeakSection" Grid.Row="5" Margin="12,0,12,12" Visibility="Collapsed">

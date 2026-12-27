@@ -17,6 +17,38 @@ public partial class LiveMeetingPanel
     }
 
     private bool coachEnabled;
+    private bool coachDrawerOpen;
+
+    private void SyncCoachDrawerVisibility()
+    {
+        var liveActive = ReadyPanel.Visibility != Visibility.Visible && model.IsListening;
+        CoachToggleBtn.Visibility = liveActive ? Visibility.Visible : Visibility.Collapsed;
+        CoachPanel.Visibility = liveActive && coachDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
+        if (liveActive)
+        {
+            var view = model.CoachView;
+            CoachToggleDot.Fill = !view.Enabled ? Theme.NightMuted
+                : view.State is CoachState.Paused or CoachState.RateLimited or CoachState.Failed or CoachState.InvalidKey or CoachState.NoService or CoachState.Timeout
+                    ? Theme.Warn
+                    : Theme.OnAir;
+            UiText.Set(CoachToggleLabel, "Text", () => view.Enabled ? L.T("AI 参谋") : L.T("AI 参谋（未开启）"));
+            CoachToggleBtn.Background = coachDrawerOpen ? Theme.PrimarySoft : Theme.NightRaised;
+            CoachToggleBtn.BorderBrush = coachDrawerOpen ? Theme.PrimarySoftBorder : Theme.NightBorder;
+        }
+        ArrangeOverview();
+    }
+
+    private void CoachToggle_Click(object sender, RoutedEventArgs e)
+    {
+        coachDrawerOpen = !coachDrawerOpen;
+        SyncCoachDrawerVisibility();
+    }
+
+    private void CoachCollapse_Click(object sender, RoutedEventArgs e)
+    {
+        coachDrawerOpen = false;
+        SyncCoachDrawerVisibility();
+    }
 
     private string? renderedTarget;
     private ProjectNote[] chosen = [];
@@ -113,8 +145,11 @@ public partial class LiveMeetingPanel
 
     internal void RenderCoach(CoachView view)
     {
+        var justEnabled = !coachEnabled && view.Enabled;
         if (coachEnabled != view.Enabled) CoachScroll.ScrollToTop();
         coachEnabled = view.Enabled;
+        if (justEnabled) coachDrawerOpen = true;
+        SyncCoachDrawerVisibility();
         var state = view.State;
         var brief = view.Enabled ? view.Brief : null;
         if (state != CoachState.Off || chosen.Length == 0 || chosenMeeting != model.LiveSessionId ||

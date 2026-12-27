@@ -45,15 +45,6 @@ public static class Snapshot
 
         var firstRun = new SetupWindow(model);
         Save(firstRun, folder, "setup", keepOpen: true);
-        firstRun.WeChatBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-        var firstChat = firstRun.OwnedWindows.OfType<WeChatWindow>().Single();
-        firstChat.CloseBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-        if (firstChat.IsVisible) throw new InvalidOperationException("Chat did not close");
-        if (demo)
-        {
-            firstRun.InboxBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            firstRun.OwnedWindows.OfType<InboxWindow>().Single().Close();
-        }
         firstRun.Close();
         if (demo && latest != null)
         {

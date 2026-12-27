@@ -18,9 +18,6 @@
                     <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,14,0,0"/>
                     <TextBlock Text="{local:Loc Key='听懂每一场跨语言会议'}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,4,0,28"/>
                 </StackPanel>
-                <Button x:Name="InboxBtn" DockPanel.Dock="Bottom" Content="{local:Loc Key='录音收件箱'}" Style="{StaticResource Btn}" Margin="0,6,0,4" Click="Inbox_Click"/>
-                <Button x:Name="WeChatBtn" DockPanel.Dock="Bottom" Content="{local:Loc Key='统一搜索'}"
-                        Style="{StaticResource Btn}" ToolTip="{local:Loc Key='一起搜索微信导出记录和本机会议'}" Click="WeChat_Click"/>
                 <StackPanel x:Name="Steps"/>
             </DockPanel>
         </Border>
@@ -45,9 +42,15 @@
                         <StackPanel x:Name="SetupLocalDownloadPanel">
                             <ProgressBar x:Name="ModelProgress" Height="8" Margin="0,12,0,0" Foreground="{DynamicResource Primary}" Background="{DynamicResource PrimarySoft}" BorderThickness="0" Maximum="1"/>
                             <DockPanel Margin="0,10,0,0">
-                                <Button x:Name="ModelBtn" DockPanel.Dock="Right" Content="{local:Loc Key='下载'}" Style="{StaticResource PrimaryBtn}" Click="Model_Click"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button x:Name="ModelCancelBtn" Content="{local:Loc Key='取消下载'}" Style="{StaticResource Btn}" Visibility="Collapsed" Click="ModelCancel_Click"/>
+                                    <Button x:Name="ModelBtn" Content="{local:Loc Key='下载'}" Style="{StaticResource PrimaryBtn}" Click="Model_Click"/>
+                                </StackPanel>
                                 <TextBlock x:Name="ModelText" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
                             </DockPanel>
+                            <CheckBox x:Name="SetupChinaMirrorCheck" Style="{StaticResource SwitchRow}" Margin="0,10,0,0"
+                                      Content="{local:Loc Key='中国加速通道（优先使用国内镜像）'}"
+                                      Checked="ChinaMirror_Changed" Unchecked="ChinaMirror_Changed"/>
                         </StackPanel>
                         <Border x:Name="SetupRemotePanel" Visibility="Collapsed" Background="{DynamicResource Ground}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,8,0,0">
                             <StackPanel>
@@ -103,26 +106,36 @@
                     <Button x:Name="TryBtn" Content="{local:Loc Key='开始收听'}" Style="{StaticResource PrimaryBtn}" HorizontalAlignment="Left" Margin="0,14,0,0" Click="Try_Click"/>
                 </StackPanel>
                 <!-- 3 -->
-                <StackPanel x:Name="Page2" Visibility="Collapsed">
-                    <TextBlock Text="{local:Loc Key='第 3 步 · AI 服务（可跳过）'}" Style="{StaticResource Overline}"/>
-                    <TextBlock Text="{local:Loc Key='接入一个大模型'}" FontSize="22" FontWeight="SemiBold"/>
-                    <TextBlock Style="{StaticResource Helper}" FontSize="13" Margin="0,8,0,0"
-                               Text="{local:Loc Key='接入后，开会时会自动整理纪要、识别发言人姓名，人名术语也翻得更准。不接也能正常看字幕。之后可以在设置里添加更多服务、改 Base URL 或换模型。'}"/>
-                    <Button Content="{local:Loc Key='OpenAI / 自定义模型设置'}" Style="{StaticResource GhostBtn}" HorizontalAlignment="Left" Click="AISettings_Click"/>
-                    <DockPanel Margin="0,8,0,0">
-                        <ComboBox x:Name="SetupPreset" DockPanel.Dock="Right" Width="300" MaxDropDownHeight="360" SelectionChanged="SetupPreset_Changed"/>
-                        <TextBlock Text="{local:Loc Key='平台'}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <DockPanel Margin="0,10,0,0">
-                        <PasswordBox x:Name="KeyBox" DockPanel.Dock="Right" Width="300"/>
-                        <TextBlock Text="API key" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <DockPanel Margin="0,10,0,0">
-                        <Button x:Name="KeyBtn" DockPanel.Dock="Right" Content="{local:Loc Key='保存并验证'}" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0" Click="Key_Click"/>
-                        <Button DockPanel.Dock="Right" Content="{local:Loc Key='去申请 key ↗'}" Style="{StaticResource GhostBtn}" Click="GetKey_Click"/>
-                        <TextBlock x:Name="KeyText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </DockPanel>
-                </StackPanel>
+                <ScrollViewer x:Name="Page2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,0,6,0">
+                        <TextBlock Text="{local:Loc Key='第 3 步 · AI 服务（可跳过）'}" Style="{StaticResource Overline}"/>
+                        <TextBlock Text="{local:Loc Key='接入一个大模型'}" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource Helper}" FontSize="13" Margin="0,8,0,0"
+                                   Text="{local:Loc Key='接入后，开会时会自动整理纪要、识别发言人姓名，人名术语也翻得更准。不接也能正常看字幕。之后可以在设置里添加更多服务、改 Base URL 或换模型。'}"/>
+                        <DockPanel Margin="0,14,0,0">
+                            <ComboBox x:Name="SetupPreset" DockPanel.Dock="Right" Width="300" MaxDropDownHeight="360" SelectionChanged="SetupPreset_Changed"/>
+                            <TextBlock Text="{local:Loc Key='平台'}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,10,0,0">
+                            <TextBox x:Name="SetupBaseUrlBox" DockPanel.Dock="Right" Width="300"/>
+                            <TextBlock Text="{local:Loc Key='Base URL'}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,10,0,0">
+                            <ComboBox x:Name="SetupModelBox" DockPanel.Dock="Right" Width="300" IsEditable="True" IsTextSearchEnabled="False" MaxDropDownHeight="300"/>
+                            <TextBlock Text="{local:Loc Key='模型'}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,10,0,0">
+                            <PasswordBox x:Name="KeyBox" DockPanel.Dock="Right" Width="300"/>
+                            <TextBlock Text="API key" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,12,0,0">
+                            <Button x:Name="KeyBtn" DockPanel.Dock="Right" Content="{local:Loc Key='保存并验证'}" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0" Click="Key_Click"/>
+                            <Button DockPanel.Dock="Right" Content="{local:Loc Key='去申请 key ↗'}" Style="{StaticResource GhostBtn}" Click="GetKey_Click"/>
+                            <TextBlock x:Name="KeyText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
+                        <Button Content="{local:Loc Key='OpenAI / 自定义模型设置'}" Style="{StaticResource GhostBtn}" HorizontalAlignment="Left" Margin="-6,10,0,0" Click="AISettings_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
                 <!-- 4 -->
                 <StackPanel x:Name="Page3" Visibility="Collapsed">
                     <TextBlock Text="{local:Loc Key='第 4 步 · 同声传译（可跳过）'}" Style="{StaticResource Overline}"/>

@@ -7272,4 +7272,70 @@
   <data name="本机暂无可用的本地语音识别引擎，请先下载本地模型或安装 GPU 引擎。" xml:space="preserve">
     <value>利用可能なローカル音声認識エンジンがありません。モデルをダウンロードするか GPU エンジンをインストールしてください。</value>
   </data>
+  <data name="AI 参谋（未开启）" xml:space="preserve">
+    <value>AI コーチ（オフ）</value>
+  </data>
+  <data name="Base URL" xml:space="preserve">
+    <value>Base URL</value>
+  </data>
+  <data name="Base URL 格式不正确，请以 http:// 或 https:// 开头" xml:space="preserve">
+    <value>Base URL の形式が正しくありません。http:// または https:// で始めてください</value>
+  </data>
+  <data name="一键开启录音回听" xml:space="preserve">
+    <value>録音再生を有効にする</value>
+  </data>
+  <data name="下载已取消" xml:space="preserve">
+    <value>ダウンロードをキャンセルしました</value>
+  </data>
+  <data name="中国加速通道（优先使用国内镜像）" xml:space="preserve">
+    <value>中国高速ルート（国内ミラーを優先）</value>
+  </data>
+  <data name="取消下载" xml:space="preserve">
+    <value>ダウンロードを中止</value>
+  </data>
+  <data name="展开或收起 AI 参谋面板" xml:space="preserve">
+    <value>AI コーチパネルを開閉</value>
+  </data>
+  <data name="已开启本机录音回听，今后的会议结束后可点句回听" xml:space="preserve">
+    <value>ローカル録音再生を有効にしました。今後の会議後にクリック再生できます。</value>
+  </data>
+  <data name="当前正在录制会议，请先结束当前会议再试听" xml:space="preserve">
+    <value>会議を録音中です。試聴する前に現在の会議を終了してください。</value>
+  </data>
+  <data name="当前窗口在截图和屏幕共享中可见 · 点击立即开启隐藏" xml:space="preserve">
+    <value>スクリーンショットや画面共有に表示されます · クリックして今すぐ非表示</value>
+  </data>
+  <data name="收起 AI 参谋" xml:space="preserve">
+    <value>AI コーチを折りたたむ</value>
+  </data>
+  <data name="本场会议未保留本地录音" xml:space="preserve">
+    <value>この会議のローカル録音は保存されていません</value>
+  </data>
+  <data name="本场已录制 {0}，结束后将停止收听并开始整理纪要。" xml:space="preserve">
+    <value>これまでに {0} 録音しました。終了すると収聴を止め、議事録の作成を始めます。</value>
+  </data>
+  <data name="检测到 {0} 个未完成的本地录音，已修复并保留至恢复目录" xml:space="preserve">
+    <value>未完了のローカル録音を {0} 件検出し、修復して復元フォルダに保存しました</value>
+  </data>
+  <data name="结束本场会议？" xml:space="preserve">
+    <value>この会議を終了しますか？</value>
+  </data>
+  <data name="试听中…现在播放一段外语视频" xml:space="preserve">
+    <value>試聴中…外国語の動画を再生してみてください</value>
+  </data>
+  <data name="试听失败，请检查音频输出设备后重试" xml:space="preserve">
+    <value>試聴に失敗しました。オーディオ出力デバイスを確認して再試行してください。</value>
+  </data>
+  <data name="请输入模型名称" xml:space="preserve">
+    <value>モデル名を入力してください</value>
+  </data>
+  <data name="默认关闭，只显示原文。开会时也可以在左侧栏底部或托盘菜单里随时打开。" xml:space="preserve">
+    <value>既定ではオフ（原文のみ表示）。会議中でも左サイドバー下部やトレイメニューからいつでも切り替えられます。</value>
+  </data>
+  <data name="（暂未连上翻译服务，已显示原文）" xml:space="preserve">
+    <value>（翻訳サービスに接続できないため原文を表示しています）</value>
+  </data>
+  <data name="（正在翻译…）" xml:space="preserve">
+    <value>（翻訳中…）</value>
+  </data>
 </root>

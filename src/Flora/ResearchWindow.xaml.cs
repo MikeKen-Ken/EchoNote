@@ -137,6 +137,7 @@ public partial class ResearchWindow : Window
     private ResearchWindow()
     {
         InitializeComponent();
+        if (Application.Current is App && App.Model is { } appModel) appModel.FollowCaptureSetting(this);
         Icon = Icons.Mark(64, false);
         Day.SelectedDate = DateTime.Today;
         Command.Text = $"\"{Environment.ProcessPath}\" --meeting-mcp --data \"{Paths.Roaming}\"";

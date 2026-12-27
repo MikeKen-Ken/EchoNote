@@ -123,6 +123,7 @@ public partial class SubtitleWindow : Window
     {
         if (closed) return;
         lastBadgeKey = null;
+        ApplyCapturable();
         RenderMic();
         RenderPause();
     });
@@ -250,6 +251,16 @@ public partial class SubtitleWindow : Window
         AlignSourceText();
     }
 
+    private void Shared_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (model.Settings.HideFromCaptures) return;
+        e.Handled = true;
+        model.Settings.HideFromCaptures = true;
+        model.SaveSettings();
+        if (Application.Current is App app) app.SwitchDisplay();
+        else ApplyCapturable();
+    }
+
     public void ApplyCapturable()
     {
         bool hide = model.Settings.HideFromCaptures;
@@ -261,19 +272,30 @@ public partial class SubtitleWindow : Window
             Shared.Background = Theme.WarnBg;
             Shared.BorderBrush = Theme.WarnBorder;
             Shared.BorderThickness = new Thickness(1);
+            Shared.Cursor = Cursors.Arrow;
             SharedText.Foreground = Theme.WarnText;
             UiText.Set(SharedText, "Text", () => L.T("隐藏失败 · 共享中可见"));
             UiText.Set(Shared, "ToolTip", () => L.T("当前系统无法隐藏此窗口，截图、录屏和屏幕共享里仍能看到它，请勿共享此屏幕"));
             return;
         }
+        if (!hide)
+        {
+            Shared.Background = Theme.WarnBg;
+            Shared.BorderBrush = Theme.WarnBorder;
+            Shared.BorderThickness = new Thickness(1);
+            Shared.Cursor = Cursors.Hand;
+            SharedText.Foreground = Theme.WarnText;
+            UiText.Set(SharedText, "Text", () => L.T("共享中可见"));
+            UiText.Set(Shared, "ToolTip", () => L.T("当前窗口在截图和屏幕共享中可见 · 点击立即开启隐藏"));
+            return;
+        }
         Shared.Background = Theme.NightPill;
         Shared.BorderBrush = System.Windows.Media.Brushes.Transparent;
         Shared.BorderThickness = new Thickness(0);
+        Shared.Cursor = Cursors.Arrow;
         SharedText.Foreground = Theme.NightText;
-        UiText.Set(SharedText, "Text", () => hide ? L.T("对方看不到") : L.T("共享中可见"));
-        UiText.Set(Shared, "ToolTip", () => hide
-            ? L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）")
-            : L.T("共享中可见"));
+        UiText.Set(SharedText, "Text", () => L.T("对方看不到"));
+        UiText.Set(Shared, "ToolTip", () => L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）"));
     }
 
     public void ApplyOpacity()

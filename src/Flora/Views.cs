@@ -1,5 +1,6 @@
 using Flora.Localization;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -8,6 +9,41 @@ using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace Flora.App;
+
+/// ObservableCollection with batched Reset replacement to avoid thousands of CollectionChanged events
+/// when switching to or heavily updating a long transcript.
+public sealed class LineVMCollection : ObservableCollection<LineVM>
+{
+    private bool suppressNotification;
+
+    public void ReplaceAll(IList<LineVM> next)
+    {
+        CheckReentrancy();
+        suppressNotification = true;
+        try
+        {
+            Items.Clear();
+            for (var i = 0; i < next.Count; i++) Items.Add(next[i]);
+        }
+        finally
+        {
+            suppressNotification = false;
+        }
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+
+    protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
+    {
+        if (!suppressNotification) base.OnCollectionChanged(e);
+    }
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        if (!suppressNotification) base.OnPropertyChanged(e);
+    }
+}
 
 /// One transcript line as the windows show it.
 public sealed class LineVM : INotifyPropertyChanged
@@ -215,6 +251,44 @@ public sealed class LineVM : INotifyPropertyChanged
     {
         var numbers = SpeakerLabels.Numbers(s);
         var names = SpeakerLabels.Names(s);
+
+        // Batch large loads / wholesale changes into a single Reset notification (avoids 5,000+ CollectionChanged events).
+        if (list is LineVMCollection batch && (list.Count == 0 && s.Lines.Count > 0 || Math.Abs(s.Lines.Count - list.Count) > 32))
+        {
+            Dictionary<string, LineVM>? existing = null;
+            if (list.Count > 0)
+            {
+                existing = new Dictionary<string, LineVM>(list.Count, StringComparer.Ordinal);
+                for (var i = 0; i < list.Count; i++) existing[list[i].Id] = list[i];
+            }
+            var next = new List<LineVM>(s.Lines.Count);
+            for (var i = 0; i < s.Lines.Count; i++)
+            {
+                var l = s.Lines[i];
+                LineVM vm;
+                if (existing != null && existing.TryGetValue(l.Id, out var prev))
+                {
+                    vm = prev.T == l.T ? prev : new LineVM(l, s.StartedAt)
+                    {
+                        Located = prev.Located,
+                        Playing = prev.Playing,
+                        IsEditing = prev.IsEditing,
+                        EditDraft = prev.EditDraft,
+                    };
+                }
+                else
+                {
+                    vm = new LineVM(l, s.StartedAt);
+                }
+                var number = numbers.TryGetValue(l.Id, out var n) ? n : (int?)null;
+                var rawName = number is { } speaker && names.TryGetValue(speaker, out var nm) ? nm : null;
+                vm.Update(l, rawName, number, showDst, displayMode, shown?.Invoke(l.Id), canReplay, IsProposed(s, l, displayMode));
+                next.Add(vm);
+            }
+            batch.ReplaceAll(next);
+            return;
+        }
+
         var present = s.Lines.Select(l => l.Id).ToHashSet();
         for (var i = list.Count - 1; i >= 0; i--)
             if (!present.Contains(list[i].Id)) list.RemoveAt(i);

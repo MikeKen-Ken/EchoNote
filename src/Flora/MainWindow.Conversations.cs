@@ -24,6 +24,9 @@ public partial class MainWindow
     private int cachedChatOrigin = -1;
     private bool cachedChatFavorite;
     private List<(DateTime? Stamp, SessionRow Row)>? cachedChatRows;
+    private CancellationTokenSource? listSearchCts;
+    private int listSearchVersion;
+    private (string Query, int Scope, int Origin, bool FavOnly, List<SessionRow> Rows)? cachedAsyncSearch;
     internal Task ConversationsReady => chatCache.CurrentTask;
     internal event Action? ConversationSourceChanged;
     internal bool ChatSourceAvailable => chatFolder != null;
@@ -45,6 +48,9 @@ public partial class MainWindow
         Closed += (_, _) =>
         {
             libraryClosed = true;
+            listSearchCts?.Cancel();
+            listSearchCts?.Dispose();
+            listSearchCts = null;
             chatCache.Updated -= OnSharedWeChatUpdated;
             chatCacheLease?.Dispose();
             chatCacheLease = null;
@@ -103,6 +109,7 @@ public partial class MainWindow
         chatFolder = folder;
         threads = list;
         cachedChatRows = null;
+        InvalidateAsyncSearch();
         treeDirty = true;
         ConversationSourceChanged?.Invoke();
         RefreshList();
@@ -115,8 +122,140 @@ public partial class MainWindow
         UiText.Set(LibraryNotice, "Text", () => key == null ? "" : L.T(key));
     }
 
+    private void InvalidateAsyncSearch()
+    {
+        cachedAsyncSearch = null;
+        listSearchVersion++;
+        listSearchCts?.Cancel();
+    }
+
+    private bool HasCachedAsyncSearch(string q) =>
+        cachedAsyncSearch is { } c
+        && string.Equals(c.Query, q, StringComparison.Ordinal)
+        && c.Scope == archiveScope
+        && c.Origin == OriginFilter.SelectedIndex
+        && c.FavOnly == (FavoriteOnly.IsChecked == true);
+
+    private void StartAsyncConversationSearch(string q)
+    {
+        listSearchCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        listSearchCts = cts;
+        var token = cts.Token;
+        var version = ++listSearchVersion;
+        var scope = archiveScope;
+        var origin = OriginFilter.SelectedIndex;
+        var favOnly = FavoriteOnly.IsChecked == true;
+        var chatSnapshot = threads;
+        var markSnapshot = marks;
+        var liveId = model.LiveSessionId;
+        var store = model.Store;
+        var tag = q.StartsWith('#');
+        var tagQuery = tag ? q[1..].Trim() : "";
+        var lang = L.Language;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                var sessions = store.All;
+                var computed = ComputeConversationRows(
+                    q, tag, tagQuery, sessions, store, chatSnapshot, markSnapshot,
+                    scope, origin, favOnly, liveId, token);
+                token.ThrowIfCancellationRequested();
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (libraryClosed || token.IsCancellationRequested || version != listSearchVersion) return;
+                    if (!string.Equals(lang, L.Language, StringComparison.Ordinal)) return;
+                    if (SearchBox.Text.Trim() != q || archiveScope != scope || OriginFilter.SelectedIndex != origin || (FavoriteOnly.IsChecked == true) != favOnly)
+                        return;
+                    cachedAsyncSearch = (q, scope, origin, favOnly, computed);
+                    RefreshList();
+                });
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (InvalidOperationException)
+            {
+                // Concurrent mutation while scanning a session; retry lazily on next refresh.
+            }
+            finally
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (ReferenceEquals(listSearchCts, cts)) listSearchCts = null;
+                    cts.Dispose();
+                });
+            }
+        }, token);
+    }
+
+    private static List<SessionRow> ComputeConversationRows(
+        string q,
+        bool tag,
+        string tagQuery,
+        IReadOnlyList<Session> sessions,
+        SessionStore store,
+        IReadOnlyDictionary<string, ChatThread> chatSnapshot,
+        IReadOnlyDictionary<string, ConversationMark> markSnapshot,
+        int scope,
+        int origin,
+        bool favOnly,
+        string? liveId,
+        CancellationToken ct)
+    {
+        var rows = new List<(DateTime? Stamp, SessionRow Row)>();
+        bool Include(ConversationMark mark) => (!favOnly || mark.Favorite) && (!tag || mark.MatchesTag(tagQuery));
+        bool MatchesScope(bool archived) => scope == 1 || (scope == 2 ? archived : !archived);
+        static string Title(ConversationMark mark, string title) => (mark.Favorite ? "★ " : "") + title;
+
+        if (origin != 2)
+        {
+            foreach (var raw in sessions)
+            {
+                ct.ThrowIfCancellationRequested();
+                var archived = store.IsArchived(raw.Id);
+                if (!MatchesScope(archived)) continue;
+                var mark = markSnapshot.GetValueOrDefault(ConversationShelf.Meeting(raw.Id), ConversationMark.Empty);
+                if (!Include(mark)) continue;
+                var s = raw.Id == liveId ? (store.Snapshot(raw.Id) ?? raw) : raw;
+                var stamp = s.StartedAt.ToLocalTime();
+                var displayTitle = DisplayTitle(s);
+                if (!tag && q.Length > 0 && !SessionSearch.Matches(s, q) &&
+                    !displayTitle.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                    !stamp.ToString("yyyy-MM-dd HH:mm").Contains(q) &&
+                    s.UserNotes?.Contains(q, StringComparison.OrdinalIgnoreCase) != true &&
+                    !SpeakerLabels.Names(s).Values.Any(n => n.Contains(q, StringComparison.OrdinalIgnoreCase)) &&
+                    !mark.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                var m = (int)Math.Round(s.Duration.TotalMinutes);
+                var mins = m < 1 ? L.T("不到 1 分钟") : L.F("{0} 分钟", m);
+                rows.Add((stamp, new SessionRow(s.Id, Title(mark, (s.Id == liveId ? "● " : "") + displayTitle),
+                    L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, mins, s.Lines.Count))
+                    { Archived = archived }));
+            }
+        }
+        if (origin != 1)
+        {
+            foreach (var chat in chatSnapshot.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                var mark = markSnapshot.GetValueOrDefault(chat.Id, ConversationMark.Empty);
+                if (!Include(mark) || !MatchesScope(mark.Archived)) continue;
+                if (!tag && q.Length > 0 && !mark.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    && !chat.Messages.Any(m => m.Matches(q))) continue;
+                var time = chat.Last?.ToString("MM-dd HH:mm") ?? L.T("日期不详");
+                rows.Add((chat.Last, new SessionRow(chat.Id, Title(mark, chat.Title),
+                    L.T("微信") + " · " + time + " · " + L.F("{0} 条消息", chat.Messages.Length)) { Archived = mark.Archived }));
+            }
+        }
+        return rows.OrderByDescending(r => r.Stamp).Select(r => r.Row).ToList();
+    }
+
     private List<SessionRow> ConversationRows(string q)
     {
+        if (q.Length > 0 && HasCachedAsyncSearch(q))
+            return cachedAsyncSearch!.Value.Rows;
+
         var rows = new List<(DateTime? Stamp, SessionRow Row)>();
         bool tag = q.StartsWith('#');
         bool Include(ConversationMark mark) => (FavoriteOnly.IsChecked != true || mark.Favorite)
@@ -183,6 +322,7 @@ public partial class MainWindow
     {
         if (SessionList == null || resetting) return;
         treeDirty = true;
+        InvalidateAsyncSearch();
         if (Followup?.IsVisible == true) ShowLibrary();
         SetMergeMode(false);
         searchTimer.Stop();
@@ -224,6 +364,7 @@ public partial class MainWindow
         {
             marks = shelf.Save(MarkKey(id), Mark(id), mark);
             cachedChatRows = null;
+            InvalidateAsyncSearch();
             treeDirty = true;
             RefreshList();
             return true;
@@ -351,11 +492,13 @@ public partial class MainWindow
 
     private void LeaveChat()
     {
+        var wasVisible = ChatDetail.Visibility == Visibility.Visible;
         chatId = chatQuery = null;
         chatHits = [];
         ChatRows.ItemsSource = null;
         ChatTitle.Text = ChatMeta.Text = ChatPosition.Text = "";
         ChatDetail.Visibility = Visibility.Collapsed;
+        if (wasVisible) RefreshCapture();
     }
 
     private void ShowRow(string id)
@@ -369,6 +512,7 @@ public partial class MainWindow
         chatId = id;
         EmptyText.Visibility = Detail.Visibility = Visibility.Collapsed;
         ChatDetail.Visibility = Visibility.Visible;
+        RefreshCapture();
         ChatTitle.Text = chat.Title;
         ChatMeta.Text = L.T("微信") + " · " + L.F("{0} 条消息", chat.Messages.Length) +
             (GroupFor(id) is { } group ? " · " + model.Store.Groups.FirstOrDefault(g => g.Id == group)?.Name : "");

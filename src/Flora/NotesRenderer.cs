@@ -17,6 +17,7 @@ public static class NotesRenderer
         public bool Cards = cards;
         public Action<double>? Replay;
         public IReadOnlySet<double>? TranscriptTimes;
+        public double MinTranscriptTime = double.NaN;
         public bool CanReplay(double time) => Replay != null && TranscriptTimes?.Contains(time) == true;
         /// Speaker number → the name given to it, so a named owner keeps their voice's colour.
         public IReadOnlyDictionary<int, string> Names = names ?? new Dictionary<int, string>();
@@ -44,7 +45,13 @@ public static class NotesRenderer
         var original = n.Parts();
         TermExtra = termExtra;
         n = SpeakerLabels.FormatNotes(n, names ?? new Dictionary<int, string>(), displayMode, num => L.F("发言人 {0}", num));
-        var k = new Look(cards, fontSize, start.ToLocalTime(), names) { Replay = replay, TranscriptTimes = transcriptTimes };
+        var minTranscriptTime = transcriptTimes is { Count: > 0 } ? transcriptTimes.Min() : double.NaN;
+        var k = new Look(cards, fontSize, start.ToLocalTime(), names)
+        {
+            Replay = replay,
+            TranscriptTimes = transcriptTimes,
+            MinTranscriptTime = minTranscriptTime,
+        };
         var root = new StackPanel();
         if (n.IsEmpty) return root;
 
@@ -130,7 +137,7 @@ public static class NotesRenderer
             var rail = new Grid();
             rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             rail.RowDefinitions.Add(new RowDefinition());
-            FrameworkElement pill = k.CanReplay(t.Start) && t.CanReplayAt(k.TranscriptTimes!.Min())
+            FrameworkElement pill = k.CanReplay(t.Start) && !double.IsNaN(k.MinTranscriptTime) && t.CanReplayAt(k.MinTranscriptTime)
                 ? TimeButton(k, t.Start) : Chip(k, k.At(t.Start), k.Accent, k.Soft, small: !k.Cards);
             pill.HorizontalAlignment = HorizontalAlignment.Left;
             rail.Children.Add(pill);

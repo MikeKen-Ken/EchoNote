@@ -176,6 +176,8 @@ public sealed class SelectableText : RichTextBox
 
     public static UIElement MakeSelectable(UIElement element)
     {
+        // Never turn button chrome into RichTextBox controls.
+        if (element is System.Windows.Controls.Primitives.ButtonBase) return element;
         if (element is Panel panel)
         {
             for (var i = 0; i < panel.Children.Count; i++)
@@ -193,6 +195,10 @@ public sealed class SelectableText : RichTextBox
             border.Child = MakeSelectable(child);
         }
         if (element is not TextBlock text) return element;
+        // Skip tiny single-line chrome labels (section headings, counts, pills, timestamps) and empty blocks
+        // to avoid creating hundreds of heavyweight RichTextBox/FlowDocument instances per note view.
+        if (text.TextWrapping == TextWrapping.NoWrap) return element;
+        if (text.Inlines.Count == 0 && string.IsNullOrEmpty(text.Text)) return element;
         var box = new SelectableText
         {
             FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight,

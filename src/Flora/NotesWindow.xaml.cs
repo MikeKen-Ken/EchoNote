@@ -14,7 +14,7 @@ public partial class LiveMeetingPanel : UserControl
 {
     private readonly MainWindow host;
     private readonly AppModel model;
-    private readonly ObservableCollection<LineVM> lines = [];
+    private readonly LineVMCollection lines = [];
     private readonly System.ComponentModel.ICollectionView linesView;
     private bool fillingReadyGroups;
     private string? pendingReadyGroupId;
@@ -79,7 +79,6 @@ public partial class LiveMeetingPanel : UserControl
             model.CoachChanged -= RefreshCoach;
             model.SpeakChanged -= RenderSpeak;
             model.StateChanged -= RenderSpeak;
-            model.StateChanged -= RenderTranslate;
             model.StateChanged -= RenderMic;
             model.StateChanged -= RenderPauseState;
             model.StateChanged -= RenderNotes;
@@ -116,7 +115,6 @@ public partial class LiveMeetingPanel : UserControl
         RefreshCoach();
         model.SpeakChanged += RenderSpeak;
         model.StateChanged += RenderSpeak;
-        model.StateChanged += RenderTranslate;
         model.StateChanged += RenderMic;
         model.StateChanged += RenderPauseState;
         model.StateChanged += RenderNotes;
@@ -135,7 +133,6 @@ public partial class LiveMeetingPanel : UserControl
             OnLine("");
             RenderNotes();
         };
-        RenderTranslate();
         RenderMic();
         RenderPauseState();
     }
@@ -239,6 +236,8 @@ public partial class LiveMeetingPanel : UserControl
             OnAirPill.Background = Theme.NightRaised;
         }
         lastNotesKey = null;
+        ApplyCapturable();
+        SyncCoachDrawerVisibility();
         RenderNotes();
         RenderSpeak();
     });
@@ -249,16 +248,6 @@ public partial class LiveMeetingPanel : UserControl
         RenderNotes();
         RenderSpeak();
     }
-
-    /// The translation switch follows the setting (it can change from the tray or settings too);
-    /// switched off, the transcript shows only what was said.
-    private void RenderTranslate()
-    {
-        TranslateSwitch.IsChecked = model.Settings.TranslationOn;
-        OnLine("");
-    }
-
-    private void Translate_Click(object sender, RoutedEventArgs e) => model.SetTranslation(TranslateSwitch.IsChecked == true);
 
     /// The microphone button: a mic, or a crossed-out one in red while it is closed.
     private void RenderMic()
@@ -363,6 +352,16 @@ public partial class LiveMeetingPanel : UserControl
 
     private void Mode_Click(object sender, RoutedEventArgs e) => ((App)Application.Current).SetDisplay(DisplayMode.Subtitles);
 
+    private void Shared_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (model.Settings.HideFromCaptures) return;
+        e.Handled = true;
+        model.Settings.HideFromCaptures = true;
+        model.SaveSettings();
+        if (Application.Current is App app) app.SwitchDisplay();
+        else ApplyCapturable();
+    }
+
     public void ApplyCapturable()
     {
         bool hide = model.Settings.HideFromCaptures;
@@ -376,6 +375,7 @@ public partial class LiveMeetingPanel : UserControl
             Shared.Background = Theme.WarnBg;
             Shared.BorderBrush = Theme.WarnBorder;
             Shared.BorderThickness = new Thickness(1);
+            Shared.Cursor = Cursors.Arrow;
             SharedIcon.Visibility = Visibility.Visible;
             SharedIcon.Text = "\uE7BA";
             SharedIcon.Foreground = Theme.WarnText;
@@ -385,15 +385,31 @@ public partial class LiveMeetingPanel : UserControl
             FitHeader();
             return;
         }
+        if (!hide)
+        {
+            Shared.Background = Theme.WarnBg;
+            Shared.BorderBrush = Theme.WarnBorder;
+            Shared.BorderThickness = new Thickness(1);
+            Shared.Cursor = Cursors.Hand;
+            SharedIcon.Visibility = Visibility.Visible;
+            SharedIcon.Text = "\uE7BA";
+            SharedIcon.Foreground = Theme.WarnText;
+            SharedText.Foreground = Theme.WarnText;
+            UiText.Set(SharedText, "Text", () => L.T("共享中可见"));
+            UiText.Set(Shared, "ToolTip", () => L.T("当前窗口在截图和屏幕共享中可见 · 点击立即开启隐藏"));
+            FitHeader();
+            return;
+        }
         Shared.Background = Theme.NightPill;
         Shared.BorderBrush = System.Windows.Media.Brushes.Transparent;
         Shared.BorderThickness = new Thickness(0);
-        SharedIcon.Visibility = hide ? Visibility.Visible : Visibility.Collapsed;
+        Shared.Cursor = Cursors.Arrow;
+        SharedIcon.Visibility = Visibility.Visible;
         SharedIcon.Text = "\uED1A";
         SharedIcon.Foreground = Theme.NightMuted;
         SharedText.Foreground = Theme.NightText;
-        UiText.Set(SharedText, "Text", () => hide ? L.T("对方看不到") : L.T("共享中可见"));
-        UiText.Set(Shared, "ToolTip", () => hide ? L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）") : L.T("共享中可见"));
+        UiText.Set(SharedText, "Text", () => L.T("对方看不到"));
+        UiText.Set(Shared, "ToolTip", () => L.T("截图、录屏和屏幕共享里看不到这个窗口（设置 › 字幕里可以改）"));
         FitHeader();
     }
 
@@ -447,8 +463,8 @@ public partial class LiveMeetingPanel : UserControl
         ReadyPanel.Visibility = Visibility.Visible;
         FocusHistory.ShowFor(model.Store, null);
         SpeechTimeline.Show(null, lines);
-        ArrangeOverview();
-        CoachPanel.Visibility = Visibility.Collapsed;
+        coachDrawerOpen = false;
+        SyncCoachDrawerVisibility();
         // Nothing behind the button: not the last meeting's transcript, not its notes.
         LivePanes.Visibility = Visibility.Collapsed;
         LiveDot.Visibility = Visibility.Collapsed;
@@ -598,12 +614,12 @@ public partial class LiveMeetingPanel : UserControl
     {
         ReadyPanel.Visibility = Visibility.Collapsed;
         StartBtn.Visibility = Visibility.Collapsed;
-        LivePanes.Visibility = CoachPanel.Visibility = Visibility.Visible;
-        RefreshCoach();
+        LivePanes.Visibility = Visibility.Visible;
         // Resuming a stopped session reuses its ID, but still starts a new live view.
         bool newRun = !clock.IsEnabled || model.LiveSessionId != sessionId;
         if (newRun)
         {
+            coachDrawerOpen = model.CoachView.Enabled;
             lastNotesKey = null;
             NotesScroll.ScrollToTop();
             FollowLatest.Visibility = Visibility.Collapsed;
@@ -625,7 +641,7 @@ public partial class LiveMeetingPanel : UserControl
         FocusHistory.ShowFor(model.Store, sessionId);
         FocusHistory.AllowReplay(false);
         RefreshCoach();
-        ArrangeOverview();
+        SyncCoachDrawerVisibility();
         StopBtn.Visibility = Visibility.Visible;
         ModeBtn.Visibility = Visibility.Visible;
         RenderPauseState();
@@ -684,8 +700,8 @@ public partial class LiveMeetingPanel : UserControl
             FocusHistory.AllowReplay(AudioArchive.FindAudioFile(model.Store.SessionFolder(sessionId)) != null);
         // Keep the latest saved point in sight even after the live coach is cleared.
         if (FocusHistory.IsVisible && !FocusHistory.Details.IsExpanded) NotesScroll.ScrollToTop();
-        CoachPanel.Visibility = Visibility.Collapsed;
-        ArrangeOverview();
+        coachDrawerOpen = false;
+        SyncCoachDrawerVisibility();
     }
 
     private void Tick()
@@ -891,17 +907,13 @@ public partial class LiveMeetingPanel : UserControl
         notesDirty = false;
         var n = model.Notes;
         var shownId = n.ShownId;
-        var session = shownId is { } sid ? model.Store.Snapshot(sid) : null;
         var notesRev = shownId is { } rid ? model.Store.GetNotesRevision(rid) : 0L;
-        var displayMode = model.SpeakerDisplayFor(session);
-        var template = model.TemplateFor(session);
-        var names = session != null ? SpeakerLabels.Names(session) : null;
-        var namesKey = names != null && names.Count > 0
-            ? string.Join(",", names.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}"))
-            : "";
+        var editVer = shownId is { } eid ? model.Store.GetEditVersion(eid) : 0L;
+        // Check revision key BEFORE taking a full Snapshot or computing SpeakerLabels.Names.
         var key = string.Join("|",
             shownId ?? "",
             notesRev,
+            editVer,
             n.Notes.IsEmpty ? "0" : "1",
             n.Notes.UpdatedAt?.Ticks ?? 0,
             n.Notes.Covered,
@@ -911,12 +923,15 @@ public partial class LiveMeetingPanel : UserControl
             model.Settings.LiveNotes ? "1" : "0",
             L.Language,
             Theme.IsDark ? "1" : "0",
-            (int)displayMode,
-            template.Id,
-            template.BuiltIn ? "1" : "0",
-            namesKey);
+            (int)model.Settings.SpeakerDisplay,
+            model.Settings.DefaultTemplateId);
         if (key == lastNotesKey && NotesHost.Content != null) return;
         lastNotesKey = key;
+
+        var session = shownId is { } sid ? model.Store.Snapshot(sid) : null;
+        var displayMode = model.SpeakerDisplayFor(session);
+        var template = model.TemplateFor(session);
+        var names = session != null ? SpeakerLabels.Names(session) : null;
 
         NotesHost.Content = n.Notes.IsEmpty
             ? new System.Windows.Controls.TextBlock
@@ -994,6 +1009,13 @@ public partial class LiveMeetingPanel : UserControl
     }
 
     private async void Stop_Click(object sender, RoutedEventArgs e)
+    {
+        if (!model.IsListening) return;
+        if (!MainWindow.ConfirmStopMeeting(host, model)) return;
+        await ((App)Application.Current).ToggleListening();
+    }
+
+    private async void ForceStop_Click(object sender, RoutedEventArgs e)
     {
         if (model.IsListening) await ((App)Application.Current).ToggleListening();
     }

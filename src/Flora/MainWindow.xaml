@@ -452,8 +452,13 @@
                         <Button Content="{local:Loc Key='打开录音文件'}" Style="{StaticResource GhostBtn}" Padding="6,2" Margin="0,0,8,0" Click="OpenRecording_Click"/>
                         <Button Content="{local:Loc Key='在文件夹中显示'}" Style="{StaticResource GhostBtn}" Padding="6,2" Click="RevealRecording_Click"/>
                     </WrapPanel>
-                    <TextBlock x:Name="AudioFileMissing" Visibility="Collapsed" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"
-                               Text="{local:Loc Key='本场会议未保留本地录音，可在「设置 › 会议」开启录音回听'}"/>
+                    <WrapPanel x:Name="AudioFileMissing" Visibility="Collapsed" Margin="0,0,0,6" VerticalAlignment="Center">
+                        <TextBlock x:Name="AudioFileMissingText" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Text="{local:Loc Key='本场会议未保留本地录音，可在「设置 › 会议」开启录音回听'}"/>
+                        <Button x:Name="EnableKeepAudioBtn" Content="{local:Loc Key='一键开启录音回听'}" Style="{StaticResource GhostBtn}"
+                                FontSize="12" Foreground="{DynamicResource Primary}" Padding="8,2" Margin="6,0,0,0" VerticalAlignment="Center"
+                                Click="EnableKeepAudio_Click"/>
+                    </WrapPanel>
                     <WrapPanel Margin="0,0,0,8">
                         <TextBlock Text="{local:Loc Key='发言人显示'}" Foreground="{DynamicResource Faint}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <ComboBox x:Name="SpeakerDisplayBox" Width="148" MinWidth="110" MinHeight="28" Height="28" Margin="0,0,12,0"

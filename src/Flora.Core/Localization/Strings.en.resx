@@ -7272,4 +7272,70 @@ Bob: I will handle integration testing</value>
   <data name="本机暂无可用的本地语音识别引擎，请先下载本地模型或安装 GPU 引擎。" xml:space="preserve">
     <value>No local speech recognition engine available. Download an on-device model or install the GPU engine first.</value>
   </data>
+  <data name="AI 参谋（未开启）" xml:space="preserve">
+    <value>AI Coach (Off)</value>
+  </data>
+  <data name="Base URL" xml:space="preserve">
+    <value>Base URL</value>
+  </data>
+  <data name="Base URL 格式不正确，请以 http:// 或 https:// 开头" xml:space="preserve">
+    <value>Invalid Base URL. It must start with http:// or https://</value>
+  </data>
+  <data name="一键开启录音回听" xml:space="preserve">
+    <value>Enable audio replay</value>
+  </data>
+  <data name="下载已取消" xml:space="preserve">
+    <value>Download cancelled</value>
+  </data>
+  <data name="中国加速通道（优先使用国内镜像）" xml:space="preserve">
+    <value>China acceleration (prefer domestic mirrors)</value>
+  </data>
+  <data name="取消下载" xml:space="preserve">
+    <value>Cancel download</value>
+  </data>
+  <data name="展开或收起 AI 参谋面板" xml:space="preserve">
+    <value>Expand or collapse AI Coach panel</value>
+  </data>
+  <data name="已开启本机录音回听，今后的会议结束后可点句回听" xml:space="preserve">
+    <value>Local audio replay enabled. Future meetings will support click-to-play.</value>
+  </data>
+  <data name="当前正在录制会议，请先结束当前会议再试听" xml:space="preserve">
+    <value>A meeting is currently recording. Please stop it before trying audio.</value>
+  </data>
+  <data name="当前窗口在截图和屏幕共享中可见 · 点击立即开启隐藏" xml:space="preserve">
+    <value>Visible in screenshots and screen shares · Click to hide now</value>
+  </data>
+  <data name="收起 AI 参谋" xml:space="preserve">
+    <value>Collapse AI Coach</value>
+  </data>
+  <data name="本场会议未保留本地录音" xml:space="preserve">
+    <value>No local recording was kept for this meeting</value>
+  </data>
+  <data name="本场已录制 {0}，结束后将停止收听并开始整理纪要。" xml:space="preserve">
+    <value>Recorded {0} so far. Ending stops listening and starts generating notes.</value>
+  </data>
+  <data name="检测到 {0} 个未完成的本地录音，已修复并保留至恢复目录" xml:space="preserve">
+    <value>Recovered {0} incomplete local recording(s) to the recovery folder</value>
+  </data>
+  <data name="结束本场会议？" xml:space="preserve">
+    <value>End this meeting?</value>
+  </data>
+  <data name="试听中…现在播放一段外语视频" xml:space="preserve">
+    <value>Previewing… play a foreign-language video now</value>
+  </data>
+  <data name="试听失败，请检查音频输出设备后重试" xml:space="preserve">
+    <value>Preview failed. Check your audio output device and try again.</value>
+  </data>
+  <data name="请输入模型名称" xml:space="preserve">
+    <value>Please enter a model name</value>
+  </data>
+  <data name="默认关闭，只显示原文。开会时也可以在左侧栏底部或托盘菜单里随时打开。" xml:space="preserve">
+    <value>Off by default (original text only). During a meeting, toggle it from the bottom of the left sidebar or the tray menu.</value>
+  </data>
+  <data name="（暂未连上翻译服务，已显示原文）" xml:space="preserve">
+    <value>(Translation service unreachable; showing original text)</value>
+  </data>
+  <data name="（正在翻译…）" xml:space="preserve">
+    <value>(Translating…)</value>
+  </data>
 </root>

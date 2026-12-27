@@ -19,7 +19,7 @@ namespace Flora.App;
 public partial class MainWindow : Window
 {
     private readonly AppModel model;
-    private readonly ObservableCollection<LineVM> lines = [];
+    private readonly LineVMCollection lines = [];
     private readonly ICollectionView linesView;
     private readonly LineTimeList lineTimes;
     private string? selected;
@@ -47,7 +47,7 @@ public partial class MainWindow : Window
     private int searchIndex = -1;
     private string appliedQuery = "";
     private string? appliedSession;
-    private readonly System.Windows.Threading.DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
+    private readonly System.Windows.Threading.DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly System.Windows.Threading.DispatcherTimer inMeetingSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     /// While a meeting runs the store changes several times a second (each line, each translation).
     /// Redrawing the list and the details for each kept the window busy most of the time and every
@@ -80,6 +80,9 @@ public partial class MainWindow : Window
     private string? templateBoxSelectedId;
     private readonly Dictionary<(string SessionId, string SnapId, string FileName, DateTime MtimeUtc), System.Windows.Media.Imaging.BitmapSource?> snapshotCache = [];
     private readonly LocalAudioPlayer audioPlayer = new();
+    private readonly SemaphoreSlim audioLoadGate = new(1, 1);
+    private int audioLoadVersion;
+    private string? audioSectionSessionId;
     private readonly System.Windows.Threading.DispatcherTimer audioTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private string? currentAudioPath;
     private bool draggingAudioSlider;
@@ -231,7 +234,7 @@ public partial class MainWindow : Window
         Refresh();
     }
 
-    private void StoreUpdated() => Dispatcher.BeginInvoke(() => RequestList(liveOnly: true));
+    private void StoreUpdated() => Dispatcher.BeginInvoke(() => { InvalidateAsyncSearch(); RequestList(liveOnly: true); });
     private void StateUpdated() => Dispatcher.BeginInvoke(() =>
     {
         if (libraryClosed) return;
@@ -261,6 +264,7 @@ public partial class MainWindow : Window
     private void LanguageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         cachedChatRows = null;
+        InvalidateAsyncSearch();
         snapshotsKey = null;
         treeDirty = true;
         Followup.LanguageChanged();
@@ -270,6 +274,7 @@ public partial class MainWindow : Window
     public void Refresh()
     {
         treeDirty = true;
+        InvalidateAsyncSearch();
         AppName.Text = Brand.Name;
         UiText.Set(ListenBtn, "Content", () => model.IsListening ? L.T("● 收听中 · 点击结束") : L.T("开始收听"));
         ListenBtn.Style = (Style)FindResource(model.IsListening ? "OnAirBtn" : "PrimaryBtn");
@@ -539,17 +544,24 @@ public partial class MainWindow : Window
         ShowLibrary();
     }
 
+    internal bool IsPrivacySensitiveView =>
+        model.IsListening
+        || LiveHost?.Visibility == Visibility.Visible
+        || Followup?.Visibility == Visibility.Visible
+        || ChatDetail?.Visibility == Visibility.Visible;
+
     internal void RefreshCapture()
     {
         if (libraryClosed) return;
         if (LiveHost.Visibility == Visibility.Visible) MeetingPanel?.ApplyCapturable();
-        else model.ApplyCaptureSetting(this, inScope: model.IsListening);
+        else model.ApplyCaptureSetting(this, inScope: IsPrivacySensitiveView);
     }
 
     internal void ShowLibrary()
     {
         var becameVisible = LibraryBody.Visibility != Visibility.Visible;
-        if (Followup.Visibility == Visibility.Visible)
+        var leftFollowup = Followup.Visibility == Visibility.Visible;
+        if (leftFollowup)
         {
             Followup.Leave();
             LibraryBody.Visibility = Visibility.Visible;
@@ -560,6 +572,10 @@ public partial class MainWindow : Window
             LiveHost.Visibility = Visibility.Collapsed;
             LibraryBody.Visibility = Visibility.Visible;
             // Restore sharing only after the live content has left the screen.
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, RefreshCapture);
+        }
+        else if (leftFollowup)
+        {
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, RefreshCapture);
         }
         UpdateNavHighlight();
@@ -580,6 +596,7 @@ public partial class MainWindow : Window
         RecordPreview.Clear();
         LibraryBody.Visibility = Visibility.Collapsed;
         Followup.Show(this, model, source, id, id == null ? null : GroupFor(id));
+        RefreshCapture();
         UpdateNavHighlight();
     }
 
@@ -664,6 +681,11 @@ public partial class MainWindow : Window
         var currentCount = model.Store.All.Count;
         if (currentCount != lastSessionCount) todoBadgeDirty = true;
         if (todoBadgeDirty) RefreshTodoBadge();
+        if (q.Length > 0 && !HasCachedAsyncSearch(q))
+        {
+            StartAsyncConversationSearch(q);
+            return;
+        }
         var rows = ConversationRows(q);
         treeDirty = false;
         lastSessionCount = currentCount;
@@ -1380,8 +1402,23 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    internal static bool ConfirmStopMeeting(Window? owner, AppModel model)
+    {
+        if (!model.IsListening) return true;
+        var elapsed = model.Meeting?.ElapsedSeconds ?? 0;
+        if (elapsed <= 30) return true;
+        return Dialog.Confirm(
+            owner,
+            L.T("结束本场会议？"),
+            L.F("本场已录制 {0}，结束后将停止收听并开始整理纪要。", TranscriptExport.Clock(elapsed)),
+            L.T("结束会议"),
+            danger: true,
+            defaultCancel: true);
+    }
+
     private async void Listen_Click(object sender, RoutedEventArgs e)
     {
+        if (model.IsListening && !ConfirmStopMeeting(this, model)) return;
         await ((App)Application.Current).ToggleListening();
         Refresh();
     }
@@ -1836,7 +1873,7 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    private void ExportTo(string format)
+    private async void ExportTo(string format)
     {
         if (selected == null || model.Store.Snapshot(selected) is not { } s) return;
         var name = string.Concat(s.DisplayTitle.Split(Path.GetInvalidFileNameChars()));
@@ -1852,39 +1889,45 @@ public partial class MainWindow : Window
         };
         var dlg = new SaveFileDialog { FileName = name + extension, Filter = filter + "|*" + extension, DefaultExt = extension, AddExtension = true };
         if (dlg.ShowDialog(this) != true) return;
-        var temporary = dlg.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var targetFile = dlg.FileName;
+        var temporary = targetFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var speakerDisplay = model.Settings.SpeakerDisplay;
         try
         {
-            var utf8NoBom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            switch (format)
+            await Task.Run(() =>
             {
-                case "docx":
-                    File.WriteAllBytes(temporary, WordExport.Create(s, model.Settings.SpeakerDisplay));
-                    break;
-                case "md-bundle":
-                    using (var fs = File.Create(temporary))
-                        TranscriptExport.WriteMarkdown(fs, s, model.Store.SessionFolder(s.Id), model.Settings.SpeakerDisplay, model.Store.Videos(s.Id), bundle: true);
-                    break;
-                case "srt-bilingual":
-                    File.WriteAllText(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, model.Settings.SpeakerDisplay), utf8NoBom);
-                    break;
-                case "srt-source":
-                    File.WriteAllText(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.SourceOnly, includeSpeaker: false, model.Settings.SpeakerDisplay), utf8NoBom);
-                    break;
-                case "vtt-bilingual":
-                    File.WriteAllText(temporary, TranscriptExport.Vtt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, model.Settings.SpeakerDisplay), utf8NoBom);
-                    break;
-                default:
-                    File.WriteAllText(temporary, TranscriptExport.Markdown(s, model.Settings.SpeakerDisplay));
-                    break;
-            }
-            File.Move(temporary, dlg.FileName, overwrite: true);
-            Native.Open(Path.GetDirectoryName(dlg.FileName)!);
+                var utf8NoBom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+                switch (format)
+                {
+                    case "docx":
+                        File.WriteAllBytes(temporary, WordExport.Create(s, speakerDisplay));
+                        break;
+                    case "md-bundle":
+                        using (var fs = File.Create(temporary))
+                            TranscriptExport.WriteMarkdown(fs, s, model.Store.SessionFolder(s.Id), model.Settings.SpeakerDisplay, model.Store.Videos(s.Id), bundle: true);
+                        break;
+                    case "srt-bilingual":
+                        File.WriteAllText(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, speakerDisplay), utf8NoBom);
+                        break;
+                    case "srt-source":
+                        File.WriteAllText(temporary, TranscriptExport.Srt(s, TranscriptExport.SubtitleTrack.SourceOnly, includeSpeaker: false, speakerDisplay), utf8NoBom);
+                        break;
+                    case "vtt-bilingual":
+                        File.WriteAllText(temporary, TranscriptExport.Vtt(s, TranscriptExport.SubtitleTrack.Bilingual, includeSpeaker: false, speakerDisplay), utf8NoBom);
+                        break;
+                    default:
+                        File.WriteAllText(temporary, TranscriptExport.Markdown(s, speakerDisplay));
+                        break;
+                }
+                File.Move(temporary, targetFile, overwrite: true);
+            });
+            if (!libraryClosed) Native.Open(Path.GetDirectoryName(targetFile)!);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
         {
             Log.Debug($"export: failed {error.GetType().Name}");
-            Dialog.Confirm(this, L.T("导出失败"), L.T("请检查文件是否正被占用，以及保存位置是否可写。"), L.T("确定"));
+            if (!libraryClosed)
+                Dialog.Confirm(this, L.T("导出失败"), L.T("请检查文件是否正被占用，以及保存位置是否可写。"), L.T("确定"));
         }
         finally { if (File.Exists(temporary)) { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
     }
@@ -2236,18 +2279,85 @@ public partial class MainWindow : Window
         win.Show();
     }
 
-    private void RenderAudioSection(Session session)
+    private void EnableKeepAudio_Click(object sender, RoutedEventArgs e)
     {
-        var path = AudioArchive.FindAudioFile(model.Store.SessionFolder(session.Id));
-        ApplyAudioPath(path);
+        if (model.Settings.KeepAudio) return;
+        model.Settings.KeepAudio = true;
+        model.SaveSettings();
+        UpdateAudioFileMissingUi(show: AudioFileMissing.Visibility == Visibility.Visible);
+        model.Say(L.T("已开启本机录音回听，今后的会议结束后可点句回听"));
     }
 
-    private void ApplyAudioPath(string? path)
+    private void UpdateAudioFileMissingUi(bool show)
+    {
+        AudioFileMissing.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var keep = model.Settings.KeepAudio;
+        EnableKeepAudioBtn.Visibility = keep ? Visibility.Collapsed : Visibility.Visible;
+        UiText.Set(AudioFileMissingText, "Text", () => keep
+            ? L.T("本场会议未保留本地录音")
+            : L.T("本场会议未保留本地录音，可在「设置 › 会议」开启录音回听"));
+    }
+
+    private void RenderAudioSection(Session session)
+    {
+        var sessionId = session.Id;
+        var folder = model.Store.SessionFolder(sessionId);
+        var switchedSession = !string.Equals(audioSectionSessionId, sessionId, StringComparison.Ordinal);
+        audioSectionSessionId = sessionId;
+        if (switchedSession)
+        {
+            audioTimer.Stop();
+            pendingPlayLineId = null;
+            ClearPlayingLine();
+            currentAudioPath = null;
+            AudioReplayBar.Visibility = Visibility.Collapsed;
+            AudioFileActions.Visibility = Visibility.Collapsed;
+            UpdateAudioFileMissingUi(show: false);
+        }
+        var ver = Interlocked.Increment(ref audioLoadVersion);
+        _ = LoadAudioSectionAsync(ver, sessionId, folder);
+    }
+
+    private async Task LoadAudioSectionAsync(int version, string sessionId, string folder)
+    {
+        string? path = null;
+        bool loaded = false;
+        await Task.Run(() =>
+        {
+            audioLoadGate.Wait();
+            try
+            {
+                if (libraryClosed || version != Volatile.Read(ref audioLoadVersion)) return;
+                path = AudioArchive.FindAudioFile(folder);
+                if (path != null)
+                {
+                    if (libraryClosed || version != Volatile.Read(ref audioLoadVersion)) return;
+                    loaded = audioPlayer.Load(path);
+                }
+                else
+                {
+                    audioPlayer.Unload();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                loaded = false;
+            }
+            finally
+            {
+                audioLoadGate.Release();
+            }
+        });
+        if (libraryClosed || version != Volatile.Read(ref audioLoadVersion) || selected != sessionId) return;
+        ApplyAudioPath(path, loadSync: false, alreadyLoaded: loaded);
+    }
+
+    private void ApplyAudioPath(string? path, bool loadSync = false, bool alreadyLoaded = false)
     {
         if (!string.Equals(path, currentAudioPath, StringComparison.OrdinalIgnoreCase))
         {
             audioTimer.Stop();
-            audioPlayer.Unload();
+            if (path == null || !alreadyLoaded) audioPlayer.Unload();
             pendingPlayLineId = null;
             ClearPlayingLine();
         }
@@ -2257,11 +2367,24 @@ public partial class MainWindow : Window
         AudioReplayBar.Visibility = path != null ? Visibility.Visible : Visibility.Collapsed;
         AudioFileActions.Visibility = AudioReplayBar.Visibility;
         foreach (var line in lines) line.CanReplay = path != null;
-        AudioFileMissing.Visibility = path == null && selected != model.Store.LiveId ? Visibility.Visible : Visibility.Collapsed;
+        UpdateAudioFileMissingUi(show: path == null && selected != null && selected != model.Store.LiveId);
         if (path != null)
         {
-            audioPlayer.Load(path);
-            RefreshAudioBar();
+            if (alreadyLoaded)
+            {
+                RefreshAudioBar();
+            }
+            else if (loadSync)
+            {
+                audioPlayer.Load(path);
+                RefreshAudioBar();
+            }
+            else if (selected is { } sid)
+            {
+                var ver = Interlocked.Increment(ref audioLoadVersion);
+                var folder = model.Store.SessionFolder(sid);
+                _ = LoadAudioSectionAsync(ver, sid, folder);
+            }
         }
     }
 
@@ -2614,7 +2737,7 @@ public partial class MainWindow : Window
         if (model.IsListening) return "收听中仅定位文字，结束后可回听。";
         if (audioPlayer.IsPlaying) audioPlayer.Pause();
         var path = AudioArchive.FindAudioFile(model.Store.SessionFolder(id));
-        ApplyAudioPath(path);
+        ApplyAudioPath(path, loadSync: true);
         if (path == null) return "本场会议未保留本地录音，可在「设置 › 会议」开启录音回听";
         if (!audioPlayer.IsLoaded) return "录音暂时无法播放，请检查文件和输出设备。";
         if (!double.IsFinite(seconds) || seconds < 0 || seconds >= audioPlayer.DurationSeconds)

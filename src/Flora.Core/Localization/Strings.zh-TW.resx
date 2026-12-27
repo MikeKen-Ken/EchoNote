@@ -7272,4 +7272,70 @@
   <data name="本机暂无可用的本地语音识别引擎，请先下载本地模型或安装 GPU 引擎。" xml:space="preserve">
     <value>本機暫無可用的本機語音辨識引擎，請先下載本機模型或安裝 GPU 引擎。</value>
   </data>
+  <data name="AI 参谋（未开启）" xml:space="preserve">
+    <value>AI 參謀（未開啟）</value>
+  </data>
+  <data name="Base URL" xml:space="preserve">
+    <value>Base URL</value>
+  </data>
+  <data name="Base URL 格式不正确，请以 http:// 或 https:// 开头" xml:space="preserve">
+    <value>Base URL 格式不正確，請以 http:// 或 https:// 開頭</value>
+  </data>
+  <data name="一键开启录音回听" xml:space="preserve">
+    <value>一鍵開啟錄音回聽</value>
+  </data>
+  <data name="下载已取消" xml:space="preserve">
+    <value>下載已取消</value>
+  </data>
+  <data name="中国加速通道（优先使用国内镜像）" xml:space="preserve">
+    <value>中國加速通道（優先使用境內鏡像）</value>
+  </data>
+  <data name="取消下载" xml:space="preserve">
+    <value>取消下載</value>
+  </data>
+  <data name="展开或收起 AI 参谋面板" xml:space="preserve">
+    <value>展開或收起 AI 參謀面板</value>
+  </data>
+  <data name="已开启本机录音回听，今后的会议结束后可点句回听" xml:space="preserve">
+    <value>已開啟本機錄音回聽，今後的會議結束後可點句回聽</value>
+  </data>
+  <data name="当前正在录制会议，请先结束当前会议再试听" xml:space="preserve">
+    <value>目前正在錄製會議，請先結束目前會議再試聽</value>
+  </data>
+  <data name="当前窗口在截图和屏幕共享中可见 · 点击立即开启隐藏" xml:space="preserve">
+    <value>目前視窗在截圖與螢幕共享中可見 · 點擊立即開啟隱藏</value>
+  </data>
+  <data name="收起 AI 参谋" xml:space="preserve">
+    <value>收起 AI 參謀</value>
+  </data>
+  <data name="本场会议未保留本地录音" xml:space="preserve">
+    <value>本場會議未保留本機錄音</value>
+  </data>
+  <data name="本场已录制 {0}，结束后将停止收听并开始整理纪要。" xml:space="preserve">
+    <value>本場已錄製 {0}，結束後將停止收聽並開始整理紀要。</value>
+  </data>
+  <data name="检测到 {0} 个未完成的本地录音，已修复并保留至恢复目录" xml:space="preserve">
+    <value>偵測到 {0} 個未完成的本機錄音，已修復並保留至恢復目錄</value>
+  </data>
+  <data name="结束本场会议？" xml:space="preserve">
+    <value>結束本場會議？</value>
+  </data>
+  <data name="试听中…现在播放一段外语视频" xml:space="preserve">
+    <value>試聽中…現在播放一段外語影片</value>
+  </data>
+  <data name="试听失败，请检查音频输出设备后重试" xml:space="preserve">
+    <value>試聽失敗，請檢查音訊輸出裝置後重試</value>
+  </data>
+  <data name="请输入模型名称" xml:space="preserve">
+    <value>請輸入模型名稱</value>
+  </data>
+  <data name="默认关闭，只显示原文。开会时也可以在左侧栏底部或托盘菜单里随时打开。" xml:space="preserve">
+    <value>預設關閉，只顯示原文。開會時也可以在左側欄底部或工作列圖示選單中隨時開啟。</value>
+  </data>
+  <data name="（暂未连上翻译服务，已显示原文）" xml:space="preserve">
+    <value>（暫未連上翻譯服務，已顯示原文）</value>
+  </data>
+  <data name="（正在翻译…）" xml:space="preserve">
+    <value>（正在翻譯…）</value>
+  </data>
 </root>

@@ -1,7 +1,9 @@
 using Flora.Localization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 
@@ -49,10 +51,30 @@ public sealed class Dialog : Window
         return d.choice;
     }
 
+    private const uint WDA_NONE = 0x0;
+    private const uint WDA_MONITOR = 0x1;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
+
+    [DllImport("user32.dll")] private static extern bool GetWindowDisplayAffinity(IntPtr hWnd, out uint affinity);
+    [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+
+    internal static void InheritCaptureAffinity(Window dialog, Window? owner)
+    {
+        if (owner == null) return;
+        var ownerHwnd = new WindowInteropHelper(owner).Handle;
+        var dialogHwnd = new WindowInteropHelper(dialog).Handle;
+        if (ownerHwnd == IntPtr.Zero || dialogHwnd == IntPtr.Zero) return;
+        if (!GetWindowDisplayAffinity(ownerHwnd, out var affinity) || affinity == WDA_NONE) return;
+        if (!SetWindowDisplayAffinity(dialogHwnd, affinity) && affinity == WDA_EXCLUDEFROMCAPTURE)
+            SetWindowDisplayAffinity(dialogHwnd, WDA_MONITOR);
+    }
+
     private static void ShowOver(Dialog dialog, Window? owner)
     {
         dialog.Owner = owner is { IsVisible: true, WindowState: not WindowState.Minimized } ? owner : null;
         if (dialog.Owner == null) dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (owner != null)
+            dialog.SourceInitialized += (_, _) => InheritCaptureAffinity(dialog, owner);
         dialog.ShowDialog();
     }
 

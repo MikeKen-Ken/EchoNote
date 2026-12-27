@@ -137,15 +137,99 @@ public sealed partial class AppModel
         catch { return [System.Globalization.CultureInfo.CurrentUICulture.Name]; }
     }
 
+    internal int RecoveredRecordingCount { get; private set; }
+
+    /// Repairs unfinalized RIFF/data sizes on orphaned PCM16 WAV recordings (>44 bytes) and moves them
+    /// safely into a recovery folder instead of deleting user audio on startup.
+    internal static int RecoverOrphanRecordings(string recordingsDir, string? recoveryDir = null)
+    {
+        if (string.IsNullOrWhiteSpace(recordingsDir) || !Directory.Exists(recordingsDir)) return 0;
+        var targetDir = recoveryDir ?? Path.Combine(recordingsDir, "recovered");
+        var recovered = 0;
+        Span<byte> header = stackalloc byte[44];
+        Span<byte> sizeBuf = stackalloc byte[4];
+        foreach (var wavPath in Directory.EnumerateFiles(recordingsDir, "*.wav", SearchOption.TopDirectoryOnly))
+        {
+            try
+            {
+                using (var stream = new FileStream(wavPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    if (stream.Length <= 44) continue;
+                    header.Clear();
+                    if (stream.Read(header) < 44) continue;
+                    if (!header[0..4].SequenceEqual("RIFF"u8) ||
+                        !header[8..12].SequenceEqual("WAVE"u8) ||
+                        !header[12..16].SequenceEqual("fmt "u8) ||
+                        !header[36..40].SequenceEqual("data"u8))
+                        continue;
+
+                    var riffSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[4..8]);
+                    var dataSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[40..44]);
+                    var expectedData = (uint)Math.Min(uint.MaxValue, (stream.Length - 44) & ~1L);
+                    var expectedRiff = expectedData >= uint.MaxValue - 36 ? uint.MaxValue : 36 + expectedData;
+                    if (dataSize == 0 || riffSize == 36 || dataSize != expectedData || riffSize != expectedRiff)
+                    {
+                        stream.Seek(4, SeekOrigin.Begin);
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sizeBuf, expectedRiff);
+                        stream.Write(sizeBuf);
+
+                        stream.Seek(40, SeekOrigin.Begin);
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sizeBuf, expectedData);
+                        stream.Write(sizeBuf);
+                        stream.Flush(flushToDisk: true);
+                    }
+                }
+
+                Directory.CreateDirectory(targetDir);
+                var fileName = Path.GetFileName(wavPath);
+                var destPath = Path.Combine(targetDir, fileName);
+                if (File.Exists(destPath))
+                {
+                    var stem = Path.GetFileNameWithoutExtension(fileName);
+                    var ext = Path.GetExtension(fileName);
+                    var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+                    var n = 1;
+                    do
+                    {
+                        destPath = Path.Combine(targetDir, $"{stem}-{stamp}-{n++}{ext}");
+                    } while (File.Exists(destPath));
+                }
+                File.Move(wavPath, destPath);
+                recovered++;
+            }
+            catch (IOException)
+            {
+                // Still open/locked by another running process or active session: leave untouched.
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (Exception ex)
+            {
+                Log.Debug($"recordings: recovery skipped ({ex.GetType().Name})");
+            }
+        }
+        return recovered;
+    }
+
     public AppModel(bool preview = false, bool separateProfile = false)
     {
         L.SetLanguage(Settings.UiLanguage);
         ReadingScale.Instance.Factor = Settings.ReadingScale;
         Routing = new MicRouting(Settings);
         // --data can run alongside the regular app. Its shared recording folder may still be in use.
+        // Never destroy orphaned recordings: repair RIFF/data headers and preserve them in a recovery folder.
         if (!preview && !separateProfile)
         {
-            try { if (System.IO.Directory.Exists(Paths.Recordings)) System.IO.Directory.Delete(Paths.Recordings, true); } catch { }
+            _ = Task.Run(() =>
+            {
+                var count = RecoverOrphanRecordings(Paths.Recordings);
+                if (count > 0)
+                {
+                    RecoveredRecordingCount = count;
+                    Log.Debug($"recordings: recovered {count} orphaned WAV file(s)");
+                    ui.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+                        Toast?.Invoke(L.F("检测到 {0} 个未完成的本地录音，已修复并保留至恢复目录", count)));
+                }
+            });
         }
         Ai.Provider = Settings.ActiveProvider;
         Ai.Settings = () => Settings;

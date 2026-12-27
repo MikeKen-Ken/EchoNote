@@ -47,6 +47,7 @@ public sealed class ScreenSnipWindow : Window
         Top = topDip;
         Width = widthDip;
         Height = heightDip;
+        if (Application.Current is App) App.Model?.FollowCaptureSetting(this);
 
         var root = new Grid();
         root.Children.Add(new Image { Source = capture, Stretch = Stretch.Fill });

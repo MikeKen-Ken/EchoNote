@@ -20,6 +20,7 @@ public sealed class ScratchpadWindow : Window
         MinWidth = 420;
         MinHeight = 330;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (Application.Current is App) App.Model?.FollowCaptureSetting(this);
         editorView = new ScratchpadEditor(session, text =>
         {
             committedOrDiscarded = true;

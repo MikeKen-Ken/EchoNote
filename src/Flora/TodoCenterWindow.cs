@@ -54,6 +54,7 @@ public sealed class TodoCenterWindow : Window
     {
         this.model = model;
         this.onJumpSession = onJumpSession;
+        model.FollowCaptureSetting(this);
 
         Title = L.T("待办中心");
         Width = 820;

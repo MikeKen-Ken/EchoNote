@@ -67,6 +67,7 @@ public sealed class AskMeetingWindow : Window
     {
         this.model = model;
         this.sessionId = sessionId;
+        model.FollowCaptureSetting(this);
 
         var session = model.Store.Snapshot(sessionId);
         groupId = session != null ? model.Store.GroupOf(sessionId) : null;

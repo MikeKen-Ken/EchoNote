@@ -49,6 +49,7 @@ public partial class WeChatWindow : Window
     private WeChatWindow()
     {
         InitializeComponent();
+        if (Application.Current is App && App.Model is { } appModel) appModel.FollowCaptureSetting(this);
         PreviewKeyDown += Window_PreviewKeyDown;
         Icon = Icons.Mark(64, false);
         L.Changed += LanguageChanged;

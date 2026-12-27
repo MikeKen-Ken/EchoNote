@@ -16,7 +16,8 @@
                 </Grid.RowDefinitions>
                 <DockPanel Grid.Row="0" Margin="0,0,0,4">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-                        <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="3" Padding="6,1" Margin="0,0,8,0" Visibility="Collapsed" VerticalAlignment="Center">
+                        <Border x:Name="Shared" Background="{DynamicResource NightPill}" CornerRadius="9" Padding="7,1" Margin="0,0,8,0" Visibility="Collapsed" VerticalAlignment="Center"
+                                MouseLeftButtonUp="Shared_Click">
                             <TextBlock x:Name="SharedText" Text="{local:Loc Key='对方看不到'}" Foreground="{DynamicResource NightText}" FontSize="11"/>
                         </Border>
                         <Button x:Name="MicBtn" Style="{StaticResource NightIconBtn}" Click="Mic_Click" Margin="0,0,2,0" VerticalAlignment="Center">
