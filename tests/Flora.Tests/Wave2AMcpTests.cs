@@ -74,12 +74,22 @@ public sealed class Wave2AMcpTests : IDisposable
         var listRaw = mcp.Respond("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
         using var doc = JsonDocument.Parse(listRaw!);
         var tools = doc.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(5, tools.Length);
+        Assert.Equal(8, tools.Length);
 
         var names = tools.Select(t => t.GetProperty("name").GetString()).ToArray();
         Assert.Equal(
-            new[] { "list_meetings", "search_meetings", "get_meeting_notes", "get_transcript_window", "get_project_memory" },
+            new[]
+            {
+                "list_meetings", "search_meetings", "get_meeting_notes", "get_transcript_window",
+                "get_project_memory", "get_action_items", "get_decision_diff", "get_dev_spec"
+            },
             names);
+
+        var promptsRaw = mcp.Respond("""{"jsonrpc":"2.0","id":3,"method":"prompts/list"}""");
+        using var promptsDoc = JsonDocument.Parse(promptsRaw!);
+        var promptNames = promptsDoc.RootElement.GetProperty("result").GetProperty("prompts")
+            .EnumerateArray().Select(p => p.GetProperty("name").GetString()).ToArray();
+        Assert.Equal(new[] { "meeting_to_prd", "verify_pr_against_meeting", "extract_action_checklist" }, promptNames);
 
         foreach (var tool in tools)
         {
