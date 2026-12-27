@@ -1140,27 +1140,29 @@ public sealed partial class AndroidAppModel
         Ui(() => StateChanged?.Invoke());
     }
 
-    /// Deletes orphaned temporary recording/import files left by a prior crash when no recording or background task is active.
+    /// Safely recovers orphaned crash recordings and deletes leftover temporary import WAV files when idle.
     public void CleanupOrphanedRecordings()
     {
         if (IsListening || IsBackgroundServiceBusy() || Meeting?.IsRedoing == true) return;
         try
         {
-            if (Directory.Exists(Paths.Recordings))
-            {
-                foreach (var wav in Directory.EnumerateFiles(Paths.Recordings, "*.wav"))
-                {
-                    try { File.Delete(wav); }
-                    catch { }
-                }
-            }
+            var result = Pcm16WavWriter.RecoverOrphanRecordings(Paths.Recordings, Store, keepAudio: true);
+            if (result.RecoveredSessions > 0 || result.RepairedFiles > 0)
+                Log.Debug($"app: recovered {result.RecoveredSessions} session(s), repaired {result.RepairedFiles} orphaned wav file(s)");
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"app: recordings recovery failed {e.GetType().Name}");
+        }
+        try
+        {
             var cacheDir = global::Android.App.Application.Context.CacheDir?.AbsolutePath;
             if (!string.IsNullOrEmpty(cacheDir) && Directory.Exists(cacheDir))
             {
                 foreach (var wav in Directory.EnumerateFiles(cacheDir, "flora-import-*.wav"))
                 {
                     try { File.Delete(wav); }
-                    catch { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
         }

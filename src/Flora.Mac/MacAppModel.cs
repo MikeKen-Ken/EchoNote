@@ -783,66 +783,17 @@ public sealed class MacAppModel
         return removed;
     }
 
-    /// Repairs truncated RIFF/data headers on leftover crash WAV files without deleting recordings.
-    internal static int RecoverOrphanedRecordings(string? recordingsDir = null)
+    /// Repairs truncated RIFF/data headers on leftover crash WAV files and archives recovered sessions safely.
+    internal OrphanRecoveryResult RecoverOrphanedRecordings(string? recordingsDir = null)
     {
-        var dir = recordingsDir ?? Paths.Recordings;
-        if (!Directory.Exists(dir)) return 0;
-        var repaired = 0;
-        Span<byte> header = stackalloc byte[44];
-        Span<byte> size = stackalloc byte[4];
-        foreach (var path in Directory.EnumerateFiles(dir, "*.wav"))
-        {
-            try
-            {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                if (fs.Length < 44) continue;
-                fs.ReadExactly(header);
-                if (!header[0..4].SequenceEqual("RIFF"u8)
-                    || !header[8..12].SequenceEqual("WAVE"u8)
-                    || !header[36..40].SequenceEqual("data"u8))
-                {
-                    continue;
-                }
-
-                var changed = false;
-                var dataLen = fs.Length - 44;
-                if ((dataLen & 1) != 0)
-                {
-                    // Trim a partial 16-bit PCM sample left by an abrupt crash.
-                    fs.SetLength(fs.Length - 1);
-                    dataLen--;
-                    changed = true;
-                }
-
-                var expectedData = (uint)Math.Min(uint.MaxValue, dataLen);
-                var expectedRiff = (uint)Math.Min(uint.MaxValue, 36 + dataLen);
-                var currentRiff = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[4..8]);
-                var currentData = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[40..44]);
-                if (currentRiff != expectedRiff || currentData != expectedData)
-                {
-                    fs.Seek(4, SeekOrigin.Begin);
-                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(size, expectedRiff);
-                    fs.Write(size);
-                    fs.Seek(40, SeekOrigin.Begin);
-                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(size, expectedData);
-                    fs.Write(size);
-                    changed = true;
-                }
-
-                if (changed)
-                {
-                    fs.Flush(flushToDisk: true);
-                    repaired++;
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
-            {
-                // Skip files currently locked by another process or unreadable.
-            }
-        }
-        if (repaired > 0) Log.Debug($"recordings: repaired {repaired} orphaned wav header(s)");
-        return repaired;
+        var result = Pcm16WavWriter.RecoverOrphanRecordings(
+            recordingsDir ?? Paths.Recordings,
+            Store,
+            (id, paths) => MacAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths),
+            Settings.KeepAudio);
+        if (result.RecoveredSessions > 0 || result.RepairedFiles > 0)
+            Log.Debug($"recordings: recovered {result.RecoveredSessions} session(s), repaired {result.RepairedFiles} orphaned wav file(s)");
+        return result;
     }
 
     private void SaveSettingsNowCore()

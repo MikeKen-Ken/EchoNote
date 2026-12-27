@@ -175,16 +175,27 @@ public sealed class Wave1WinUxTests
     {
         var modelCs = Read("AppModel.cs");
         Assert.DoesNotContain("Directory.Delete(Paths.Recordings", modelCs);
-        Assert.Contains("RecoverOrphanRecordings(Paths.Recordings)", modelCs);
-        Assert.Contains("stream.Flush(flushToDisk: true);", modelCs);
-        Assert.Contains("File.Move(wavPath, destPath);", modelCs);
+        Assert.DoesNotContain("File.Move(wavPath, destPath);", modelCs);
+        Assert.Contains("RecoverOrphanRecordings()", modelCs);
+        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", modelCs);
+        Assert.Contains("WindowsAudioArchive.CompressToLocalArchive", modelCs);
+        Assert.Contains("Settings.KeepAudio", modelCs);
+        Assert.Contains("RecoveredRecordingCount = count;", modelCs);
 
-        // Create a real unfinalized PCM16 WAV (header RIFF=36, data=0) and verify recovery produces a valid readable WAV.
-        var dir = Path.Combine(Path.GetTempPath(), $"flora-wav-recover-{Guid.NewGuid():N}");
+        // Create a real unfinalized PCM16 WAV (header RIFF=36, data=0) and verify Pcm16WavWriter.RecoverOrphanRecordings
+        // repairs the header, archives into the session folder, and marks HasAudio = true.
+        var rootDir = Path.Combine(Path.GetTempPath(), $"flora-wav-recover-{Guid.NewGuid():N}");
         try
         {
-            Directory.CreateDirectory(dir);
-            var wavPath = Path.Combine(dir, "crash.wav");
+            var storeDir = Path.Combine(rootDir, "store");
+            var recDir = Path.Combine(rootDir, "recordings");
+            Directory.CreateDirectory(recDir);
+            var store = new SessionStore(storeDir);
+            var session = store.Begin();
+            store.Mutate(session.Id, x => x.Lines.Add(new TranscriptLine { Id = "l1", T = 1, Src = "崩溃恢复测试" }));
+            store.End();
+
+            var wavPath = Path.Combine(recDir, $"{session.Id}.wav");
             var pcmBytes = new byte[1600]; // 800 samples at 16kHz PCM16
             using (var writer = new Pcm16WavWriter(wavPath, 16000))
             {
@@ -202,38 +213,43 @@ public sealed class Wave1WinUxTests
                 fs.Seek(40, SeekOrigin.Begin);
                 BinaryPrimitives.WriteUInt32LittleEndian(buf, 0);
                 fs.Write(buf);
-                // Sanity-check corrupted file length > 44.
                 Assert.True(fs.Length == 44 + pcmBytes.Length);
             }
 
-            // Mirror AppModel.RecoverOrphanRecordings header patch rule.
-            using (var stream = new FileStream(wavPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            {
-                Span<byte> header = stackalloc byte[44];
-                Assert.Equal(44, stream.Read(header));
-                var expectedData = (uint)Math.Min(uint.MaxValue, (stream.Length - 44) & ~1L);
-                var expectedRiff = 36 + expectedData;
-                Span<byte> sizeBuf = stackalloc byte[4];
-                stream.Seek(4, SeekOrigin.Begin);
-                BinaryPrimitives.WriteUInt32LittleEndian(sizeBuf, expectedRiff);
-                stream.Write(sizeBuf);
-                stream.Seek(40, SeekOrigin.Begin);
-                BinaryPrimitives.WriteUInt32LittleEndian(sizeBuf, expectedData);
-                stream.Write(sizeBuf);
-                stream.Flush(true);
-            }
+            var archivedCalled = false;
+            var result = Pcm16WavWriter.RecoverOrphanRecordings(
+                recDir,
+                store,
+                (id, paths) =>
+                {
+                    archivedCalled = true;
+                    var dest = Path.Combine(store.SessionFolder(id), "audio.wav");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    return AudioArchive.MixWavsToMonoPcm16(paths, dest) ? dest : null;
+                },
+                keepAudio: true);
 
-            using (var check = new FileStream(wavPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.True(archivedCalled);
+            Assert.Equal(1, result.RecoveredSessions);
+            Assert.Equal(1, result.RepairedFiles);
+            Assert.True(store.Get(session.Id)!.HasAudio);
+            Assert.False(File.Exists(wavPath));
+
+            var recoveredWav = Path.Combine(store.SessionFolder(session.Id), "audio.wav");
+            Assert.True(File.Exists(recoveredWav));
+            using (var check = new FileStream(recoveredWav, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 Span<byte> header = stackalloc byte[44];
                 check.ReadExactly(header);
                 Assert.Equal((uint)(36 + pcmBytes.Length), BinaryPrimitives.ReadUInt32LittleEndian(header[4..8]));
                 Assert.Equal((uint)pcmBytes.Length, BinaryPrimitives.ReadUInt32LittleEndian(header[40..44]));
             }
+            using var reader = new RecordingReader(recoveredWav);
+            Assert.Equal(0.05, reader.Seconds, 3);
         }
         finally
         {
-            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true);
         }
     }
 

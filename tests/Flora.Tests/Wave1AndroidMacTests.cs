@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Xml.Linq;
+using Flora.Audio;
 
 namespace Flora.Tests;
 
@@ -112,10 +114,68 @@ public sealed class Wave1AndroidMacTests
     {
         var model = ReadRepoFile("src", "Flora.Mac", "MacAppModel.cs");
         Assert.DoesNotContain("Directory.Delete(Paths.Recordings, true)", model);
+        Assert.DoesNotContain("fs.SetLength(fs.Length - 1);", model);
         Assert.Contains("RecoverOrphanedRecordings", model);
+        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(", model);
+        Assert.Contains("MacAudioArchive.CompressToLocalArchive", model);
+        Assert.Contains("Settings.KeepAudio", model);
         Assert.Contains("SaveSettingsDebounced", model);
         Assert.Contains("settingsIoGate", model);
         Assert.Contains("FlushPendingSettingsSave", model);
+    }
+
+    [Fact]
+    public void Android_CleanupOrphanedRecordings_DelegatesToCoreRecovery_AndRuntimeRecoveryPreservesAudio()
+    {
+        var model = ReadRepoFile("src", "Flora.Android", "Core", "AndroidAppModel.cs");
+        var cleanupIdx = model.IndexOf("public void CleanupOrphanedRecordings()", StringComparison.Ordinal);
+        Assert.True(cleanupIdx > 0);
+        var cleanupBlock = model.Substring(cleanupIdx, Math.Min(1200, model.Length - cleanupIdx));
+        Assert.Contains("Pcm16WavWriter.RecoverOrphanRecordings(Paths.Recordings, Store, keepAudio: true)", cleanupBlock);
+        Assert.DoesNotContain("Directory.EnumerateFiles(Paths.Recordings", cleanupBlock);
+        Assert.Contains("flora-import-*.wav", cleanupBlock);
+
+        var rootDir = Path.Combine(Path.GetTempPath(), $"flora-android-recover-{Guid.NewGuid():N}");
+        try
+        {
+            var storeDir = Path.Combine(rootDir, "store");
+            var recDir = Path.Combine(rootDir, "recordings");
+            Directory.CreateDirectory(recDir);
+            var store = new SessionStore(storeDir);
+            var session = store.Begin();
+            store.Mutate(session.Id, x => x.Lines.Add(new TranscriptLine { Id = "a1", T = 1, Src = "移动端崩溃录音" }));
+            store.End();
+
+            var orphanWav = Path.Combine(recDir, $"{session.Id}.wav");
+            using (var w = new Pcm16WavWriter(orphanWav, 16000))
+                w.Write(Enumerable.Repeat(0.2f, 8_000).ToArray()); // 0.5s
+            using (var fs = new FileStream(orphanWav, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Span<byte> zero = stackalloc byte[4];
+                fs.Seek(4, SeekOrigin.Begin);
+                BinaryPrimitives.WriteUInt32LittleEndian(zero, 36);
+                fs.Write(zero);
+                fs.Seek(40, SeekOrigin.Begin);
+                fs.Write(new byte[4]);
+                fs.Seek(0, SeekOrigin.End);
+                fs.WriteByte(0x5A); // odd trailing byte
+            }
+
+            var result = Pcm16WavWriter.RecoverOrphanRecordings(recDir, store, keepAudio: true);
+            Assert.Equal(1, result.RecoveredSessions);
+            Assert.Equal(1, result.RepairedFiles);
+            Assert.True(store.Get(session.Id)!.HasAudio);
+            Assert.False(File.Exists(orphanWav));
+
+            var targetAudio = Path.Combine(store.SessionFolder(session.Id), "audio.wav");
+            Assert.True(File.Exists(targetAudio));
+            using var reader = new RecordingReader(targetAudio);
+            Assert.Equal(0.5, reader.Seconds, 3);
+        }
+        finally
+        {
+            if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true);
+        }
     }
 
     [Fact]
