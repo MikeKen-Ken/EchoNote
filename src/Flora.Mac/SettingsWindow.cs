@@ -299,7 +299,7 @@ public sealed partial class SettingsWindow : Window
         var s = model.Settings;
         translateOn = Switch(L.T("翻译字幕"), s.TranslationOn, on => model.SetTranslation(on));
         var translate = Panel(Overline(L.T("翻译")), translateOn,
-            Helper(L.T("默认关闭，只显示原文。开会时也可以在实时面板右上角或菜单栏菜单里随时打开。")),
+            Helper(L.T("默认关闭，只显示原文。开会时也可以在会议记录左下角或菜单栏菜单里随时打开。")),
             Row(L.T("译成"), Combo([("auto", L.T("自动")), .. Languages.Target.Select(l => (l.Code, l.Name))], s.Target, tag => { s.Target = tag; Save(); }), 10),
             Helper(L.T("自动：外语译成你的系统语言；对方说你的语言时，译成你的第二语言。")),
             Row(L.T("翻译源"), Combo([(MachineTranslators.Auto, L.T("自动（推荐）")), (MachineTranslators.Ai, L.T("AI 大模型")), .. MachineTranslators.All.Select(e => (e.Id, L.T(e.Name)))],

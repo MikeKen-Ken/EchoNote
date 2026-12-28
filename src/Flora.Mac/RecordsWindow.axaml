@@ -269,8 +269,13 @@
                         <Button Classes="ghost" Content="{local:Loc 打开录音文件}" Padding="6,3" Margin="0,0,8,0" Click="OpenRecording_Click"/>
                         <Button Classes="ghost" Content="{local:Loc 在文件夹中显示}" Padding="6,3" Click="RevealRecording_Click"/>
                     </WrapPanel>
-                    <TextBlock x:Name="AudioFileMissing" IsVisible="False" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"
-                               Text="{local:Loc 本场会议未保留本地录音，可在「设置 › 会议」开启录音回听}"/>
+                    <WrapPanel x:Name="AudioFileMissing" IsVisible="False" Margin="0,0,0,10" Orientation="Horizontal">
+                        <TextBlock x:Name="AudioFileMissingText" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Text="{local:Loc 本场会议未保留本地录音，可在「设置 › 会议」开启录音回听}"/>
+                        <Button x:Name="EnableKeepAudioBtn" Content="{local:Loc 一键开启录音回听}" Classes="ghost"
+                                FontSize="12" Foreground="{DynamicResource Primary}" Padding="8,2" Margin="6,0,0,0" VerticalAlignment="Center"
+                                Click="EnableKeepAudio_Click"/>
+                    </WrapPanel>
                     <Grid x:Name="HeaderToolbar" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*" Margin="0,0,0,12" SizeChanged="HeaderToolbar_SizeChanged">
                         <Border Background="{DynamicResource SurfaceAlt}" CornerRadius="8" Padding="2" HorizontalAlignment="Left" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">

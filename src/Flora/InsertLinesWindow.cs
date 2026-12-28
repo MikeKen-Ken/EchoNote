@@ -24,6 +24,8 @@ public sealed class InsertLinesWindow : Window
     {
         var w = new InsertLinesWindow(session, defaultDisplay) { Owner = owner?.IsVisible == true ? owner : null };
         if (w.Owner == null) w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if ((Application.Current is not App || App.Model == null) && owner != null)
+            w.SourceInitialized += (_, _) => Dialog.InheritCaptureAffinity(w, owner);
         w.ShowDialog();
         return w.parsedResult;
     }
@@ -39,6 +41,7 @@ public sealed class InsertLinesWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         UiText.Set(this, "Title", () => L.T("补录逐字稿内容"));
+        if (Application.Current is App) App.Model?.FollowCaptureSetting(this);
 
         fallbackSeconds = session.Lines.Count > 0
             ? Math.Round((session.Lines[^1].End ?? session.Lines[^1].T) + 1.0, 0)

@@ -17,7 +17,7 @@ namespace Flora.App.Platform;
 
 /// Draggable, non-focus-stealing translucent bilingual subtitle overlay shown over other apps
 /// (YouTube, Zoom, Tencent Meeting, Feishu) when enabled by the user and SYSTEM_ALERT_WINDOW is granted.
-public sealed class FloatingSubtitleOverlay
+public sealed partial class FloatingSubtitleOverlay
 {
     private const string PrefsName = "flora_floating_overlay";
     private const string PrefKeyX = "overlay_x";
@@ -585,7 +585,7 @@ public sealed class FloatingSubtitleOverlay
     {
         if (windowManager == null || overlayView != null) return;
         View? createdShell = null;
-        var addedToWindow = false;
+        addedToWindow = false;
         try
         {
             var safe = GetSafeDisplayBounds();
@@ -799,15 +799,13 @@ public sealed class FloatingSubtitleOverlay
             var initX = Math.Clamp(savedX ?? 0, -maxX, maxX);
             var initY = minY + Math.Clamp((savedY ?? Math.Max(minY, Dp(76))) - minY, 0, maxY);
 
-            var overlayType = Build.VERSION.SdkInt >= BuildVersionCodes.O
-                ? WindowManagerTypes.ApplicationOverlay
-                : WindowManagerTypes.Phone;
+            var overlayType = Build.VERSION.SdkInt >= BuildVersionCodes.O ? WindowManagerTypes.ApplicationOverlay : WindowManagerTypes.Phone;
 
             layoutParams = new WindowManagerLayoutParams(
                 widthPx,
                 ViewGroup.LayoutParams.WrapContent,
                 overlayType,
-                WindowManagerFlags.NotFocusable | WindowManagerFlags.LayoutInScreen,
+                BuildWindowLayoutFlags(),
                 Format.Translucent)
             {
                 Gravity = GravityFlags.Top | GravityFlags.CenterHorizontal,
@@ -821,6 +819,7 @@ public sealed class FloatingSubtitleOverlay
             windowManager.AddView(shell, layoutParams);
             addedToWindow = true;
             overlayView = shell;
+            AttachScreenSecurity();
 
             layoutChangeListener = new OverlayLayoutChangeListener(this);
             shell.AddOnLayoutChangeListener(layoutChangeListener);
@@ -868,6 +867,7 @@ public sealed class FloatingSubtitleOverlay
 
     private void ClearOverlayViewRefs()
     {
+        ResetScreenSecurity();
         overlayView = null;
         topHighlight = null;
         accentStrip = null;
@@ -913,6 +913,7 @@ public sealed class FloatingSubtitleOverlay
         }
         if (overlayView == null) return;
         var viewToRemove = overlayView;
+        ResetScreenSecurity();
         overlayView = null;
         if (layoutChangeListener != null)
         {
@@ -922,10 +923,7 @@ public sealed class FloatingSubtitleOverlay
         }
         try { viewToRemove.SetOnTouchListener(null); } catch { }
         try { windowManager?.RemoveViewImmediate(viewToRemove); }
-        catch
-        {
-            try { windowManager?.RemoveView(viewToRemove); } catch { }
-        }
+        catch { try { windowManager?.RemoveView(viewToRemove); } catch { } }
         ClearOverlayViewRefs();
         VisibilityChanged?.Invoke();
     }

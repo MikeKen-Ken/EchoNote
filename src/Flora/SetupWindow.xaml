@@ -137,22 +137,29 @@
                     </StackPanel>
                 </ScrollViewer>
                 <!-- 4 -->
-                <StackPanel x:Name="Page3" Visibility="Collapsed">
-                    <TextBlock Text="{local:Loc Key='第 4 步 · 同声传译（可跳过）'}" Style="{StaticResource Overline}"/>
-                    <TextBlock Text="{local:Loc Key='让对方听懂你说的话'}" FontSize="22" FontWeight="SemiBold"/>
-                    <TextBlock Style="{StaticResource Helper}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap"
-                               Text="{local:Loc Key='按住右 Ctrl 说话，松开后自动译成对方的语言，通过虚拟麦克风播报进会议。打开后拾声会把系统麦克风切到虚拟麦克风，会议软件的麦克风用「默认」即可。'}"/>
-                    <Border Style="{StaticResource Panel}" Background="{DynamicResource Ground}" BorderThickness="0" Margin="0,22,0,0">
-                        <StackPanel>
-                            <DockPanel>
-                                <Button x:Name="CableBtn" DockPanel.Dock="Right" Content="{local:Loc Key='一键安装'}" Style="{StaticResource PrimaryBtn}" Click="Cable_Click"/>
-                                <TextBlock x:Name="CableText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                            </DockPanel>
-                            <TextBlock x:Name="CableHelp" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                            <CheckBox x:Name="SpeakOn" Content="{local:Loc Key='打开同声传译'}" Style="{StaticResource SwitchRow}" Margin="0,12,0,0" Checked="Speak_Changed" Unchecked="Speak_Changed"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                <ScrollViewer x:Name="Page3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,0,6,0">
+                        <TextBlock Text="{local:Loc Key='第 4 步 · 同声传译（可跳过）'}" Style="{StaticResource Overline}"/>
+                        <TextBlock Text="{local:Loc Key='让对方听懂你说的话'}" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource Helper}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap"
+                                   Text="{local:Loc Key='按住右 Ctrl 说话，松开后自动译成对方的语言，通过虚拟麦克风播报进会议。打开后拾声会把系统麦克风切到虚拟麦克风，会议软件的麦克风用「默认」即可。'}"/>
+                        <Border Style="{StaticResource Panel}" Background="{DynamicResource Ground}" BorderThickness="0" Margin="0,22,0,0">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="CableBtn" DockPanel.Dock="Right" Content="{local:Loc Key='一键安装'}" Style="{StaticResource PrimaryBtn}" Click="Cable_Click"/>
+                                    <TextBlock x:Name="CableText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <TextBlock x:Name="CableHelp" Style="{StaticResource Helper}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <CheckBox x:Name="SpeakOn" Content="{local:Loc Key='打开同声传译'}" Style="{StaticResource SwitchRow}" Margin="0,12,0,0" Checked="Speak_Changed" Unchecked="Speak_Changed"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}" Background="{DynamicResource Ground}" BorderThickness="0" Margin="0,12,0,0">
+                            <CheckBox x:Name="SetupKeepAudioCheck" Style="{StaticResource SwitchRow}"
+                                      Content="{local:Loc Key='保存会议本机压缩录音（默认关闭，开启后支持逐字稿点句回听，仅存本机不同步云端）'}"
+                                      Checked="KeepAudio_Changed" Unchecked="KeepAudio_Changed"/>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </DockPanel>
     </Grid>

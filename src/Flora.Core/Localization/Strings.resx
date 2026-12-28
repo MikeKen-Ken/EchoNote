@@ -8082,4 +8082,10 @@
   <data name="配对码或解锁码不正确，请检查后重试" xml:space="preserve">
     <value>配对码或解锁码不正确，请检查后重试</value>
   </data>
+  <data name="保存会议本机压缩录音（默认关闭，开启后支持逐字稿点句回听，仅存本机不同步云端）" xml:space="preserve">
+    <value>保存会议本机压缩录音（默认关闭，开启后支持逐字稿点句回听，仅存本机不同步云端）</value>
+  </data>
+  <data name="默认关闭，只显示原文。开会时也可以在会议记录左下角或菜单栏菜单里随时打开。" xml:space="preserve">
+    <value>默认关闭，只显示原文。开会时也可以在会议记录左下角或菜单栏菜单里随时打开。</value>
+  </data>
 </root>

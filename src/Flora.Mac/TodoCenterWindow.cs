@@ -96,6 +96,7 @@ public sealed class TodoCenterWindow : Window
         Content = root;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         if (model == null) return;
+        model.FollowCaptureSetting(this);
         model.Store.Changed += OnStoreChanged;
         Closed += (_, _) => model.Store.Changed -= OnStoreChanged;
         Rebuild();

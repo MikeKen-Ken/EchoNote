@@ -20,6 +20,8 @@ public sealed class TermFixWindow : Window
     public static (string Text, bool Everywhere)? Ask(Window owner, string heard, int count)
     {
         var w = new TermFixWindow(heard, count) { Owner = owner };
+        if ((Application.Current is not App || App.Model == null) && owner != null)
+            w.SourceInitialized += (_, _) => Dialog.InheritCaptureAffinity(w, owner);
         w.ShowDialog();
         return w.confirmed && w.right.Text.Trim().Length > 0 ? (w.right.Text.Trim(), w.everywhere.IsChecked == true) : null;
     }
@@ -35,6 +37,7 @@ public sealed class TermFixWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         Title = L.T("改正并加入词库");
+        if (Application.Current is App) App.Model?.FollowCaptureSetting(this);
 
         var ink = Theme.Ink;
         var muted = Theme.Grey;

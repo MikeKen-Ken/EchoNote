@@ -29,8 +29,15 @@ public partial class SetupWindow : Window
     private bool remoteKeyDirty;
     private bool remoteBusy;
     private bool asking;
-    private bool? savedTranslationOn;
-    private string? savedMachineTranslator;
+    private bool loadingMirror;
+    private bool loadingKeepAudio;
+    private bool isClosed;
+    private bool sandboxActive;
+    private CancellationTokenSource? sandboxCts;
+    private ListenEngine? sandboxListen;
+    private string lastSandboxTranslation = "";
+    private DateTime lastSandboxDraftTranslate = DateTime.MinValue;
+    private int sandboxTranslateSeq;
 
     public SetupWindow() : this(null!) { }
 
@@ -45,9 +52,14 @@ public partial class SetupWindow : Window
         Heading.Text = Brand.Name;
         Icon = Icons.Window();
         Logo.Source = Icons.Mark(80, true);
-        model.Subtitle += OnSubtitle;
         model.Ai.Changed += () => Dispatcher.UIThread.Post(RenderKey);
         FillPresets();
+        loadingMirror = true;
+        SetupChinaMirrorCheck.IsChecked = model.Settings.ChinaMirror;
+        loadingMirror = false;
+        loadingKeepAudio = true;
+        SetupKeepAudioCheck.IsChecked = model.Settings.KeepAudio;
+        loadingKeepAudio = false;
         // Back from System Settings with a permission switched on: show it.
         Activated += (_, _) =>
         {
@@ -56,8 +68,8 @@ public partial class SetupWindow : Window
         };
         Closed += (_, _) =>
         {
-            RestoreTryTranslation();
-            model.Subtitle -= OnSubtitle;
+            isClosed = true;
+            StopSandbox();
             L.Changed -= LanguageChanged;
             download?.Cancel();
         };
@@ -84,7 +96,7 @@ public partial class SetupWindow : Window
 
     private void Go(int to)
     {
-        if (page == 2 && to != 2) RestoreTryTranslation();
+        if (page == 2 && to != 2) StopSandbox();
         page = Math.Clamp(to, 0, pages.Length - 1);
         for (var i = 0; i < pages.Length; i++) pages[i].IsVisible = i == page;
         BackBtn.IsVisible = page != 0;
@@ -212,6 +224,7 @@ public partial class SetupWindow : Window
             if (localReady) UiText.Set(ModelText, TextBlock.TextProperty, () => L.T("✓ 模型已就绪"));
             else if (download == null) UiText.Set(ModelText, TextBlock.TextProperty, () => L.T("尚未下载"));
             ModelBtn.IsVisible = !localReady && download == null;
+            ModelCancelBtn.IsVisible = download != null;
         }
 
         TryBtn.IsEnabled = ready;
@@ -357,20 +370,9 @@ public partial class SetupWindow : Window
         SetupRemoteStatus.Text = "";
     }
 
-    private void SetupRemoteProtocol_Changed(object? sender, SelectionChangedEventArgs e)
-    {
-        if (!loadingRemoteUi) SyncSetupRemoteVisibility();
-    }
-
-    private void SetupRemoteModel_Changed(object? sender, SelectionChangedEventArgs e)
-    {
-        if (!loadingRemoteUi) SyncSetupRemoteVisibility();
-    }
-
-    private void SetupRemoteKey_Changed(object? sender, TextChangedEventArgs e)
-    {
-        if (!loadingRemoteUi) remoteKeyDirty = true;
-    }
+    private void SetupRemoteProtocol_Changed(object? sender, SelectionChangedEventArgs e) { if (!loadingRemoteUi) SyncSetupRemoteVisibility(); }
+    private void SetupRemoteModel_Changed(object? sender, SelectionChangedEventArgs e) { if (!loadingRemoteUi) SyncSetupRemoteVisibility(); }
+    private void SetupRemoteKey_Changed(object? sender, TextChangedEventArgs e) { if (!loadingRemoteUi) remoteKeyDirty = true; }
 
     private RemoteAsrSettings ReadSetupRemoteForm()
     {
@@ -489,7 +491,10 @@ public partial class SetupWindow : Window
             UiText.Set(ModelText, TextBlock.TextProperty, () => L.T("正在加载模型…"));
             await model.EnsureEngines();
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            if (download == cts) UiText.Set(ModelText, TextBlock.TextProperty, () => L.T("下载已取消"));
+        }
         catch (Exception e)
         {
             if (download == cts)
@@ -502,50 +507,128 @@ public partial class SetupWindow : Window
 
     private void Model_Click(object? sender, RoutedEventArgs e) => _ = Download();
 
-    // MARK: A try
+    private void ModelCancel_Click(object? sender, RoutedEventArgs e)
+    {
+        download?.Cancel();
+        UiText.Set(ModelText, TextBlock.TextProperty, () => L.T("下载已取消"));
+    }
+
+    private void ChinaMirror_Changed(object? sender, RoutedEventArgs e)
+    {
+        if (loadingMirror || model == null) return;
+        var prefer = SetupChinaMirrorCheck.IsChecked == true;
+        model.Settings.ChinaMirror = prefer;
+        model.Models.PreferChinaMirror = prefer;
+        model.SaveSettings();
+    }
+
+    // MARK: A try (pure sandbox: never opens RecordsWindow, writes SessionStore, or mutates TranslationOn)
+
+    private void UpdateTryButton()
+    {
+        UiText.Set(TryBtn, ContentProperty, () => sandboxActive ? L.T("停止收听") : L.T("开始收听"));
+        TryBtn.Classes.Set("primary", !sandboxActive);
+        TryBtn.Classes.Set("onair", sandboxActive);
+    }
+
+    private void StopSandbox()
+    {
+        sandboxActive = false;
+        sandboxTranslateSeq++;
+        var cts = sandboxCts;
+        sandboxCts = null;
+        try { cts?.Cancel(); } catch { }
+        var listen = sandboxListen;
+        sandboxListen = null;
+        if (listen != null)
+            _ = Task.Run(() => { try { listen.Stop(); } catch { } try { listen.Dispose(); } catch { } try { cts?.Dispose(); } catch { } });
+        else { try { cts?.Dispose(); } catch { } }
+        if (!isClosed) UpdateTryButton();
+    }
 
     private async void Try_Click(object? sender, RoutedEventArgs e)
     {
-        if (!model.IsListening)
+        if (sandboxActive) { StopSandbox(); return; }
+        if (model.IsListening) { UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("当前正在录制会议，请先结束当前会议再试听")); return; }
+        TryBtn.IsEnabled = false;
+        var ready = await model.EnsureEngines();
+        TryBtn.IsEnabled = model.ModelsReady;
+        if (isClosed || !ready || model.Recognizer == null) { UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("试听失败，请检查音频输出设备后重试")); return; }
+
+        sandboxCts = new CancellationTokenSource();
+        var token = sandboxCts.Token;
+        lastSandboxTranslation = "";
+        lastSandboxDraftTranslate = DateTime.MinValue;
+        var listen = new ListenEngine(model.Recognizer, model.Models);
+        listen.Partial += (text, lang) => { if (!isClosed && !token.IsCancellationRequested && !string.IsNullOrWhiteSpace(text)) OnSandboxText(text, lang, live: true, token); };
+        listen.Final += seg => { if (!isClosed && !token.IsCancellationRequested && !string.IsNullOrWhiteSpace(seg.Text)) OnSandboxText(seg.Text, seg.Lang, live: false, token); };
+        listen.Failed += _ => Dispatcher.UIThread.Post(() =>
         {
-            if (!model.Settings.TranslationOn)
-            {
-                savedTranslationOn = false;
-                savedMachineTranslator = model.Settings.MachineTranslator;
-                if (model.Settings.MachineTranslator == MachineTranslators.Ai)
-                    model.Settings.MachineTranslator = MachineTranslators.Auto;
-                model.SetTranslation(true);
-            }
-            await App.Instance.ToggleListening(showLive: false);
-        }
-        else
+            if (isClosed || !sandboxActive) return;
+            StopSandbox();
+            UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("试听失败，请检查音频输出设备后重试"));
+        });
+        try
         {
-            await App.Instance.ToggleListening(showLive: false);
-            RestoreTryTranslation();
+            sandboxListen = listen;
+            sandboxActive = true;
+            listen.Start(new SteadySource(new MacLoopbackSource()));
+            UpdateTryButton();
+            UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("试听中…现在播放一段外语视频"));
+            TrySrc.Text = "";
         }
-        UiText.Set(TryBtn, ContentProperty, () => model.IsListening ? L.T("停止收听") : L.T("开始收听"));
-        TryBtn.Classes.Set("primary", !model.IsListening);
-        TryBtn.Classes.Set("onair", model.IsListening);
-        if (model.IsListening) UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("收听中…现在播放一段视频"));
+        catch (Exception ex)
+        {
+            Log.Debug($"setup sandbox: failed ({ex.GetType().Name})");
+            StopSandbox();
+            UiText.Set(TryDst, TextBlock.TextProperty, () => L.T("试听失败，请检查音频输出设备后重试"));
+        }
         RenderPermissions();
     }
 
-    private void RestoreTryTranslation()
+    private void OnSandboxText(string sourceText, string detectedLang, bool live, CancellationToken token)
     {
-        if (savedTranslationOn is not { } origOn) return;
-        var origTranslator = savedMachineTranslator;
-        savedTranslationOn = null;
-        savedMachineTranslator = null;
-        if (origTranslator != null) model.Settings.MachineTranslator = origTranslator;
-        model.SetTranslation(origOn);
+        var myLang = Languages.MyLanguage(MacAppModel.SystemLanguages());
+        var target = model.Settings.Target != "auto" ? model.Settings.Target : myLang;
+        var srcLang = string.IsNullOrWhiteSpace(detectedLang) ? "auto" : detectedLang;
+        Dispatcher.UIThread.Post(() => { if (!isClosed && sandboxActive && !token.IsCancellationRequested) ShowTryText(sourceText, lastSandboxTranslation); });
+        if (string.Equals(srcLang, target, StringComparison.OrdinalIgnoreCase))
+        {
+            lastSandboxTranslation = sourceText;
+            Dispatcher.UIThread.Post(() => { if (!isClosed && sandboxActive && !token.IsCancellationRequested) ShowTryText(sourceText, sourceText); });
+            return;
+        }
+        if (live && DateTime.UtcNow - lastSandboxDraftTranslate < TimeSpan.FromMilliseconds(800)) return;
+        lastSandboxDraftTranslate = DateTime.UtcNow;
+        var seq = Interlocked.Increment(ref sandboxTranslateSeq);
+        _ = Task.Run(async () =>
+        {
+            string? translated = null;
+            foreach (var engine in MachineTranslators.All)
+            {
+                if (token.IsCancellationRequested) return;
+                if (engine.Code(srcLang, true) is not { } sl || engine.Code(target, false) is not { } tl) continue;
+                try { var res = (await engine.Run(sourceText, sl, tl, token)).Trim(); if (res.Length > 0) { translated = res; break; } }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch { }
+            }
+            if (token.IsCancellationRequested || seq != Volatile.Read(ref sandboxTranslateSeq)) return;
+            if (!string.IsNullOrEmpty(translated)) lastSandboxTranslation = translated;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (isClosed || !sandboxActive || token.IsCancellationRequested) return;
+                var displayDst = !string.IsNullOrEmpty(translated) ? translated : L.T("（暂未连上翻译服务，已显示原文）");
+                TryDst.Text = displayDst.Length > 80 ? "…" + displayDst[^80..] : displayDst;
+                TrySrc.Text = sourceText.Length > 120 ? "…" + sourceText[^120..] : sourceText;
+            });
+        }, token);
     }
 
-    private void OnSubtitle(MeetingController.Subtitle s)
+    private void ShowTryText(string src, string dst)
     {
-        if (s.Source.Length == 0) return;
-        UiText.Set(TryDst, TextBlock.TextProperty, () => s.Translation.Length > 0
-            ? (s.Translation.Length > 80 ? "…" + s.Translation[^80..] : s.Translation) : L.T("（译文稍后出现）"));
-        TrySrc.Text = s.Source.Length > 120 ? "…" + s.Source[^120..] : s.Source;
+        UiText.Set(TryDst, TextBlock.TextProperty, () => dst.Length > 0
+            ? (dst.Length > 80 ? "…" + dst[^80..] : dst) : L.T("（正在翻译…）"));
+        TrySrc.Text = src.Length > 120 ? "…" + src[^120..] : src;
     }
 
     // MARK: An AI service
@@ -562,12 +645,27 @@ public partial class SetupWindow : Window
         var current = model.Settings.ActiveProvider()?.Preset;
         var items = SetupPreset.Items.Cast<ComboBoxItem>().ToList();
         SetupPreset.SelectedItem = items.FirstOrDefault(i => (string?)i.Tag == current) ?? items.FirstOrDefault(i => (string?)i.Tag == ProviderPreset.DefaultPresetId) ?? items[0];
+        FillPresetEndpointFields();
+    }
+
+    private void FillPresetEndpointFields()
+    {
+        if (SetupBaseUrlBox == null || SetupModelBox == null) return;
+        var existing = model.Settings.Providers.FirstOrDefault(x => x.Preset == Chosen.Id);
+        SetupBaseUrlBox.Text = existing != null && !string.IsNullOrWhiteSpace(existing.BaseUrl) ? existing.BaseUrl : Chosen.BaseUrl;
+        SetupModelBox.ItemsSource = Chosen.SuggestedModels.ToList();
+        SetupModelBox.Text = existing != null && !string.IsNullOrWhiteSpace(existing.Model) ? existing.Model : Chosen.Models.FirstOrDefault() ?? "";
     }
 
     private void SetupPreset_Changed(object? sender, SelectionChangedEventArgs e)
     {
-        if (model != null) RenderKey();
+        if (model == null) return;
+        KeyBox.Text = "";
+        FillPresetEndpointFields();
+        RenderKey();
     }
+
+    private void AISettings_Click(object? sender, RoutedEventArgs e) => App.Instance.OpenSettings(SettingsWindow.AiServices);
 
     private void RenderKey()
     {
@@ -586,24 +684,47 @@ public partial class SetupWindow : Window
             ? Palette.Warn : Palette.Grey;
     }
 
-    /// Sets up (or updates) the chosen platform as the service in use, with its first model.
+    /// Sets up (or updates) the chosen platform as the service in use, using the inline Base URL and model.
     private async void Key_Click(object? sender, RoutedEventArgs e)
     {
-        var k = (KeyBox.Text ?? "").Trim();
-        if (k.Length == 0 && !Chosen.KeyOptional) return;
-        var s = model.Settings;
-        var p = s.Providers.FirstOrDefault(x => x.Preset == Chosen.Id);
-        if (p == null)
+        var baseUrl = Chosen.NormalizeBaseUrl(SetupBaseUrlBox.Text ?? "");
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+            || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
         {
-            p = Chosen.Create();
-            s.Providers.Add(p);
+            UiText.Set(KeyText, TextBlock.TextProperty, () => L.T("Base URL 格式不正确，请以 http:// 或 https:// 开头"));
+            KeyText.Foreground = Palette.Warn;
+            SetupBaseUrlBox.Focus();
+            return;
         }
-        if (k.Length > 0) AIKey.Save(p.Id, k);
-        s.ActiveProviderId = p.Id;
-        model.SaveSettings();
+        var modelId = (SetupModelBox.Text ?? "").Trim();
+        if (modelId.Length == 0)
+        {
+            UiText.Set(KeyText, TextBlock.TextProperty, () => L.T("请输入模型名称"));
+            KeyText.Foreground = Palette.Warn;
+            SetupModelBox.Focus();
+            return;
+        }
+        var k = (KeyBox.Text ?? "").Trim();
+        if (k.Length == 0 && !Chosen.KeyOptional)
+        {
+            UiText.Set(KeyText, TextBlock.TextProperty, () => L.T("请为当前平台和地址填写 API key。"));
+            KeyBox.Focus();
+            return;
+        }
+        var s = model.Settings;
+        var old = s.Providers.FirstOrDefault(x => x.Preset == Chosen.Id && Chosen.NormalizeBaseUrl(x.BaseUrl) == baseUrl);
+        var p = old == null
+            ? new AiProvider { Name = Chosen.Name, Preset = Chosen.Id, BaseUrl = baseUrl, Model = modelId }
+            : new AiProvider { Id = old.Id, Name = old.Name, Model = modelId, Preset = old.Preset, BaseUrl = baseUrl };
+        if (!model.TrySaveProvider(old, p, k))
+        {
+            UiText.Set(KeyText, TextBlock.TextProperty, () => L.T("密钥保存失败，输入已保留。请检查本机写入权限后重试。"));
+            KeyText.Foreground = Palette.Warn;
+            KeyBox.Focus();
+            return;
+        }
         KeyBox.Text = "";
         KeyBtn.IsEnabled = false;
-        model.Ai.Refresh();
         await model.Ai.Check();
         KeyBtn.IsEnabled = true;
         RenderKey();
@@ -645,23 +766,15 @@ public partial class SetupWindow : Window
         model.Say(L.F("已复制：{0}", command));
     }
 
-    private void Speak_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (model == null || SpeakOn.Tag is "loading") return;
-        model.SetSpeak(SpeakOn.IsChecked == true);
-    }
+    private void Speak_Changed(object? sender, RoutedEventArgs e) { if (model != null && SpeakOn.Tag is not "loading") model.SetSpeak(SpeakOn.IsChecked == true); }
+    private void KeepAudio_Changed(object? sender, RoutedEventArgs e) { if (!loadingKeepAudio && model != null) { model.Settings.KeepAudio = SetupKeepAudioCheck.IsChecked == true; model.SaveSettings(); } }
 
     private void Next_Click(object? sender, RoutedEventArgs e)
     {
-        if (page < pages.Length - 1)
-        {
-            Go(page + 1);
-            return;
-        }
+        if (page < pages.Length - 1) { Go(page + 1); return; }
         model.Settings.OnboardingDone = true;
         model.SaveSettings();
         Close();
-        if (model.IsListening) App.Instance.ShowLive();
-        else App.Instance.OpenRecords();
+        if (model.IsListening) App.Instance.ShowLive(); else App.Instance.OpenRecords();
     }
 }

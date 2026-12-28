@@ -4,46 +4,39 @@
     "method_lines": 150
   },
   "monoliths_gt_800": {
-    "src/Flora.Android/Core/AndroidAppModel.cs": 1215,
+    "src/Flora.Android/Core/AndroidAppModel.cs": 831,
     "src/Flora.Android/Platform/AndroidMediaDecoder.cs": 839,
-    "src/Flora.Android/Platform/FloatingSubtitleOverlay.cs": 1027,
+    "src/Flora.Android/Platform/FloatingSubtitleOverlay.cs": 1024,
     "src/Flora.Android/Platform/MeetingForegroundService.cs": 1459,
     "src/Flora.Android/Resources/layout/fragment_live.xml": 1499,
     "src/Flora.Android/UI/AiProvidersActivity.cs": 1220,
-    "src/Flora.Android/UI/AskMeetingActivity.cs": 849,
-    "src/Flora.Android/UI/CloudSyncActivity.cs": 1024,
+    "src/Flora.Android/UI/AskMeetingActivity.cs": 847,
+    "src/Flora.Android/UI/CloudSyncActivity.cs": 899,
     "src/Flora.Android/UI/GlossaryActivity.cs": 1545,
-    "src/Flora.Android/UI/LiveFragment.cs": 2456,
-    "src/Flora.Android/UI/LiveNotesViewBuilder.cs": 1068,
+    "src/Flora.Android/UI/LiveFragment.cs": 2450,
+    "src/Flora.Android/UI/LiveNotesViewBuilder.cs": 1058,
     "src/Flora.Android/UI/PocketActivity.cs": 819,
     "src/Flora.Android/UI/RecordsFragment.cs": 3017,
-    "src/Flora.Android/UI/SessionDetailActivity.cs": 4293,
-    "src/Flora.Android/UI/SettingsFragment.cs": 2216,
+    "src/Flora.Android/UI/SessionDetailActivity.cs": 3605,
+    "src/Flora.Android/UI/SettingsFragment.cs": 2190,
     "src/Flora.Android/UI/SetupActivity.cs": 1215,
     "src/Flora.Android/UI/TemplatesActivity.cs": 1614,
     "src/Flora.Core/Ai.cs": 2271,
     "src/Flora.Core/Glossary.cs": 1116,
-    "src/Flora.Core/MeetingController.cs": 1660,
-    "src/Flora.Core/MeetingMcp.cs": 1007,
+    "src/Flora.Core/MeetingController.cs": 1630,
     "src/Flora.Core/Notes.cs": 1063,
-    "src/Flora.Core/Sessions.cs": 3230,
+    "src/Flora.Core/Sessions.cs": 3144,
     "src/Flora.Core/Speakers.cs": 1359,
-    "src/Flora.Core/Speech/ListenEngine.cs": 942,
-    "src/Flora.Core/Sync/SyncEngine.cs": 3463,
+    "src/Flora.Core/Speech/ListenEngine.cs": 938,
+    "src/Flora.Core/Sync/SyncEngine.cs": 2899,
     "src/Flora.Core/TodoCenter.cs": 1035,
     "src/Flora.Core/VoiceClone.cs": 1330,
-    "src/Flora.Mac/MacAppModel.cs": 1028,
-    "src/Flora.Mac/RecordsWindow.axaml.cs": 1298,
-    "src/Flora.Mac/SettingsWindow.cs": 1554,
+    "src/Flora.Mac/RecordsWindow.axaml.cs": 1291,
+    "src/Flora.Mac/SettingsWindow.cs": 1483,
     "src/Flora.Platform.Windows/WindowsAudioArchive.cs": 1069,
-    "src/Flora/AppModel.cs": 1164,
-    "src/Flora/AskMeetingWindow.cs": 978,
-    "src/Flora/MainWindow.xaml": 856,
-    "src/Flora/MainWindow.xaml.cs": 3380,
-    "src/Flora/NotesWindow.xaml.cs": 1033,
-    "src/Flora/SettingsWindow.xaml.cs": 2725,
-    "src/Flora/SetupWindow.xaml.cs": 834,
-    "src/Flora/Snapshot.cs": 1238
+    "src/Flora/NotesWindow.xaml.cs": 999,
+    "src/Flora/SettingsWindow.xaml.cs": 2714,
+    "src/Flora/SetupWindow.xaml.cs": 834
   },
   "methods_gt_150": {
     "src/Flora.Android/Platform/AndroidMediaDecoder.cs": {
@@ -53,18 +46,18 @@
       "DownloadApkAsync": 161
     },
     "src/Flora.Android/Platform/FloatingSubtitleOverlay.cs": {
-      "ShowOverlay": 289
+      "ShowOverlay": 283
     },
     "src/Flora.Android/UI/AiProvidersActivity.cs": {
       "CreateProviderCard": 171,
       "ShowProviderEditorDialog": 507
     },
     "src/Flora.Android/UI/AndroidUpdateDialog.cs": {
-      "Show": 420
+      "Show": 413
     },
     "src/Flora.Android/UI/AskMeetingActivity.cs": {
       "BuildUi": 170,
-      "BuildWelcomeHero": 163,
+      "BuildWelcomeHero": 161,
       "SendAsync": 227
     },
     "src/Flora.Android/UI/CloudSyncActivity.cs": {
@@ -118,10 +111,10 @@
       "Run": 268
     },
     "src/Flora.Core/Sync/SyncEngine.cs": {
-      "RunSyncCoreAsync": 697,
+      "RunSyncCoreAsync": 646,
       "MergeOrganization": 207,
       "MergeMeetingNotesConservative": 170,
-      "CaptureLocalSnapshot": 411
+      "CaptureLocalSnapshot": 158
     },
     "src/Flora.Core/TodoCenter.cs": {
       "ResolveQuoteLineIdsAndLegacy": 188,
@@ -131,47 +124,16 @@
       "TryPeekFileConversationId": 165,
       "Scan": 250
     },
-    "src/Flora.Mac/ScratchpadWindow.cs": {
-      "ScratchpadWindow": 152
-    },
-    "src/Flora/AskMeetingWindow.cs": {
-      "AskMeetingWindow": 382,
-      "SendAsync": 194
-    },
-    "src/Flora/LineEditWindow.cs": {
-      "LineEditWindow": 158
-    },
-    "src/Flora/MainWindow.xaml.cs": {
-      "LoadAndRenderSnapshotsAsync": 156
-    },
-    "src/Flora/MediaImportWindow.cs": {
-      "MediaImportWindow": 160
-    },
     "src/Flora/MergeSessionsWindow.cs": {
       "MergeSessionsWindow": 190
     },
-    "src/Flora/PairingWindow.cs": {
-      "PairingWindow": 203
-    },
-    "src/Flora/ScratchpadWindow.cs": {
-      "ScratchpadEditor": 278
-    },
     "src/Flora/SettingsWindow.xaml.cs": {
-      "SettingsWindow": 183,
+      "SettingsWindow": 159,
       "SpeakerKeywords_Click": 200
-    },
-    "src/Flora/Snapshot.cs": {
-      "Run": 347,
-      "CheckWeChat": 258,
-      "CheckConversationCenter": 205
-    },
-    "src/Flora/TodoCenterWindow.cs": {
-      "TodoCenterWindow": 203,
-      "BuildTodoCard": 166
     }
   },
   "ui_file_io": {
-    "src/Flora.Android/Core/AndroidAppModel.cs": 7,
+    "src/Flora.Android/Core/AndroidAppModel.cs": 5,
     "src/Flora.Android/Platform/AndroidExportHelper.cs": 7,
     "src/Flora.Android/Platform/AndroidKeyStore.cs": 8,
     "src/Flora.Android/Platform/AndroidMediaDecoder.cs": 2,
@@ -188,7 +150,6 @@
     "src/Flora.Android/UI/TodoCenterActivity.cs": 2,
     "src/Flora.Mac/App.axaml.cs": 1,
     "src/Flora.Mac/GlossaryWindow.cs": 2,
-    "src/Flora.Mac/MacAppModel.cs": 2,
     "src/Flora.Mac/MediaImportWindow.cs": 4,
     "src/Flora.Mac/RecordsWindow.Library.cs": 1,
     "src/Flora.Mac/RecordsWindow.axaml.cs": 9,
@@ -196,23 +157,17 @@
     "src/Flora.Mac/Snapshot.cs": 10,
     "src/Flora.Mac/TodoCenterWindow.cs": 1,
     "src/Flora/App.xaml.cs": 8,
-    "src/Flora/AppModel.cs": 2,
     "src/Flora/Demo.cs": 3,
-    "src/Flora/GlossaryWindow.xaml.cs": 2,
     "src/Flora/Icons.cs": 1,
     "src/Flora/InboxController.cs": 3,
-    "src/Flora/InboxWindow.xaml.cs": 1,
     "src/Flora/MainWindow.GroupExport.cs": 1,
-    "src/Flora/MainWindow.Media.cs": 2,
-    "src/Flora/MainWindow.xaml.cs": 12,
-    "src/Flora/MediaImportWindow.cs": 4,
+    "src/Flora/MainWindow.Media.cs": 1,
+    "src/Flora/MainWindow.xaml.cs": 10,
     "src/Flora/MediaPreview.cs": 1,
     "src/Flora/PhoneHost.cs": 5,
     "src/Flora/SettingsWindow.xaml.cs": 2,
-    "src/Flora/Snapshot.cs": 21,
-    "src/Flora/SnapshotLightboxWindow.cs": 1,
-    "src/Flora/TodoCenterWindow.cs": 1,
-    "src/Flora/WeChatWindow.xaml.cs": 1
+    "src/Flora/Snapshot.cs": 2,
+    "src/Flora/SnapshotLightboxWindow.cs": 1
   },
   "ui_json": {
     "src/Flora.Android/UI/TemplatesActivity.cs": 4,
@@ -226,24 +181,17 @@
     "src/Flora.Android/UI/SettingsFragment.cs": 1,
     "src/Flora.Mac/Dialogs/PairingWindow.cs": 1,
     "src/Flora.Mac/LivePanel.axaml.cs": 3,
-    "src/Flora.Mac/RecordsWindow.axaml.cs": 12,
+    "src/Flora.Mac/RecordsWindow.axaml.cs": 11,
     "src/Flora.Mac/SetupWindow.axaml.cs": 7,
     "src/Flora.Mac/SubtitleWindow.axaml.cs": 1,
-    "src/Flora/ConversationTimelineWindow.xaml.cs": 1,
-    "src/Flora/DeveloperBriefWindow.xaml.cs": 1,
     "src/Flora/FollowupView.xaml.cs": 1,
-    "src/Flora/InboxWindow.xaml.cs": 3,
     "src/Flora/MainWindow.Media.cs": 1,
-    "src/Flora/MainWindow.xaml.cs": 5,
     "src/Flora/MediaPreview.cs": 1,
     "src/Flora/NotesWindow.Coach.cs": 1,
     "src/Flora/NotesWindow.xaml.cs": 4,
-    "src/Flora/PairingWindow.cs": 1,
     "src/Flora/SettingsWindow.xaml.cs": 16,
     "src/Flora/SetupWindow.xaml.cs": 5,
     "src/Flora/SubtitleWindow.xaml.cs": 1,
-    "src/Flora/WeChatLauncher.cs": 2,
-    "src/Flora/WeChatSharedCache.cs": 1,
-    "src/Flora/WeChatWindow.xaml.cs": 3
+    "src/Flora/WeChatSharedCache.cs": 1
   }
 }

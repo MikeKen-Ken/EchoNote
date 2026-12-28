@@ -41,7 +41,6 @@ public partial class SetupWindow : Window
     {
         this.model = model;
         InitializeComponent();
-        Closed += (_, _) => KeyBox.Clear();
         pages = [Page0, Page1, Page2, Page3];
         PropertyChangedEventManager.AddHandler(L.Instance, LanguageChanged, "Item[]");
         UiText.Set(this, "Title", () => L.F("{0} · 开始使用", L.T("拾声 · EchoNote")));
@@ -64,6 +63,7 @@ public partial class SetupWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            KeyBox.Clear();
             StopSandbox();
             PropertyChangedEventManager.RemoveHandler(L.Instance, LanguageChanged, "Item[]");
             model.Ai.Changed -= onAiChanged;
@@ -71,7 +71,7 @@ public partial class SetupWindow : Window
             download?.Cancel();
         };
         selectingRemote = model.Settings.UseRemoteAsr;
-        InitSetupRemoteUi();
+        InitSetupRemoteUi(); InitKeepAudioOptIn();
         RenderModels();
         RenderKey();
         RenderCable();

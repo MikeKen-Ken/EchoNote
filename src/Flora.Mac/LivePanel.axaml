@@ -59,8 +59,8 @@
                     </Button>
                     <Button x:Name="PauseBtn" Classes="night" Content="{local:Loc 暂停}" Margin="0,0,4,0" IsVisible="False" Click="Pause_Click"/>
                     <Button x:Name="StartBtn" Classes="primary" Content="{local:Loc 开始新会议}" Padding="10,3" FontSize="12" IsVisible="False" Click="Start_Click"/>
-                    <Button x:Name="StopBtn" Classes="night" Content="{local:Loc 结束会议}" Click="Stop_Click"/>
-                    <Button Classes="night quiet" Content="{local:Loc 收起}" Margin="2,0,0,0"
+                    <Button x:Name="StopBtn" Classes="night" Content="{local:Loc 结束会议}" Margin="0,0,16,0" Click="Stop_Click"/>
+                    <Button Classes="night quiet" Content="{local:Loc 收起}"
                             ToolTip.Tip="{local:Loc 收起面板，继续在后台收听}" Click="Hide_Click"/>
                 </StackPanel>
             </Grid>
@@ -71,16 +71,14 @@
                     <TextBlock x:Name="EndText" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource WarnText}"/>
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Spacing="6">
                         <Button Classes="night" Content="{local:Loc 不结束，继续}" Click="KeepGoing_Click"/>
-                        <Button Classes="night quiet" Content="{local:Loc 现在结束}" Foreground="{DynamicResource WarnText}" Click="Stop_Click"/>
+                        <Button Classes="night quiet" Content="{local:Loc 现在结束}" Foreground="{DynamicResource WarnText}" Click="ForceStop_Click"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
 
-            <!-- Tabs, the notes' state, and the translation switch -->
+            <!-- Tabs and the notes' state -->
             <StackPanel Grid.Row="2" Margin="14,0,14,8" Spacing="6">
             <DockPanel>
-                <CheckBox x:Name="TranslateSwitch" DockPanel.Dock="Right" Classes="nightSwitch" Content="{local:Loc 翻译}"
-                              VerticalAlignment="Center" Margin="10,0,0,0" ToolTip.Tip="{local:Loc 把对方说的话译成你的语言}" Click="Translate_Click"/>
                 <TextBlock x:Name="NotesState" DockPanel.Dock="Right" Foreground="{DynamicResource NightMuted}" FontSize="12" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Border Background="{DynamicResource NightRaised}" CornerRadius="4" Padding="2" VerticalAlignment="Center">

@@ -48,6 +48,6 @@ public sealed class ActionsTodosViewModel : WorkspaceViewModelBase
     }
 
     public bool IsPrivacySensitive =>
-        activeTab is ActionsTodosSubTab.Followup or ActionsTodosSubTab.Confirmed
+        activeTab is ActionsTodosSubTab.Todos or ActionsTodosSubTab.Followup or ActionsTodosSubTab.Confirmed
         || followupPrivacyActive;
 }

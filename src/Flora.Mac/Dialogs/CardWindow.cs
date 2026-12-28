@@ -49,10 +49,18 @@ public abstract class CardWindow<T> : Window
         Child = body,
     };
 
+    private static bool IsOwnerPrivacyProtected(Window? owner) =>
+        owner is FloatingWindow
+        || owner is AskMeetingWindow or TodoCenterWindow or CommandPaletteWindow
+        || owner is RecordsWindow { IsPrivacySensitiveView: true };
+
     public Task<T?> Ask(Window? owner)
     {
-        if (owner is { IsVisible: true }) return ShowDialog<T?>(owner);
-        // No window to sit over (the menu bar's actions): centred on the screen, in front.
+        var appModel = (Application.Current as App)?.Model;
+        if (appModel != null && IsOwnerPrivacyProtected(owner))
+            appModel.FollowCaptureSetting(this, () => IsOwnerPrivacyProtected(owner));
+        if (owner is { IsVisible: true } and not FloatingWindow) return ShowDialog<T?>(owner);
+        // No normal window to sit over (menu bar actions or non-activating FloatingWindow): centred on screen, in front.
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var done = new TaskCompletionSource<T?>();
         Closed += (_, _) => done.TrySetResult(answer);
@@ -123,14 +131,15 @@ public abstract class CardWindow<T> : Window
 public sealed class Dialog : CardWindow<bool>
 {
     /// Asks a yes/no question over `owner`. `danger`: the action can't be undone (red button).
-    public static async Task<bool> Confirm(Window? owner, string title, string message, string? confirm = null, bool danger = false) =>
-        await new Dialog(title, message, confirm ?? L.T("确定"), danger).Ask(owner);
+    /// `defaultCancel`: pressing Enter/Space cancels instead of confirming (anti-mistouch).
+    public static async Task<bool> Confirm(Window? owner, string title, string message, string? confirm = null, bool danger = false, bool defaultCancel = false) =>
+        await new Dialog(title, message, confirm ?? L.T("确定"), danger, single: false, defaultCancel: defaultCancel).Ask(owner);
 
     /// A message with one button (an export that failed).
     public static async Task Tell(Window? owner, string title, string message) =>
         await new Dialog(title, message, L.T("确定"), false, single: true).Ask(owner);
 
-    private Dialog(string title, string message, string confirm, bool danger, bool single = false)
+    private Dialog(string title, string message, string confirm, bool danger, bool single = false, bool defaultCancel = false)
     {
         Title = title;
         var accent = danger ? Palette.Danger.Color : Palette.Primary.Color;
@@ -152,12 +161,21 @@ public sealed class Dialog : CardWindow<bool>
         top.Children.Add(icon);
         top.Children.Add(text);
         var ok = Btn(() => confirm, danger ? "danger" : "primary", () => Finish(true));
-        ok.IsDefault = true;
+        var cancel = single ? null : CancelButton();
+        if (!single && defaultCancel)
+        {
+            cancel!.IsDefault = true;
+            cancel.IsCancel = true;
+        }
+        else
+        {
+            ok.IsDefault = true;
+        }
         var body = new StackPanel();
         body.Children.Add(top);
-        body.Children.Add(single ? Buttons(ok) : Buttons(CancelButton(), ok));
+        body.Children.Add(single ? Buttons(ok) : Buttons(cancel!, ok));
         SetBody(body);
-        Opened += (_, _) => ok.Focus();
+        Opened += (_, _) => (defaultCancel && cancel != null ? cancel : ok).Focus();
     }
 
     /// Developer snapshot: the box as it would open.

@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Avalonia.Threading;
 using Flora.Audio;
 using Flora.Localization;
@@ -429,6 +430,56 @@ public sealed class MacAppModel : AppModelBase
         ReadingScale.Factor = Settings.ReadingScale;
         SaveSettingsDebounced();
         RaiseStateChanged();
+    }
+
+    private event Action? captureSettingChanged;
+
+    /// Applies screen-capture exclusion on open and keeps the window synced until closed.
+    internal void FollowCaptureSetting(Window window, Func<bool>? isPrivacySensitive = null)
+    {
+        void Apply()
+        {
+            if (window.TryGetPlatformHandle() is not { HandleDescriptor: "NSWindow" } h) return;
+            var inScope = isPrivacySensitive?.Invoke() ?? true;
+            MacWindows.SetCapturable(h.Handle, !(inScope && Settings.HideFromCaptures));
+        }
+
+        window.Opened += (_, _) =>
+        {
+            captureSettingChanged += Apply;
+            Apply();
+        };
+        window.Closed += (_, _) => captureSettingChanged -= Apply;
+    }
+
+    internal void RefreshCaptureSetting() => captureSettingChanged?.Invoke();
+
+    internal bool TrySaveProvider(AiProvider? original, AiProvider draft, string? typed)
+    {
+        int index = original == null ? Settings.Providers.Count : Settings.Providers.IndexOf(original);
+        if (index < 0) return false;
+        var active = Settings.ActiveProviderId;
+        var oldKey = original == null ? null : AIKey.Read(original.Id);
+        var changed = original != null && (original.Preset != draft.Preset ||
+            original.Info.NormalizeBaseUrl(original.BaseUrl) != draft.Info.NormalizeBaseUrl(draft.BaseUrl));
+        bool writeKey = !string.IsNullOrEmpty(typed) && (changed || oldKey != typed);
+        if (changed || (writeKey && oldKey != null)) draft.Id = new AiProvider().Id;
+        if (writeKey && !AIKey.Save(draft.Id, typed!)) return false;
+        if (original == null) Settings.Providers.Add(draft);
+        else Settings.Providers[index] = draft;
+        Settings.ActiveProviderId = draft.Id;
+        if (!TrySaveSettingsNowCore())
+        {
+            if (original == null) Settings.Providers.Remove(draft);
+            else Settings.Providers[index] = original;
+            Settings.ActiveProviderId = active;
+            if (writeKey) AIKey.Remove(draft.Id);
+            return false;
+        }
+        if (original != null && original.Id != draft.Id) AIKey.Remove(original.Id);
+        Ai.Refresh();
+        RaiseStateChanged();
+        return true;
     }
 
     public override void SaveSettings()

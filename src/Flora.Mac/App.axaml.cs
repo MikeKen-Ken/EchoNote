@@ -315,6 +315,7 @@ public partial class App : Application
         subtitles?.ApplyCapturable();
         meetingPrompt?.ApplyCapturable();
         FloatingWindow.RefreshAllCapturable();
+        Model.RefreshCaptureSetting();
     }
 
     /// Applies the saved opacity to the live panel and the subtitles at once.

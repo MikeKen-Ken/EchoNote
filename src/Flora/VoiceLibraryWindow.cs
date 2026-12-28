@@ -20,6 +20,7 @@ public sealed class VoiceLibraryWindow : Window
     public VoiceLibraryWindow(AppModel model)
     {
         this.model = model;
+        model.FollowCaptureSetting(this);
 
         UiText.Set(this, "Title", () => L.T("声纹库管理"));
         Width = 520;

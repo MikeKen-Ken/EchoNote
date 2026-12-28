@@ -22,6 +22,10 @@ public sealed class MergeSessionsWindow : Window
     {
         var w = new MergeSessionsWindow(preview, hasAiKey) { Owner = owner?.IsVisible == true ? owner : null };
         if (w.Owner == null) w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (Application.Current is App && App.Model is { } appModel)
+            appModel.FollowCaptureSetting(w);
+        else if (owner != null)
+            w.SourceInitialized += (_, _) => Dialog.InheritCaptureAffinity(w, owner);
         w.ShowDialog();
         return w.result;
     }

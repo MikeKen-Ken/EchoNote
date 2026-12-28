@@ -35,6 +35,7 @@ public sealed class CommandPaletteWindow : CardWindow<bool>
         this.model = model;
         this.records = records;
         this.livePanel = livePanel;
+        model.FollowCaptureSetting(this);
         UiText.Set(this, TitleProperty, () => MacL10n.T("命令面板"));
 
         var body = new StackPanel { Width = 540 };

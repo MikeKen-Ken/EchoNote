@@ -107,7 +107,7 @@ public partial class LivePanel : FloatingWindow
             if (LiveBox.IsVisible) LiveCursor.Opacity = pulsePhase ? 1.0 : 0.25;
             if (NotesShimmer.IsVisible) NotesShimmer.Opacity = pulsePhase ? 0.85 : 0.35;
         };
-        RenderTranslate();
+        OnLine("");
         RenderMic();
         RenderPauseState();
         RenderSpeak();
@@ -124,7 +124,7 @@ public partial class LivePanel : FloatingWindow
     private void OnModelStateChanged()
     {
         if (isClosed) return;
-        RenderTranslate();
+        OnLine("");
         RenderMic();
         RenderPauseState();
         RenderNotes();
@@ -232,16 +232,6 @@ public partial class LivePanel : FloatingWindow
             RefreshScratchpadDot();
         });
     }
-
-    /// The translation switch follows the setting (the menu bar and settings change it too);
-    /// switched off, the transcript shows only what was said.
-    private void RenderTranslate()
-    {
-        TranslateSwitch.IsChecked = Model.Settings.TranslationOn;
-        OnLine("");
-    }
-
-    private void Translate_Click(object? sender, RoutedEventArgs e) => Model.SetTranslation(TranslateSwitch.IsChecked == true);
 
     /// The microphone button: a mic, or a crossed-out one in red while it is closed.
     private void RenderMic()
@@ -712,6 +702,25 @@ public partial class LivePanel : FloatingWindow
     }
 
     private async void Stop_Click(object? sender, RoutedEventArgs e)
+    {
+        var elapsed = Model.Meeting?.ElapsedSeconds ?? 0;
+        if (PrivacyUxPolicies.ShouldConfirmStop(Model.IsListening, elapsed))
+        {
+            var confirmed = await Dialog.Confirm(
+                this,
+                L.T("结束当前会议？"),
+                L.T("将停止录音并自动整理最终纪要。"),
+                L.T("结束会议"),
+                danger: true,
+                defaultCancel: true);
+            if (!confirmed) return;
+        }
+        await ForceStopAsync();
+    }
+
+    private void ForceStop_Click(object? sender, RoutedEventArgs e) => _ = ForceStopAsync();
+
+    private async Task ForceStopAsync()
     {
         if (Model.IsListening) await App.Instance.ToggleListening();
     }

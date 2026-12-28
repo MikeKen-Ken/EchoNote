@@ -189,6 +189,7 @@ public sealed class AskMeetingWindow : Window
         root.Children.Add(new Grid { Children = { emptyScroll, chatScroll } });
         Content = root;
         if (model == null) return;
+        model.FollowCaptureSetting(this);
         RefreshMeta();
         RefreshAi();
         model.Ai.Changed += OnAiChanged;

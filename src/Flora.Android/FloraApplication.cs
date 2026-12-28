@@ -11,6 +11,7 @@ namespace Flora.App;
 public sealed class FloraApplication : Application
 {
     public static AndroidAppModel CurrentModel { get; private set; } = null!;
+    private ActivityScreenSecurityRegistrar? screenSecurityRegistrar;
 
     public FloraApplication(IntPtr javaReference, JniHandleOwnership transfer)
         : base(javaReference, transfer)
@@ -40,6 +41,8 @@ public sealed class FloraApplication : Application
         AndroidPaths.Init(this);
         AIKey.Backend = new AndroidKeyStore();
         CurrentModel = new AndroidAppModel();
+        screenSecurityRegistrar = new ActivityScreenSecurityRegistrar(CurrentModel);
+        RegisterActivityLifecycleCallbacks(screenSecurityRegistrar);
         UI.AndroidTheme.Apply(CurrentModel.Settings.Theme);
         CurrentModel.IsBackgroundServiceBusy = () => MeetingForegroundService.IsBusy || PocketRecorder.Active;
         CurrentModel.OnStartMeetingRequested = (ctx, request) =>

@@ -54,6 +54,10 @@ public partial class RecordsWindow : Window
     private bool draggingAudioSlider;
     private bool showingSaveAlert;
 
+    internal bool IsPrivacySensitiveView => PrivacyUxPolicies.IsMacRecordsPrivacySensitive(
+        model.IsListening, DetailCloseoutHost.Content != null, lines.Any(l => l.IsEditing),
+        askWindow is { IsVisible: true }, speakersWindow is { IsVisible: true });
+
     public RecordsWindow() : this(null!) { }
 
     public RecordsWindow(MacAppModel model)
@@ -81,33 +85,31 @@ public partial class RecordsWindow : Window
         Palette.ThemeChanged += OnThemeChanged;
         ReadingScale.Instance.PropertyChanged += OnReadingScaleChanged;
         void StoreChanged() => Dispatcher.UIThread.Post(RequestList);
-        void StateChanged() => Dispatcher.UIThread.Post(() => { Refresh(); RefreshSelectedDetails(); });
+        void StateChanged() => Dispatcher.UIThread.Post(() => { Refresh(); RefreshSelectedDetails(); model.RefreshCaptureSetting(); });
         void GlossaryChanged() => Dispatcher.UIThread.Post(() => { glossaryRevision++; RefreshSelectedDetails(); });
-        model.Store.Changed += StoreChanged;
-        model.StateChanged += StateChanged;
-        model.NotesChanged += OnNotesChanged;
-        model.Glossary.Changed += GlossaryChanged;
+        void LineVmChanged(object? _, System.ComponentModel.PropertyChangedEventArgs e) { if (e.PropertyName == nameof(LineVM.IsEditing)) model.RefreshCaptureSetting(); }
+        lines.CollectionChanged += (_, e) =>
+        {
+            if (e.OldItems != null) foreach (LineVM vm in e.OldItems) vm.PropertyChanged -= LineVmChanged;
+            if (e.NewItems != null) foreach (LineVM vm in e.NewItems) vm.PropertyChanged += LineVmChanged;
+        };
+        DetailCloseoutHost.PropertyChanged += (_, e) => { if (e.Property == ContentControl.ContentProperty) model.RefreshCaptureSetting(); };
+        model.FollowCaptureSetting(this, () => IsPrivacySensitiveView);
+        model.Store.Changed += StoreChanged; model.StateChanged += StateChanged;
+        model.NotesChanged += OnNotesChanged; model.Glossary.Changed += GlossaryChanged;
         model.SaveAlert += OnSaveAlert; model.SaveAlertCleared += OnSaveAlertCleared;
         if (model.LatestSaveAlert is { } alert) ShowSaveError(alert.Message);
         WireProactive();
         Closed += (_, _) =>
         {
             UnwireProactive();
-            isClosed = true;
-            snapshotsRenderGen++;
-            searchTimer.Stop();
-            listTimer.Stop();
-            audioTimer.Stop();
-            audioPlayer.Dispose();
-            SnapshotsStrip.Children.Clear();
-            ClearThumbCache();
-            L.Changed -= Refresh;
-            Palette.ThemeChanged -= OnThemeChanged;
+            isClosed = true; snapshotsRenderGen++;
+            searchTimer.Stop(); listTimer.Stop(); audioTimer.Stop(); audioPlayer.Dispose();
+            SnapshotsStrip.Children.Clear(); ClearThumbCache();
+            L.Changed -= Refresh; Palette.ThemeChanged -= OnThemeChanged;
             ReadingScale.Instance.PropertyChanged -= OnReadingScaleChanged;
-            model.Store.Changed -= StoreChanged;
-            model.StateChanged -= StateChanged;
-            model.NotesChanged -= OnNotesChanged;
-            model.Glossary.Changed -= GlossaryChanged;
+            model.Store.Changed -= StoreChanged; model.StateChanged -= StateChanged;
+            model.NotesChanged -= OnNotesChanged; model.Glossary.Changed -= GlossaryChanged;
             model.SaveAlert -= OnSaveAlert; model.SaveAlertCleared -= OnSaveAlertCleared;
         };
         PropertyChanged += (_, e) =>
@@ -447,7 +449,9 @@ public partial class RecordsWindow : Window
         }
         askWindow?.Close();
         askWindow = new AskMeetingWindow(model, selected);
+        askWindow.Closed += (_, _) => { askWindow = null; model.RefreshCaptureSetting(); };
         askWindow.Show(this);
+        model.RefreshCaptureSetting();
     }
 
     private void RenderSpeakers(Session session)
@@ -472,7 +476,9 @@ public partial class RecordsWindow : Window
         }
         speakersWindow?.Close();
         speakersWindow = new SpeakersWindow(model, selected);
+        speakersWindow.Closed += (_, _) => { speakersWindow = null; model.RefreshCaptureSetting(); };
         speakersWindow.Show(this);
+        model.RefreshCaptureSetting();
     }
 
     // MARK: Tabs and search
@@ -583,7 +589,7 @@ public partial class RecordsWindow : Window
             {
                 var confirmed = await Dialog.Confirm(this, L.T("结束会议") + "？",
                     $"{TranscriptExport.Clock(elapsed)} · {L.T("停止收听")}",
-                    L.T("结束会议"), danger: true);
+                    L.T("结束会议"), danger: true, defaultCancel: true);
                 if (!confirmed) return;
             }
         }
@@ -1066,14 +1072,8 @@ public partial class RecordsWindow : Window
     {
         if (thumbCache.TryGetValue(key, out var existing))
         {
-            thumbCacheOrder.Remove(existing.Node);
-            thumbCacheOrder.AddLast(existing.Node);
-            if (!ReferenceEquals(existing.Bitmap, bitmap))
-            {
-                var old = existing.Bitmap;
-                thumbCache[key] = (bitmap, existing.Node);
-                Dispatcher.UIThread.Post(old.Dispose, DispatcherPriority.Background);
-            }
+            thumbCacheOrder.Remove(existing.Node); thumbCacheOrder.AddLast(existing.Node);
+            if (!ReferenceEquals(existing.Bitmap, bitmap)) { var old = existing.Bitmap; thumbCache[key] = (bitmap, existing.Node); Dispatcher.UIThread.Post(old.Dispose, DispatcherPriority.Background); }
             return;
         }
         var node = thumbCacheOrder.AddLast(key);
@@ -1081,20 +1081,11 @@ public partial class RecordsWindow : Window
         while (thumbCache.Count > MaxThumbCacheEntries && thumbCacheOrder.First is { } oldest)
         {
             thumbCacheOrder.RemoveFirst();
-            if (thumbCache.Remove(oldest.Value, out var evicted))
-            {
-                var toDispose = evicted.Bitmap;
-                Dispatcher.UIThread.Post(toDispose.Dispose, DispatcherPriority.Background);
-            }
+            if (thumbCache.Remove(oldest.Value, out var evicted)) { var toDispose = evicted.Bitmap; Dispatcher.UIThread.Post(toDispose.Dispose, DispatcherPriority.Background); }
         }
     }
 
-    private void ClearThumbCache()
-    {
-        foreach (var entry in thumbCache.Values) entry.Bitmap.Dispose();
-        thumbCache.Clear();
-        thumbCacheOrder.Clear();
-    }
+    private void ClearThumbCache() { foreach (var entry in thumbCache.Values) entry.Bitmap.Dispose(); thumbCache.Clear(); thumbCacheOrder.Clear(); }
 
     private void ShowImage(string path, string clock, string? caption)
     {
@@ -1130,6 +1121,20 @@ public partial class RecordsWindow : Window
     private void ApplyAudioPath(string? path) =>
         ApplyAudioFiles(path == null ? [] : (Path.GetDirectoryName(path) is { } dir ? AudioArchive.FindAudioFiles(dir) : [path]));
 
+    private void UpdateAudioFileMissingUi(bool show)
+    {
+        AudioFileMissing.IsVisible = show;
+        var keep = model.Settings.KeepAudio;
+        EnableKeepAudioBtn.IsVisible = !keep;
+        AudioFileMissingText.Text = keep ? L.T("本场会议未保留本地录音") : L.T("本场会议未保留本地录音，可在「设置 › 会议」开启录音回听");
+    }
+
+    private void EnableKeepAudio_Click(object? sender, RoutedEventArgs e)
+    {
+        model.Settings.KeepAudio = true; model.Settings.Save();
+        UpdateAudioFileMissingUi(AudioFileMissing.IsVisible);
+    }
+
     private void ApplyAudioFiles(IReadOnlyList<string> files)
     {
         var path = files.FirstOrDefault();
@@ -1137,7 +1142,7 @@ public partial class RecordsWindow : Window
         currentAudioPath = path;
         AudioReplayBar.IsVisible = AudioFileActions.IsVisible = path != null;
         foreach (var line in lines) line.CanReplay = path != null && line.T >= currentAudioStart;
-        AudioFileMissing.IsVisible = path == null && selected != model.Store.LiveId;
+        UpdateAudioFileMissingUi(path == null && selected != model.Store.LiveId);
         if (path == null) return;
         if (files.Count > 1) audioPlayer.LoadPlaylist(files); else audioPlayer.Load(path);
         RefreshAudioBar();
@@ -1152,8 +1157,7 @@ public partial class RecordsWindow : Window
     {
         if (AudioSpeedBtn == null) return;
         var label = FormatPlaybackRate(audioPlayer.PlaybackRate);
-        if (!string.Equals(AudioSpeedBtn.Content as string, label, StringComparison.Ordinal))
-            AudioSpeedBtn.Content = label;
+        if (!string.Equals(AudioSpeedBtn.Content as string, label, StringComparison.Ordinal)) AudioSpeedBtn.Content = label;
     }
 
     private void AudioSpeed_Click(object? sender, RoutedEventArgs e)
@@ -1161,11 +1165,7 @@ public partial class RecordsWindow : Window
         var speeds = MacAudioPlayer.SupportedSpeeds;
         if (speeds.Length == 0) return;
         var current = audioPlayer.PlaybackRate;
-        var idx = -1;
-        for (var i = 0; i < speeds.Length; i++)
-        {
-            if (Math.Abs(speeds[i] - current) < 0.02f) { idx = i; break; }
-        }
+        var idx = Array.FindIndex(speeds, s => Math.Abs(s - current) < 0.02f);
         var next = idx >= 0 ? speeds[(idx + 1) % speeds.Length] : 1.0f;
         audioPlayer.PlaybackRate = next;
         model.Settings.AudioPlaybackRate = AppSettings.ClampPlaybackRate(next);
@@ -1176,11 +1176,7 @@ public partial class RecordsWindow : Window
     private void RefreshAudioBar()
     {
         UpdateAudioSpeedButton();
-        if (currentAudioPath == null || !audioPlayer.IsLoaded)
-        {
-            audioTimer.Stop();
-            return;
-        }
+        if (currentAudioPath == null || !audioPlayer.IsLoaded) { audioTimer.Stop(); return; }
         var playing = audioPlayer.IsPlaying;
         AudioPlayBtn.Content = Glyphs.Icon(playing ? Glyphs.Pause : Glyphs.Play, 11, 1.5);
         var pos = audioPlayer.PositionSeconds;

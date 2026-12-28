@@ -231,7 +231,9 @@ public sealed class Wave1AndroidMacTests
         Assert.Contains("默认开启", settings);
 
         var setup = ReadRepoFile("src", "Flora.Mac", "SetupWindow.axaml.cs");
-        Assert.Contains("savedTranslationOn", setup);
-        Assert.Contains("RestoreTryTranslation", setup);
+        Assert.Contains("ListenEngine", setup);
+        Assert.Contains("MacLoopbackSource", setup);
+        Assert.DoesNotContain("ToggleListening", setup);
+        Assert.DoesNotContain("savedTranslationOn", setup);
     }
 }
