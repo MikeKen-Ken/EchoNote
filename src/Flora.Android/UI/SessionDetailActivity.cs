@@ -153,6 +153,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private Java.Lang.Runnable? audioTickRunnable;
     private MediaPlayer? audioPlayer;
     private string? loadedAudioPath;
+    private string[] loadedAudioPaths = [];
+    private int[] segmentDurationsMs = [];
+    private int[] segmentStartsMs = [];
+    private int activeSegmentIndex;
     private int probedAudioDurationMs;
     private bool audioSeeking;
     private int audioProbeGeneration;
@@ -494,35 +498,11 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 audioSeeking = false;
                 if (args.SeekBar == null) return;
                 audioPlaybackCompleted = false;
-                if (audioPlayer != null && audioPlayerPrepared)
+                var dur = TotalAudioDurationMs();
+                if (dur > 0 && loadedAudioPaths.Length > 0)
                 {
-                    int? seekTargetMs = null;
-                    try
-                    {
-                        var dur = audioPlayer.Duration;
-                        if (dur > 0)
-                        {
-                            var targetMs = (int)Math.Clamp((long)dur * args.SeekBar.Progress / 1000L, 0L, dur);
-                            SeekPlayerTo(audioPlayer, targetMs);
-                            seekTargetMs = targetMs;
-                            SyncPlayingLineHighlight(targetMs, allowAutoScroll: true);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Debug($"audio: seekbar failed ({ex.GetType().Name})");
-                        ReleaseAudioPlayer(clearLoadedPath: false);
-                    }
-                    UpdateAudioBarUi(overridePosMs: seekTargetMs);
-                }
-                else if (!string.IsNullOrEmpty(loadedAudioPath) && probedAudioDurationMs > 0)
-                {
-                    var targetMs = (int)Math.Clamp((long)probedAudioDurationMs * args.SeekBar.Progress / 1000L, 0L, probedAudioDurationMs);
-                    if (audioPlayerPreparing)
-                        pendingSeekMsAfterPrepare = targetMs;
-                    else
-                        StartPrepareAudioPlayer(playWhenReady: false, seekMsWhenReady: targetMs);
-                    UpdateAudioBarUi();
+                    var targetGlobalMs = (int)Math.Clamp((long)dur * args.SeekBar.Progress / 1000L, 0L, dur);
+                    SeekToGlobalMs(targetGlobalMs, playWhenReadyIfUnprepared: false);
                 }
             };
         }
@@ -1347,7 +1327,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
         {
             try
             {
-                t = audioPlayer.CurrentPosition / 1000d + (snap?.AudioStart ?? 0);
+                t = (CurrentSegmentStartMs() + audioPlayer.CurrentPosition) / 1000d + (snap?.AudioStart ?? 0);
             }
             catch (Exception ex)
             {
@@ -1514,21 +1494,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
         audioProbeSessionId = sessionId;
         if (TryGetCachedAudioProbe(sessionId, out var cached))
         {
-            var hasCached = !string.IsNullOrEmpty(cached.Path);
+            var hasCached = cached.Paths.Length > 0;
             SetAudioBarVisible(hasCached);
             if (!hasCached)
-            {
                 ReleaseAudioPlayer();
-            }
             else
-            {
-                if (!string.Equals(loadedAudioPath, cached.Path, StringComparison.Ordinal))
-                {
-                    ReleaseAudioPlayer();
-                    loadedAudioPath = cached.Path;
-                }
-                probedAudioDurationMs = cached.DurationMs;
-            }
+                SetAudioPlaylistState(cached.Paths, cached.SegmentDurationsMs, cached.TotalDurationMs);
             if (updateUi) UpdateAudioBarUi();
         }
         else
@@ -1545,24 +1516,34 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
         _ = Task.Run(() =>
         {
-            var path = AudioArchive.FindAudioFile(folder);
-            if (string.IsNullOrEmpty(path))
-                return new AudioProbeCacheEntry(null, 0, 0L, 0L);
+            var paths = AudioArchive.FindAudioFiles(folder).ToArray();
+            if (paths.Length == 0)
+                return new AudioProbeCacheEntry([], [], 0, "");
 
-            var info = new FileInfo(path);
-            var length = info.Exists ? info.Length : 0L;
-            var mtimeTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : 0L;
+            var sigBuilder = new StringBuilder();
+            foreach (var p in paths)
+            {
+                var info = new FileInfo(p);
+                sigBuilder.Append(p).Append('|')
+                    .Append(info.Exists ? info.Length : 0L).Append('|')
+                    .Append(info.Exists ? info.LastWriteTimeUtc.Ticks : 0L).Append(';');
+            }
+            var signature = sigBuilder.ToString();
             if (TryGetCachedAudioProbe(targetSessionId, out var existing)
-                && string.Equals(existing.Path, path, StringComparison.Ordinal)
-                && existing.Length == length
-                && existing.MtimeTicks == mtimeTicks
-                && existing.DurationMs > 0)
+                && string.Equals(existing.Signature, signature, StringComparison.Ordinal)
+                && existing.TotalDurationMs > 0)
             {
                 return existing;
             }
 
-            var durationMs = ProbeLocalAudioDurationMs(path);
-            return new AudioProbeCacheEntry(path, durationMs, length, mtimeTicks);
+            var durations = new int[paths.Length];
+            var totalMs = 0;
+            for (var i = 0; i < paths.Length; i++)
+            {
+                durations[i] = ProbeLocalAudioDurationMs(paths[i]);
+                totalMs += durations[i];
+            }
+            return new AudioProbeCacheEntry(paths, durations, totalMs, signature);
         }).ContinueWith(t =>
         {
             if (t.IsFaulted)
@@ -1579,9 +1560,32 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     return;
                 if (Model.Store.LiveId == sessionId)
                     return;
-                ApplyAudioProbeResult(entry.Path, entry.DurationMs);
+                if (entry.Paths.Length > 0)
+                    SetAudioPlaylistState(entry.Paths, entry.SegmentDurationsMs, entry.TotalDurationMs);
+                ApplyAudioProbeResult(entry.Path, entry.TotalDurationMs);
             });
         }, TaskScheduler.Default);
+    }
+
+    private void SetAudioPlaylistState(string[] paths, int[] durationsMs, int totalDurationMs)
+    {
+        if (!loadedAudioPaths.SequenceEqual(paths, StringComparer.Ordinal))
+        {
+            ReleaseAudioPlayer();
+            loadedAudioPaths = paths;
+            loadedAudioPath = paths.Length > 0 ? paths[0] : null;
+            activeSegmentIndex = 0;
+        }
+        segmentDurationsMs = durationsMs;
+        segmentStartsMs = new int[durationsMs.Length];
+        var acc = 0;
+        for (var i = 0; i < durationsMs.Length; i++)
+        {
+            segmentStartsMs[i] = acc;
+            acc += Math.Max(0, durationsMs[i]);
+        }
+        if (totalDurationMs > 0 || probedAudioDurationMs <= 0)
+            probedAudioDurationMs = totalDurationMs;
     }
 
     private void ApplyAudioProbeResult(string? path, int durationMs)
@@ -1601,6 +1605,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
             {
                 ReleaseAudioPlayer();
                 loadedAudioPath = path;
+                if (loadedAudioPaths.Length == 0)
+                    loadedAudioPaths = [path!];
             }
             if (durationMs > 0 || probedAudioDurationMs <= 0)
                 probedAudioDurationMs = durationMs;
@@ -1702,116 +1708,70 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
     }
 
-    private void StartPrepareAudioPlayer(bool playWhenReady, int? seekMsWhenReady)
+    private int CurrentSegmentStartMs() =>
+        activeSegmentIndex >= 0 && activeSegmentIndex < segmentStartsMs.Length ? segmentStartsMs[activeSegmentIndex] : 0;
+
+    private int TotalAudioDurationMs()
     {
-        var path = loadedAudioPath;
-        if (string.IsNullOrEmpty(path) || IsFinishing || IsDestroyed) return;
+        if (segmentDurationsMs.Length > 1) return probedAudioDurationMs;
+        if (audioPlayer != null && audioPlayerPrepared)
+        {
+            try { if (audioPlayer.Duration > 0) return audioPlayer.Duration; }
+            catch { }
+        }
+        return probedAudioDurationMs;
+    }
+
+    private (int SegmentIndex, int LocalMs) MapGlobalMsToSegment(int globalMs)
+    {
+        var dur = Math.Max(0, TotalAudioDurationMs());
+        var clamped = Math.Clamp(globalMs, 0, dur);
+        if (segmentStartsMs.Length <= 1) return (0, clamped);
+        var idx = 0;
+        for (var i = 1; i < segmentStartsMs.Length; i++)
+        {
+            if (segmentStartsMs[i] <= clamped) idx = i;
+            else break;
+        }
+        return (idx, Math.Max(0, clamped - segmentStartsMs[idx]));
+    }
+
+    private (int SegmentIndex, int? LocalSeekMs) ResolvePrepareTarget(int? seekMsWhenReady, int? targetSegmentIndex)
+    {
+        if (targetSegmentIndex is { } explicitIdx)
+            return (Math.Clamp(explicitIdx, 0, Math.Max(0, loadedAudioPaths.Length - 1)), seekMsWhenReady);
+        if (seekMsWhenReady is { } globalMs && segmentStartsMs.Length > 1)
+        {
+            var mapped = MapGlobalMsToSegment(globalMs);
+            return (mapped.SegmentIndex, mapped.LocalMs);
+        }
+        return (Math.Clamp(activeSegmentIndex, 0, Math.Max(0, loadedAudioPaths.Length - 1)), seekMsWhenReady);
+    }
+
+    private void StartPrepareAudioPlayer(bool playWhenReady, int? seekMsWhenReady, int? targetSegmentIndex = null)
+    {
+        if (IsFinishing || IsDestroyed) return;
+        if (loadedAudioPaths.Length == 0 && string.IsNullOrEmpty(loadedAudioPath)) return;
+
+        var (segIdx, localSeekMs) = ResolvePrepareTarget(seekMsWhenReady, targetSegmentIndex);
+        var path = loadedAudioPaths.Length > 0 ? loadedAudioPaths[segIdx] : loadedAudioPath;
+        if (string.IsNullOrEmpty(path)) return;
 
         ReleaseAudioPlayer(clearLoadedPath: false);
+        activeSegmentIndex = segIdx;
 
         var gen = ++audioPlayerGeneration;
         audioPlayerPrepared = false;
         audioPlayerPreparing = true;
         pendingPlayAfterPrepare = playWhenReady;
-        pendingSeekMsAfterPrepare = seekMsWhenReady;
+        pendingSeekMsAfterPrepare = localSeekMs;
 
         MediaPlayer? mp = null;
         try
         {
             mp = new MediaPlayer();
             mp.SetDataSource(path);
-            mp.Prepared += (_, _) =>
-            {
-                RunOnUiThread(() =>
-                {
-                    if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
-                        return;
-
-                    audioPlayerPreparing = false;
-                    audioPlayerPrepared = true;
-                    var wantPlay = pendingPlayAfterPrepare;
-                    var wantSeek = pendingSeekMsAfterPrepare;
-                    pendingPlayAfterPrepare = false;
-                    pendingSeekMsAfterPrepare = null;
-
-                    int? seekTargetMs = null;
-                    try
-                    {
-                        if (mp.Duration > 0)
-                            probedAudioDurationMs = mp.Duration;
-                        if (wantSeek is { } ms)
-                        {
-                            var clamped = (int)Math.Clamp(ms, 0, Math.Max(0, mp.Duration - 200));
-                            SeekPlayerTo(mp, clamped);
-                            seekTargetMs = clamped;
-                        }
-                        audioPlaybackCompleted = false;
-                        if (wantPlay && isStarted)
-                        {
-                            mp.Start();
-                            audioPlayerEverStarted = true;
-                            ApplyAudioPlaybackRate(mp);
-                            StartAudioTicker();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Debug($"audio: start after prepare failed ({ex.GetType().Name})");
-                        ReleaseAudioPlayer(clearLoadedPath: false);
-                    }
-                    UpdateAudioBarUi(overridePosMs: seekTargetMs);
-                });
-            };
-            mp.SeekComplete += (_, _) =>
-            {
-                RunOnUiThread(() =>
-                {
-                    if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
-                        return;
-                    if (completedSeekSeq < pendingSeekSeq)
-                        completedSeekSeq++;
-                    var reachedTarget = false;
-                    if (pendingSeekUiMs is { } expectedMs)
-                    {
-                        try { reachedTarget = Math.Abs(mp.CurrentPosition - expectedMs) <= 600; }
-                        catch { reachedTarget = true; }
-                    }
-                    if (completedSeekSeq >= pendingSeekSeq || reachedTarget)
-                    {
-                        completedSeekSeq = pendingSeekSeq;
-                        pendingSeekUiMs = null;
-                    }
-                    UpdateAudioBarUi();
-                });
-            };
-            mp.Completion += (_, _) =>
-            {
-                RunOnUiThread(() =>
-                {
-                    if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
-                        return;
-                    StopAudioTicker();
-                    completedSeekSeq = pendingSeekSeq;
-                    pendingSeekUiMs = null;
-                    audioPlaybackCompleted = true;
-                    linesAdapter?.SetActivePlayingLine(null);
-                    UpdateAudioBarUi();
-                });
-            };
-            mp.Error += (_, args) =>
-            {
-                args.Handled = true;
-                if (ReferenceEquals(audioPlayer, mp))
-                    audioPlayerPrepared = false;
-                RunOnUiThread(() =>
-                {
-                    if (gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
-                        return;
-                    Log.Debug($"audio: playback error ({args.What}/{args.Extra})");
-                    ReleaseAudioPlayer(clearLoadedPath: false);
-                    UpdateAudioBarUi();
-                });
-            };
+            WireMediaPlayerHandlers(mp, gen);
             audioPlayer = mp;
             mp.PrepareAsync();
             UpdateAudioBarUi();
@@ -1828,6 +1788,107 @@ public sealed class SessionDetailActivity : AppCompatActivity
             pendingSeekMsAfterPrepare = null;
             UpdateAudioBarUi();
         }
+    }
+
+    private void WireMediaPlayerHandlers(MediaPlayer mp, int gen)
+    {
+        mp.Prepared += (_, _) =>
+        {
+            RunOnUiThread(() =>
+            {
+                if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                    return;
+
+                audioPlayerPreparing = false;
+                audioPlayerPrepared = true;
+                var wantPlay = pendingPlayAfterPrepare;
+                var wantSeek = pendingSeekMsAfterPrepare;
+                pendingPlayAfterPrepare = false;
+                pendingSeekMsAfterPrepare = null;
+
+                int? seekTargetGlobalMs = null;
+                try
+                {
+                    if (segmentDurationsMs.Length <= 1 && mp.Duration > 0)
+                        probedAudioDurationMs = mp.Duration;
+                    if (wantSeek is { } ms)
+                    {
+                        var clamped = (int)Math.Clamp(ms, 0, Math.Max(0, mp.Duration - 200));
+                        SeekPlayerTo(mp, clamped);
+                        seekTargetGlobalMs = CurrentSegmentStartMs() + clamped;
+                    }
+                    audioPlaybackCompleted = false;
+                    if (wantPlay && isStarted)
+                    {
+                        mp.Start();
+                        audioPlayerEverStarted = true;
+                        ApplyAudioPlaybackRate(mp);
+                        StartAudioTicker();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug($"audio: start after prepare failed ({ex.GetType().Name})");
+                    ReleaseAudioPlayer(clearLoadedPath: false);
+                }
+                UpdateAudioBarUi(overridePosMs: seekTargetGlobalMs);
+            });
+        };
+        mp.SeekComplete += (_, _) =>
+        {
+            RunOnUiThread(() =>
+            {
+                if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                    return;
+                if (completedSeekSeq < pendingSeekSeq)
+                    completedSeekSeq++;
+                var reachedTarget = false;
+                if (pendingSeekUiMs is { } expectedGlobalMs)
+                {
+                    try { reachedTarget = Math.Abs((CurrentSegmentStartMs() + mp.CurrentPosition) - expectedGlobalMs) <= 600; }
+                    catch { reachedTarget = true; }
+                }
+                if (completedSeekSeq >= pendingSeekSeq || reachedTarget)
+                {
+                    completedSeekSeq = pendingSeekSeq;
+                    pendingSeekUiMs = null;
+                }
+                UpdateAudioBarUi();
+            });
+        };
+        mp.Completion += (_, _) =>
+        {
+            RunOnUiThread(() =>
+            {
+                if (IsFinishing || IsDestroyed || gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                    return;
+                if (activeSegmentIndex + 1 < loadedAudioPaths.Length)
+                {
+                    StartPrepareAudioPlayer(playWhenReady: true, seekMsWhenReady: 0, targetSegmentIndex: activeSegmentIndex + 1);
+                    return;
+                }
+                StopAudioTicker();
+                completedSeekSeq = pendingSeekSeq;
+                pendingSeekUiMs = null;
+                audioPlaybackCompleted = true;
+                linesAdapter?.SetActivePlayingLine(null);
+                UpdateAudioBarUi();
+            });
+        };
+        mp.Error += (_, args) =>
+        {
+            args.Handled = true;
+            if (ReferenceEquals(audioPlayer, mp))
+                audioPlayerPrepared = false;
+            RunOnUiThread(() =>
+            {
+                if (gen != audioPlayerGeneration || !ReferenceEquals(audioPlayer, mp))
+                    return;
+                Log.Debug($"audio: playback error ({args.What}/{args.Extra})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+                UpdateAudioBarUi();
+            });
+        };
     }
 
     private static string FormatPlaybackRate(float rate) =>
@@ -1867,52 +1928,99 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private void SeekPlayerTo(MediaPlayer mp, int targetMs)
     {
         pendingSeekSeq++;
-        pendingSeekUiMs = targetMs;
+        pendingSeekUiMs = CurrentSegmentStartMs() + targetMs;
         pendingSeekUiSetAtMs = SystemClock.UptimeMillis();
         mp.SeekTo(targetMs);
+    }
+
+    private void SeekToGlobalMs(int targetGlobalMs, bool playWhenReadyIfUnprepared)
+    {
+        var totalDur = TotalAudioDurationMs();
+        var clampedGlobal = (int)Math.Clamp(targetGlobalMs, 0, Math.Max(0, totalDur));
+        var (targetIdx, localMs) = MapGlobalMsToSegment(clampedGlobal);
+
+        if (audioPlayer != null && audioPlayerPrepared && targetIdx == activeSegmentIndex)
+        {
+            int? seekTargetGlobalMs = null;
+            try
+            {
+                var segDur = audioPlayer.Duration;
+                if (segDur > 0)
+                {
+                    var clampedLocal = (int)Math.Clamp(localMs, 0, Math.Max(0, segDur - 200));
+                    SeekPlayerTo(audioPlayer, clampedLocal);
+                    seekTargetGlobalMs = CurrentSegmentStartMs() + clampedLocal;
+                    SyncPlayingLineHighlight(seekTargetGlobalMs.Value, allowAutoScroll: true);
+                }
+                if (playWhenReadyIfUnprepared && !audioPlayer.IsPlaying)
+                {
+                    audioPlayer.Start();
+                    audioPlayerEverStarted = true;
+                    ApplyAudioPlaybackRate(audioPlayer);
+                    StartAudioTicker();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: seek failed ({ex.GetType().Name})");
+                ReleaseAudioPlayer(clearLoadedPath: false);
+            }
+            UpdateAudioBarUi(overridePosMs: seekTargetGlobalMs);
+            return;
+        }
+
+        if (audioPlayerPreparing && targetIdx == activeSegmentIndex)
+        {
+            pendingSeekMsAfterPrepare = localMs;
+            if (playWhenReadyIfUnprepared) pendingPlayAfterPrepare = true;
+            UpdateAudioBarUi();
+            return;
+        }
+
+        var wantPlay = playWhenReadyIfUnprepared || (audioPlayer != null && audioPlayerPrepared && audioPlayer.IsPlaying);
+        StartPrepareAudioPlayer(playWhenReady: wantPlay, seekMsWhenReady: localMs, targetSegmentIndex: targetIdx);
     }
 
     private void SeekAudioByDeltaMs(int deltaMs)
     {
         audioPlaybackCompleted = false;
+        var totalDur = TotalAudioDurationMs();
         if (audioPlayer != null && audioPlayerPrepared)
         {
-            int? seekTargetMs = null;
-            try
+            var baseGlobal = GetPendingSeekUiMsOrNull() ?? (CurrentSegmentStartMs() + Math.Max(0, audioPlayer.CurrentPosition));
+            var targetGlobalMs = (int)Math.Clamp((long)baseGlobal + deltaMs, 0L, Math.Max(0, totalDur));
+            var (targetIdx, localMs) = MapGlobalMsToSegment(targetGlobalMs);
+            if (targetIdx == activeSegmentIndex)
             {
-                var dur = audioPlayer.Duration;
-                if (dur > 0)
+                int? seekTargetGlobalMs = null;
+                try
                 {
-                    var basePos = GetPendingSeekUiMsOrNull() ?? Math.Max(0, audioPlayer.CurrentPosition);
-                    var targetMs = (int)Math.Clamp((long)basePos + deltaMs, 0L, dur);
-                    SeekPlayerTo(audioPlayer, targetMs);
-                    probedAudioDurationMs = dur;
-                    seekTargetMs = targetMs;
-                    SyncPlayingLineHighlight(targetMs, allowAutoScroll: true);
+                    var dur = audioPlayer.Duration;
+                    if (dur > 0)
+                    {
+                        var targetMs = (int)Math.Clamp((long)localMs, 0L, dur);
+                        SeekPlayerTo(audioPlayer, targetMs);
+                        if (segmentDurationsMs.Length <= 1) probedAudioDurationMs = dur;
+                        seekTargetGlobalMs = CurrentSegmentStartMs() + targetMs;
+                        SyncPlayingLineHighlight(seekTargetGlobalMs.Value, allowAutoScroll: true);
+                    }
                 }
+                catch (Exception ex)
+                {
+                    Log.Debug($"audio: delta seek failed ({ex.GetType().Name})");
+                    ReleaseAudioPlayer(clearLoadedPath: false);
+                }
+                UpdateAudioBarUi(overridePosMs: seekTargetGlobalMs);
+                return;
             }
-            catch (Exception ex)
-            {
-                Log.Debug($"audio: delta seek failed ({ex.GetType().Name})");
-                ReleaseAudioPlayer(clearLoadedPath: false);
-            }
-            UpdateAudioBarUi(overridePosMs: seekTargetMs);
+            SeekToGlobalMs(targetGlobalMs, playWhenReadyIfUnprepared: false);
             return;
         }
 
-        if (audioPlayerPreparing)
+        if (totalDur > 0)
         {
-            if (probedAudioDurationMs > 0)
-                pendingSeekMsAfterPrepare = (int)Math.Clamp((long)(pendingSeekMsAfterPrepare ?? 0) + deltaMs, 0L, probedAudioDurationMs);
-            UpdateAudioBarUi();
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(loadedAudioPath) && probedAudioDurationMs > 0)
-        {
-            var targetMs = (int)Math.Clamp((long)(pendingSeekMsAfterPrepare ?? 0) + deltaMs, 0L, probedAudioDurationMs);
-            StartPrepareAudioPlayer(playWhenReady: false, seekMsWhenReady: targetMs);
-            UpdateAudioBarUi();
+            var pendingGlobal = CurrentSegmentStartMs() + (pendingSeekMsAfterPrepare ?? 0);
+            SeekToGlobalMs((int)Math.Clamp((long)pendingGlobal + deltaMs, 0L, totalDur), playWhenReadyIfUnprepared: false);
         }
     }
 
@@ -1942,6 +2050,12 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 else
                 {
                     audioFollowPausedByUser = false;
+                    if (audioPlaybackCompleted && loadedAudioPaths.Length > 1 && activeSegmentIndex != 0)
+                    {
+                        audioPlaybackCompleted = false;
+                        StartPrepareAudioPlayer(playWhenReady: true, seekMsWhenReady: 0, targetSegmentIndex: 0);
+                        return;
+                    }
                     audioPlaybackCompleted = false;
                     audioPlayer.Start();
                     audioPlayerEverStarted = true;
@@ -1977,15 +2091,17 @@ public sealed class SessionDetailActivity : AppCompatActivity
     {
         audioFollowPausedByUser = false;
         audioPlaybackCompleted = false;
-        var targetMs = (int)Math.Max(0, seconds * 1000.0);
-        if (audioPlayer != null && audioPlayerPrepared)
+        var targetGlobalMs = (int)Math.Max(0, seconds * 1000.0);
+        if (loadedAudioPaths.Length == 0 && string.IsNullOrEmpty(loadedAudioPath)) return;
+        var (targetIdx, localMs) = MapGlobalMsToSegment(targetGlobalMs);
+        if (audioPlayer != null && audioPlayerPrepared && targetIdx == activeSegmentIndex)
         {
-            int? seekTargetMs = null;
+            int? seekTargetGlobalMs = null;
             try
             {
-                var clamped = (int)Math.Clamp(targetMs, 0, Math.Max(0, audioPlayer.Duration - 200));
+                var clamped = (int)Math.Clamp(localMs, 0, Math.Max(0, audioPlayer.Duration - 200));
                 SeekPlayerTo(audioPlayer, clamped);
-                seekTargetMs = clamped;
+                seekTargetGlobalMs = CurrentSegmentStartMs() + clamped;
                 if (!audioPlayer.IsPlaying)
                 {
                     audioPlayer.Start();
@@ -1999,20 +2115,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
                 Log.Debug($"audio: seek failed ({ex.GetType().Name})");
                 ReleaseAudioPlayer(clearLoadedPath: false);
             }
-            UpdateAudioBarUi(overridePosMs: seekTargetMs);
+            UpdateAudioBarUi(overridePosMs: seekTargetGlobalMs);
             return;
         }
-
-        if (audioPlayerPreparing)
-        {
-            pendingPlayAfterPrepare = true;
-            pendingSeekMsAfterPrepare = targetMs;
-            UpdateAudioBarUi();
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(loadedAudioPath))
-            StartPrepareAudioPlayer(playWhenReady: true, seekMsWhenReady: targetMs);
+        SeekToGlobalMs(targetGlobalMs, playWhenReadyIfUnprepared: true);
     }
 
     private void PauseAudioPlayback()
@@ -2056,6 +2162,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (clearLoadedPath)
         {
             loadedAudioPath = null;
+            loadedAudioPaths = [];
+            segmentDurationsMs = [];
+            segmentStartsMs = [];
+            activeSegmentIndex = 0;
             probedAudioDurationMs = 0;
             linesAdapter?.SetActivePlayingLine(null);
         }
@@ -2121,12 +2231,13 @@ public sealed class SessionDetailActivity : AppCompatActivity
             try
             {
                 playing = audioPlayer.IsPlaying;
-                dur = audioPlayer.Duration;
+                dur = TotalAudioDurationMs();
                 if (dur > 0)
                 {
-                    var rawPos = overridePosMs ?? GetPendingSeekUiMsOrNull() ?? Math.Max(0, audioPlayer.CurrentPosition);
+                    var rawPos = overridePosMs ?? GetPendingSeekUiMsOrNull() ?? (CurrentSegmentStartMs() + Math.Max(0, audioPlayer.CurrentPosition));
                     pos = Math.Clamp(rawPos, 0, dur);
-                    probedAudioDurationMs = dur;
+                    if (segmentDurationsMs.Length <= 1 && audioPlayer.Duration > 0)
+                        probedAudioDurationMs = audioPlayer.Duration;
                     hasPlayerStats = true;
                 }
             }
@@ -2163,16 +2274,17 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
         else if (probedAudioDurationMs > 0)
         {
+            var pendingGlobalMs = pendingSeekMsAfterPrepare is { } localMs ? CurrentSegmentStartMs() + localMs : (int?)null;
             if (!audioSeeking)
             {
-                var pendingMs = pendingSeekMsAfterPrepare ?? 0;
+                var pendingMs = pendingGlobalMs ?? 0;
                 audioSeekBar.Progress = pendingMs > 0
                     ? (int)Math.Clamp((long)pendingMs * 1000L / probedAudioDurationMs, 0, 1000)
                     : 0;
             }
-            var shownPos = pendingSeekMsAfterPrepare is { } ms ? TranscriptExport.Clock(ms / 1000.0) : "00:00";
+            var shownPos = pendingGlobalMs is { } ms ? TranscriptExport.Clock(ms / 1000.0) : "00:00";
             audioTimeText.Text = $"{shownPos} / {TranscriptExport.Clock(probedAudioDurationMs / 1000.0)}";
-            if (pendingSeekMsAfterPrepare is { } seekMs)
+            if (pendingGlobalMs is { } seekMs)
                 SyncPlayingLineHighlight(seekMs, allowAutoScroll: false);
             else if (audioPlayer == null)
                 linesAdapter?.SetActivePlayingLine(null);
@@ -3416,7 +3528,10 @@ public sealed class SessionDetailActivity : AppCompatActivity
         }
     }
 
-    private sealed record AudioProbeCacheEntry(string? Path, int DurationMs, long Length, long MtimeTicks);
+    private sealed record AudioProbeCacheEntry(string[] Paths, int[] SegmentDurationsMs, int TotalDurationMs, string Signature)
+    {
+        public string? Path => Paths.Length > 0 ? Paths[0] : null;
+    }
 
     /// Thread-safe byte- and count-bounded LRU bitmap cache. Evicted bitmaps are simply unreferenced
     /// (never recycled directly) so any ImageView still displaying an evicted frame never crashes RenderThread.

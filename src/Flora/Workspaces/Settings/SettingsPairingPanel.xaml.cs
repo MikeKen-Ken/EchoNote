@@ -12,7 +12,7 @@ namespace Flora.App.Workspaces.Settings;
 public partial class SettingsPairingPanel : UserControl
 {
     private AppModel? model;
-    private string currentPin = ConfigPairing.GeneratePin();
+    private string currentPin = ConfigPairing.GenerateStrongPin();
     private string? currentCode;
     private int rebuildEpoch;
 
@@ -64,7 +64,7 @@ public partial class SettingsPairingPanel : UserControl
 
     private void Regen_Click(object sender, RoutedEventArgs e)
     {
-        currentPin = ConfigPairing.GeneratePin();
+        currentPin = ConfigPairing.GenerateStrongPin();
         _ = WorkspaceViewModelBase.SafeRunAsync(RebuildAsync);
     }
 
@@ -74,7 +74,7 @@ public partial class SettingsPairingPanel : UserControl
         try
         {
             Clipboard.SetDataObject(currentCode, true);
-            CopyStatus.Text = L.T("✓ 已复制到剪贴板，请在手机端粘贴并输入上方 6 位解锁码");
+            CopyStatus.Text = L.T("✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码");
             CopyStatus.Visibility = Visibility.Visible;
         }
         catch { CopyStatus.Text = L.T("剪贴板暂时被占用，请再点一次复制"); CopyStatus.Visibility = Visibility.Visible; }
@@ -85,7 +85,7 @@ public partial class SettingsPairingPanel : UserControl
         if (model == null) return;
         var epoch = ++rebuildEpoch;
         CopyStatus.Visibility = Visibility.Collapsed;
-        PinText.Text = $"{currentPin[..3]} {currentPin[3..]}";
+        PinText.Text = ConfigPairing.FormatPin(currentPin);
         var incSync = IncludeSyncBox.IsChecked == true;
         var incAi = IncludeAiBox.IsChecked == true;
         var pin = currentPin;

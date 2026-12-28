@@ -70,6 +70,7 @@ public partial class RecordsLiveWorkspace : UserControl
     private string? templateBoxItemsKey;
     private string? templateBoxSelectedId;
     private string? lastExportedFilePath;
+    private bool showingSaveAlert;
     private readonly Dictionary<(EvidenceKind, string, double?), FrameworkElement> noteLocations = [];
 
     internal string? SelectedSessionId => selected;
@@ -118,6 +119,7 @@ public partial class RecordsLiveWorkspace : UserControl
         audioPlayer.PlaybackRate = (float)AppSettings.ClampPlaybackRate(model.Settings.AudioPlaybackRate);
         UpdateAudioSpeedButton();
         model.PostMeetingBundleChanged += OnDetailPostMeetingBundleChanged;
+        if (model.LatestSaveAlert is { } alert) ShowSaveError(alert.Message);
     }
 
     internal void CleanupTimersAndAudio()
@@ -265,7 +267,7 @@ public partial class RecordsLiveWorkspace : UserControl
         FocusHistory.ShowFor(model.Store, id);
         if (switched) NotesScroll.ScrollToTop();
         if (chatId != null) LeaveChat();
-        if (switched) LibraryError.Visibility = Visibility.Collapsed;
+        if (switched && !showingSaveAlert) LibraryError.Visibility = Visibility.Collapsed;
         selected = id;
         ViewModel.ActiveSessionId = id;
         lastSelectedDetailSessionId = id;
@@ -290,6 +292,8 @@ public partial class RecordsLiveWorkspace : UserControl
         {
             RenderAudioSection(snap);
             LineVM.Sync(lines, snap, displayMode: displayMode, canReplay: currentAudioPath != null && !model.IsListening);
+            if (snap.AudioStart > 0)
+                foreach (var line in lines) if (line.T < snap.AudioStart) line.CanReplay = false;
             ReconcileEditingLineAfterSync();
             RenderLineSpeakerFilter();
             if (IsLineFilterActive && FilteredLinesMembershipChanged()) { linesView.Refresh(); CancelEditingIfHiddenFromView(); }
@@ -612,6 +616,19 @@ public partial class RecordsLiveWorkspace : UserControl
     {
         LibraryError.Text = text ?? "";
         LibraryError.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void ShowSaveError(string message)
+    {
+        showingSaveAlert = true;
+        ShowLibraryError(message);
+    }
+
+    internal void ClearSaveError()
+    {
+        if (!showingSaveAlert) return;
+        showingSaveAlert = false;
+        ShowLibraryError(null);
     }
 
     internal void ShowLibraryNotice(string? key)

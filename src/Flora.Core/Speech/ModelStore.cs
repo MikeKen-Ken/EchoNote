@@ -306,7 +306,7 @@ public sealed class ModelStore
                     {
                         TryDeleteFile(part);
                         last = e;
-                        Log.Debug($"models: {f.RelativePath} from {new Uri(url).Host} failed: {e.Message}");
+                        Log.Debug($"models: {f.RelativePath} from {new Uri(url).Host} failed ({((e as System.Net.Http.HttpRequestException)?.StatusCode is { } sc ? $"HTTP {(int)sc}" : e.GetType().Name)})");
                     }
                 }
                 if (!ok)

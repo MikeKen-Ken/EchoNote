@@ -87,7 +87,7 @@ internal sealed class EndpointNotificationClient : IMMNotificationClient, IDispo
         try { return new EndpointNotificationClient(onDefaultChanged); }
         catch (Exception e)
         {
-            Log.Debug($"audio: notification registration unavailable ({e.Message})");
+            Log.Debug($"audio: notification registration unavailable ({e.GetType().Name}, 0x{e.HResult:X8})");
             return null;
         }
     }
@@ -325,7 +325,7 @@ public sealed class LoopbackSource : IAudioSource, IAudioEchoContext
                 };
                 created.RecordingStopped += (_, e) =>
                 {
-                    if (e.Exception != null) Log.Debug($"loopback: stopped {e.Exception.Message}");
+                    if (e.Exception != null) Log.Debug($"loopback: stopped ({e.Exception.GetType().Name}, 0x{e.Exception.HResult:X8})");
                     if (!token.IsCancellationRequested && ReferenceEquals(Volatile.Read(ref capture), thisBackend))
                     {
                         // Device change or an error: reopen on the (new) default device.
@@ -341,7 +341,7 @@ public sealed class LoopbackSource : IAudioSource, IAudioEchoContext
                 var toDispose = created ?? capture;
                 if (ReferenceEquals(capture, toDispose)) Volatile.Write(ref capture, null);
                 try { toDispose?.Dispose(); } catch { }
-                Log.Debug($"loopback: start failed {e.Message}");
+                Log.Debug($"loopback: start failed ({e.GetType().Name}, 0x{e.HResult:X8})");
                 if (!disposed && !token.IsCancellationRequested)
                     failMessage = L.T("无法采集系统声音：") + e.Message;
             }
@@ -597,7 +597,7 @@ public sealed class MicSource : IAudioSource
                 };
                 created.RecordingStopped += (_, e) =>
                 {
-                    if (e.Exception != null) Log.Debug($"mic: stopped {e.Exception.Message}");
+                    if (e.Exception != null) Log.Debug($"mic: stopped ({e.Exception.GetType().Name}, 0x{e.Exception.HResult:X8})");
                     if (!token.IsCancellationRequested && ReferenceEquals(Volatile.Read(ref capture), thisBackend))
                         _ = ScheduleReopenAsync(expectedGen, token);
                 };
@@ -610,7 +610,7 @@ public sealed class MicSource : IAudioSource
                 var toDispose = created ?? capture;
                 if (ReferenceEquals(capture, toDispose)) Volatile.Write(ref capture, null);
                 try { toDispose?.Dispose(); } catch { }
-                Log.Debug($"mic: start failed {e.Message}");
+                Log.Debug($"mic: start failed ({e.GetType().Name}, 0x{e.HResult:X8})");
                 if (!disposed && !token.IsCancellationRequested)
                     failMessage = L.T("无法打开麦克风：") + e.Message;
             }

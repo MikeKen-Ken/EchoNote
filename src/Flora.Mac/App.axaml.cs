@@ -50,7 +50,7 @@ public partial class App : Application
         }
         Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
-            Log.Debug($"app: unhandled {e.Exception}");
+            Log.Debug($"app: unhandled {e.Exception.GetType().Name}");
             e.Handled = true;
         };
         Model = new MacAppModel();
@@ -132,7 +132,7 @@ public partial class App : Application
             await speak.SayIntoRoom(text, language, intoRoom);
             Log.Debug("app: say: done");
         }
-        catch (Exception e) { Log.Debug($"app: say: {e.GetType().Name} {e.Message}"); }
+        catch (Exception e) { Log.Debug($"app: say: {e.GetType().Name}"); }
     }
 
     // MARK: 开会检测

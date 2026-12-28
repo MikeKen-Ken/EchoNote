@@ -5,8 +5,9 @@ namespace Flora;
 public static class AudioArchive
 {
     private static readonly string[] Candidates = ["audio.m4a", "audio.opus", "audio.wav"];
+    private static readonly HashSet<string> ValidPartExts = new([".m4a", ".opus", ".wav"], StringComparer.OrdinalIgnoreCase);
 
-    /// Returns the local archived audio file path inside `sessionFolder`, or null if none exists.
+    /// Returns the primary local archived audio file path inside `sessionFolder`, or null if none exists.
     public static string? FindAudioFile(string sessionFolder)
     {
         if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder)) return null;
@@ -20,7 +21,183 @@ public static class AudioArchive
             catch (IOException) { } // The recording may have been removed since the folder was opened.
             catch (UnauthorizedAccessException) { }
         }
-        return null;
+        return FindAudioFiles(sessionFolder).FirstOrDefault();
+    }
+
+    /// Returns all locally archived audio segment paths inside `sessionFolder` in chronological playback order.
+    public static IReadOnlyList<string> FindAudioFiles(string sessionFolder)
+    {
+        if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder)) return [];
+        var list = new List<string>();
+        foreach (var name in Candidates)
+        {
+            try
+            {
+                var file = new FileInfo(Path.Combine(sessionFolder, name));
+                if (file.Exists && file.Length > 44)
+                {
+                    list.Add(file.FullName);
+                    break;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        var parts = new List<(int Index, string Path)>();
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(sessionFolder, "audio.part-*"))
+            {
+                try
+                {
+                    if (!TryParseSegmentPart(Path.GetFileName(path), out var index, requireAudioExt: true)) continue;
+                    var info = new FileInfo(path);
+                    if (info.Exists && info.Length > 44) parts.Add((index, info.FullName));
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
+        if (parts.Count > 0)
+        {
+            parts.Sort((a, b) =>
+            {
+                var cmp = a.Index.CompareTo(b.Index);
+                return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path);
+            });
+            foreach (var (_, path) in parts) list.Add(path);
+        }
+        return list;
+    }
+
+    /// Returns the next unused segment index (>= 2) for `audio.part-NNN.<ext>` inside `folder`.
+    public static int NextSegmentIndex(string folder)
+    {
+        var max = 1;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return 2;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(folder, "audio.part-*"))
+            {
+                if (TryParseSegmentPart(Path.GetFileName(path), out var index, requireAudioExt: false) && index > max)
+                    max = index;
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return Math.Max(2, max + 1);
+    }
+
+    /// Preserves ordered source audio files inside `targetFolder` without overwriting any existing audio files.
+    public static bool SaveSegmentedFallback(string targetFolder, IReadOnlyList<string> sourceAudioPaths)
+    {
+        if (string.IsNullOrWhiteSpace(targetFolder) || sourceAudioPaths == null || sourceAudioPaths.Count == 0) return false;
+        var validSources = new List<string>(sourceAudioPaths.Count);
+        foreach (var src in sourceAudioPaths)
+        {
+            if (string.IsNullOrWhiteSpace(src)) continue;
+            try
+            {
+                var info = new FileInfo(src);
+                if (info.Exists && info.Length > 44) validSources.Add(info.FullName);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        if (validSources.Count == 0) return false;
+
+        Directory.CreateDirectory(targetFolder);
+        var hasPrimary = Candidates.Any(name =>
+        {
+            try
+            {
+                var f = new FileInfo(Path.Combine(targetFolder, name));
+                return f.Exists && f.Length > 44;
+            }
+            catch { return false; }
+        });
+
+        var nextIdx = NextSegmentIndex(targetFolder);
+        var saved = 0;
+        foreach (var src in validSources)
+        {
+            var ext = Path.GetExtension(src);
+            ext = ValidPartExts.Contains(ext) ? ext.ToLowerInvariant() : (string.IsNullOrWhiteSpace(ext) ? ".wav" : ext.ToLowerInvariant());
+
+            string dest;
+            if (!hasPrimary)
+            {
+                var candidate = Path.Combine(targetFolder, "audio" + ext);
+                if (!File.Exists(candidate))
+                {
+                    dest = candidate;
+                    hasPrimary = true;
+                }
+                else
+                {
+                    dest = NextFreeSegmentPath(targetFolder, ext, ref nextIdx);
+                }
+            }
+            else
+            {
+                dest = NextFreeSegmentPath(targetFolder, ext, ref nextIdx);
+            }
+
+            var tmp = $"{dest}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                using (var srcStream = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan))
+                using (var dstStream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+                {
+                    srcStream.CopyTo(dstStream);
+                    dstStream.Flush(flushToDisk: true);
+                }
+                File.Move(tmp, dest, overwrite: false);
+                saved++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Debug($"audio: segment copy skipped ({ex.GetType().Name})");
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+        return saved > 0;
+    }
+
+    private static string NextFreeSegmentPath(string folder, string ext, ref int nextIdx)
+    {
+        while (true)
+        {
+            var candidate = Path.Combine(folder, $"audio.part-{nextIdx:D3}{ext}");
+            nextIdx++;
+            if (!File.Exists(candidate)) return candidate;
+        }
+    }
+
+    private static bool TryParseSegmentPart(string? fileName, out int index, bool requireAudioExt)
+    {
+        index = 0;
+        if (string.IsNullOrEmpty(fileName) || !fileName.StartsWith("audio.part-", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var rest = fileName.AsSpan("audio.part-".Length);
+        var dot = rest.IndexOf('.');
+        if (dot < 3) return false;
+        var digits = rest[..dot];
+        for (var i = 0; i < digits.Length; i++)
+            if (!char.IsAsciiDigit(digits[i])) return false;
+        if (!int.TryParse(digits, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out index) || index < 1)
+            return false;
+        var ext = rest[dot..];
+        if (requireAudioExt && !ValidPartExts.Contains(ext.ToString()))
+            return false;
+        return true;
     }
 
     /// Removes any locally archived audio files from `sessionFolder`.
@@ -34,14 +211,26 @@ public static class AudioArchive
             if (!File.Exists(full)) continue;
             try { File.Delete(full); deleted = true; } catch { }
         }
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(sessionFolder, "audio.part-*"))
+            {
+                try { File.Delete(path); deleted = true; } catch { }
+            }
+        }
+        catch { }
         if (deleted)
         {
-            foreach (var path in Directory.EnumerateFiles(sessionFolder, "audio.wav.*"))
+            try
             {
-                var parts = Path.GetFileName(path).Split('.');
-                if (parts.Length == 4 && Guid.TryParseExact(parts[2], "N", out _) && parts[3] is "echo" or "result")
-                    try { File.Delete(path); } catch { }
+                foreach (var path in Directory.EnumerateFiles(sessionFolder, "audio.wav.*"))
+                {
+                    var parts = Path.GetFileName(path).Split('.');
+                    if (parts.Length == 4 && Guid.TryParseExact(parts[2], "N", out _) && parts[3] is "echo" or "result")
+                        try { File.Delete(path); } catch { }
+                }
             }
+            catch { }
         }
         return deleted;
     }
@@ -129,7 +318,7 @@ public static class AudioArchive
     }
 
     /// Appends raw 16-bit mono PCM data from `sourceWavPath` onto an existing PCM16 WAV at `targetWavPath`.
-    internal static bool AppendWavSamples(string targetWavPath, string sourceWavPath, int sampleRate = 16000)
+    public static bool AppendWavSamples(string targetWavPath, string sourceWavPath, int sampleRate = 16000)
     {
         if (string.IsNullOrWhiteSpace(targetWavPath) || string.IsNullOrWhiteSpace(sourceWavPath)) return false;
         if (!File.Exists(sourceWavPath)) return false;

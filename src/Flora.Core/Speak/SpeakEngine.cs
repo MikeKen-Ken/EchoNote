@@ -151,7 +151,7 @@ public sealed class SpeakEngine
                 status = State.Idle;
             }
             try { toDispose?.Dispose(); } catch { }
-            Log.Debug($"speak: press failed {e.Message}");
+            Log.Debug($"speak: press failed ({e.GetType().Name})");
             Problem?.Invoke(L.T("无法打开麦克风：") + e.Message);
             StateChanged?.Invoke();
         }
@@ -222,7 +222,7 @@ public sealed class SpeakEngine
         }
         catch (Exception e)
         {
-            Log.Debug($"speak: failed {e.Message}");
+            Log.Debug($"speak: failed ({e.GetType().Name})");
             Problem?.Invoke(L.T("说话功能出错：") + e.Message);
             Set(State.Idle);
         }
@@ -256,7 +256,7 @@ public sealed class SpeakEngine
         }
         catch (Exception e)
         {
-            Log.Debug($"speak: failed {e.Message}");
+            Log.Debug($"speak: failed ({e.GetType().Name})");
             Problem?.Invoke(L.T("说话功能出错：") + e.Message);
         }
         finally
@@ -339,7 +339,7 @@ public sealed class SpeakEngine
             }
             catch (Exception e)
             {
-                Log.Debug($"speak: ming failed {e.Message}, using a system voice");
+                Log.Debug($"speak: ming failed ({e.GetType().Name}), using a system voice");
             }
         }
         var wav = platform == null ? null : await platform.Synthesize(text, language, chosen);

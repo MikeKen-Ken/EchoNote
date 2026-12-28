@@ -129,7 +129,7 @@ public sealed class Recognizer : ISpeechRecognizer
             if (Fix != null && text.Length > 0)
             {
                 try { (text, fixes) = Fix(text); }
-                catch (Exception e) { Log.Debug($"glossary: fix failed {e.Message}"); }
+                catch (Exception e) { Log.Debug($"glossary: fix failed ({e.GetType().Name})"); }
             }
             return new Recognized(text, lang,
                 r.Tokens, r.Timestamps, fixes is { Count: > 0 } ? fixes : null);

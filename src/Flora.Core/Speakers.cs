@@ -567,7 +567,7 @@ public sealed class SpeakerTagger(Func<Voiceprints?> model)
         try { v = m.Embed(samples); }
         catch (Exception e)
         {
-            Log.Debug($"voiceprint failed: {e.Message}");
+            Log.Debug($"voiceprint failed ({e.GetType().Name})");
             return null;
         }
         if (v == null) return null;

@@ -8055,4 +8055,31 @@ Bob: I will handle integration testing</value>
   <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
     <value>Enter topic keywords to filter group memories locally…</value>
   </data>
+  <data name="磁盘空间不足，会议记录未能保存，请立即清理存储空间以免丢失内容" xml:space="preserve">
+    <value>Insufficient disk space. Meeting records could not be saved—please free up storage immediately to avoid data loss.</value>
+  </data>
+  <data name="会议记录保存失败（{0}），请检查磁盘权限或可用空间" xml:space="preserve">
+    <value>Failed to save meeting records ({0}). Check disk permissions or available space.</value>
+  </data>
+  <data name="存储空间不足" xml:space="preserve">
+    <value>Insufficient Storage</value>
+  </data>
+  <data name="12 位高安全配对解锁码" xml:space="preserve">
+    <value>12-character High-Security Pairing PIN</value>
+  </data>
+  <data name="12 位高安全配对解锁码（手机导入时输入）" xml:space="preserve">
+    <value>12-char high-security unlock PIN (enter on phone)</value>
+  </data>
+  <data name="✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码" xml:space="preserve">
+    <value>✓ Copied to clipboard. Paste on your phone and enter the pairing PIN shown above</value>
+  </data>
+  <data name="已识别加密配对二维码，请输入电脑端显示的配对解锁码：" xml:space="preserve">
+    <value>Encrypted pairing QR code recognized. Enter the pairing PIN shown on your computer:</value>
+  </data>
+  <data name="输入电脑端显示的配对解锁码" xml:space="preserve">
+    <value>Enter pairing PIN shown on computer</value>
+  </data>
+  <data name="配对码或解锁码不正确，请检查后重试" xml:space="preserve">
+    <value>Invalid pairing code or PIN. Please check and try again.</value>
+  </data>
 </root>

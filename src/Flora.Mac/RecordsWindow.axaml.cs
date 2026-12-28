@@ -50,7 +50,9 @@ public partial class RecordsWindow : Window
     private int snapshotsRenderGen;
     private bool isClosed;
     private string? currentAudioPath;
+    private double currentAudioStart;
     private bool draggingAudioSlider;
+    private bool showingSaveAlert;
 
     public RecordsWindow() : this(null!) { }
 
@@ -85,6 +87,8 @@ public partial class RecordsWindow : Window
         model.StateChanged += StateChanged;
         model.NotesChanged += OnNotesChanged;
         model.Glossary.Changed += GlossaryChanged;
+        model.SaveAlert += OnSaveAlert; model.SaveAlertCleared += OnSaveAlertCleared;
+        if (model.LatestSaveAlert is { } alert) ShowSaveError(alert.Message);
         WireProactive();
         Closed += (_, _) =>
         {
@@ -104,6 +108,7 @@ public partial class RecordsWindow : Window
             model.StateChanged -= StateChanged;
             model.NotesChanged -= OnNotesChanged;
             model.Glossary.Changed -= GlossaryChanged;
+            model.SaveAlert -= OnSaveAlert; model.SaveAlertCleared -= OnSaveAlertCleared;
         };
         PropertyChanged += (_, e) =>
         {
@@ -111,6 +116,11 @@ public partial class RecordsWindow : Window
         };
         Refresh();
     }
+
+    private void OnSaveAlert(string msg, bool _) => Dispatcher.UIThread.Post(() => ShowSaveError(msg));
+    private void OnSaveAlertCleared() => Dispatcher.UIThread.Post(ClearSaveError);
+    private void ShowSaveError(string msg) { showingSaveAlert = true; LibraryError.Text = msg; LibraryError.IsVisible = true; }
+    private void ClearSaveError() { if (!showingSaveAlert) return; showingSaveAlert = false; LibraryError.Text = ""; LibraryError.IsVisible = false; }
 
     private void OnReadingScaleChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
         Dispatcher.UIThread.Post(() => { if (!isClosed && selected != null) ShowDetail(selected, keepTab: true); });
@@ -273,7 +283,7 @@ public partial class RecordsWindow : Window
         var s = model.Store.Get(id);
         if (s == null) { Detail.IsVisible = false; return; }
         var switched = selected != id;
-        if (switched) LibraryError.IsVisible = false;
+        if (switched && !showingSaveAlert) LibraryError.IsVisible = false;
         selected = id;
         Detail.IsVisible = true;
         EmptyText.IsVisible = false;
@@ -293,6 +303,7 @@ public partial class RecordsWindow : Window
         {
             RenderAudioSection(snap);
             LineVM.Sync(lines, snap, displayMode: displayMode, canReplay: currentAudioPath != null);
+            if (snap.AudioStart > 0) foreach (var l in lines) if (l.T < snap.AudioStart) l.CanReplay = false;
             RenderSpeakers(snap);
             RenderSnapshots(snap);
         }
@@ -1114,22 +1125,21 @@ public partial class RecordsWindow : Window
 
     // MARK: Replay
 
-    private void RenderAudioSection(Session session) => ApplyAudioPath(AudioArchive.FindAudioFile(model.Store.SessionFolder(session.Id)));
+    private void RenderAudioSection(Session session) { currentAudioStart = session.AudioStart; ApplyAudioFiles(AudioArchive.FindAudioFiles(model.Store.SessionFolder(session.Id))); }
 
-    private void ApplyAudioPath(string? path)
+    private void ApplyAudioPath(string? path) =>
+        ApplyAudioFiles(path == null ? [] : (Path.GetDirectoryName(path) is { } dir ? AudioArchive.FindAudioFiles(dir) : [path]));
+
+    private void ApplyAudioFiles(IReadOnlyList<string> files)
     {
-        if (!string.Equals(path, currentAudioPath, StringComparison.Ordinal))
-        {
-            audioTimer.Stop();
-            audioPlayer.Unload();
-        }
+        var path = files.FirstOrDefault();
+        if (!string.Equals(path, currentAudioPath, StringComparison.Ordinal)) { audioTimer.Stop(); audioPlayer.Unload(); }
         currentAudioPath = path;
-        AudioReplayBar.IsVisible = path != null;
-        AudioFileActions.IsVisible = path != null;
-        foreach (var line in lines) line.CanReplay = path != null;
+        AudioReplayBar.IsVisible = AudioFileActions.IsVisible = path != null;
+        foreach (var line in lines) line.CanReplay = path != null && line.T >= currentAudioStart;
         AudioFileMissing.IsVisible = path == null && selected != model.Store.LiveId;
         if (path == null) return;
-        audioPlayer.Load(path);
+        if (files.Count > 1) audioPlayer.LoadPlaylist(files); else audioPlayer.Load(path);
         RefreshAudioBar();
     }
 
@@ -1206,21 +1216,23 @@ public partial class RecordsWindow : Window
     {
         if (e.InitialPressMouseButton != MouseButton.Left || sender is not Control { DataContext: LineVM vm } || selected is not { } id) return;
         e.Handled = true;
-        var path = AudioArchive.FindAudioFile(model.Store.SessionFolder(id));
-        ApplyAudioPath(path);
-        if (path == null)
-        {
-            model.Say(L.T("本场会议未保留本地录音，可在「设置 › 会议」开启录音回听"));
-            return;
-        }
-        audioPlayer.PlayFrom(path, Math.Max(0, vm.T - 0.3));
+        var files = AudioArchive.FindAudioFiles(model.Store.SessionFolder(id));
+        ApplyAudioFiles(files);
+        if (files.Count == 0) { model.Say(L.T("本场会议未保留本地录音，可在「设置 › 会议」开启录音回听")); return; }
+        var audioPos = vm.T - currentAudioStart;
+        if (audioPos < 0) { model.Say(L.T("此处没有对应录音，已保留文字定位。")); return; }
+        audioPlayer.PlayFrom(files, Math.Max(0, audioPos - 0.3));
         RefreshAudioBar();
     }
 
     private void AudioPlay_Click(object? sender, RoutedEventArgs e)
     {
         if (currentAudioPath == null) return;
-        if (!audioPlayer.IsLoaded) audioPlayer.Load(currentAudioPath);
+        if (!audioPlayer.IsLoaded && selected is { } id)
+        {
+            var files = AudioArchive.FindAudioFiles(model.Store.SessionFolder(id));
+            if (files.Count > 1) audioPlayer.LoadPlaylist(files); else if (files.Count == 1) audioPlayer.Load(files[0]);
+        }
         audioPlayer.Toggle();
         RefreshAudioBar();
     }

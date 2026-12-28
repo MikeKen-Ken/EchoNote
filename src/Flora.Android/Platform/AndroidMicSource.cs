@@ -158,7 +158,7 @@ public sealed class AndroidMicSource : IAudioSource
             }
             catch (Exception e)
             {
-                Log.Debug($"mic: StartRecording failed ({e.GetType().Name}: {e.Message})");
+                Log.Debug($"mic: StartRecording failed ({e.GetType().Name}, 0x{e.HResult:X8})");
                 ReleaseAudioRecord(created);
                 Failed?.Invoke(L.T("无法打开麦克风：") + e.Message);
                 return;
@@ -211,7 +211,7 @@ public sealed class AndroidMicSource : IAudioSource
             }
             catch (Exception e)
             {
-                Log.Debug($"mic: capture thread start failed ({e.GetType().Name}: {e.Message})");
+                Log.Debug($"mic: capture thread start failed ({e.GetType().Name})");
                 lock (stateGate)
                 {
                     running = false;
@@ -364,7 +364,7 @@ public sealed class AndroidMicSource : IAudioSource
         }
         catch (Exception e)
         {
-            Log.Debug($"mic: {source} at {sampleRate} Hz init failed ({e.GetType().Name}: {e.Message})");
+            Log.Debug($"mic: {source} at {sampleRate} Hz init failed ({e.GetType().Name}, 0x{e.HResult:X8})");
         }
 
         ReleaseAudioRecord(candidate);
@@ -412,7 +412,7 @@ public sealed class AndroidMicSource : IAudioSource
                 catch (Exception e)
                 {
                     if (!running) break;
-                    Log.Debug($"mic: read exception ({e.GetType().Name}: {e.Message})");
+                    Log.Debug($"mic: read exception ({e.GetType().Name})");
                     Failed?.Invoke(L.T("无法打开麦克风：") + e.Message);
                     break;
                 }

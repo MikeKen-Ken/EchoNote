@@ -432,8 +432,9 @@ public partial class RecordsLiveWorkspace
         ApplyAudioPath(path, loadSync: true);
         if (path == null) return "本场会议未保留本地录音，可在「设置 › 会议与纪要」开启录音回听";
         if (!audioPlayer.IsLoaded) return "录音暂时无法播放，请检查文件和输出设备。";
-        if (!double.IsFinite(seconds) || seconds < 0 || seconds >= audioPlayer.DurationSeconds) return "此处没有对应录音，已保留文字定位。";
-        try { audioPlayer.PlayFrom(path, Math.Max(0, seconds - 0.3)); RefreshAudioBar(); return null; }
+        var audioPos = seconds - currentAudioStart;
+        if (!double.IsFinite(audioPos) || audioPos < 0 || audioPos >= audioPlayer.DurationSeconds) return "此处没有对应录音，已保留文字定位。";
+        try { audioPlayer.PlayFrom(path, Math.Max(0, audioPos - 0.3)); RefreshAudioBar(); return null; }
         catch { audioPlayer.Unload(); return "录音暂时无法播放，请检查文件和输出设备。"; }
     }
 

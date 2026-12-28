@@ -32,7 +32,7 @@ public abstract class WorkspaceViewModelBase : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            Log.Debug($"ui-vm: {ex.GetType().Name}: {ex.Message}");
+            Log.Debug($"ui-vm: {ex.GetType().Name} (0x{ex.HResult:X8})");
             onError?.Invoke(ex);
         }
     }

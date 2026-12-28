@@ -340,7 +340,7 @@ public sealed class TranslationService(AiClient ai)
                     backoff = resting.TryGetValue(e.Id, out var r) ? Math.Min(300, r.Backoff * 2) : 15;
                     resting[e.Id] = (DateTime.Now.AddSeconds(backoff), backoff);
                 }
-                Log.Debug($"translate {e.Id} failed: {ex.GetType().Name} {ex.Message}, resting {backoff:0} s");
+                Log.Debug($"translate {e.Id} failed: {((ex as HttpRequestException)?.StatusCode is { } sc ? $"HTTP {(int)sc}" : ex.GetType().Name)}, resting {backoff:0} s");
             }
         }
         var fireLimited = false;

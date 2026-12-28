@@ -14,6 +14,9 @@ public sealed class SyncManifest
     public int Version { get; set; } = 1;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public bool Encrypted { get; set; }
+    public long Revision { get; set; }
+    public string? WriterDeviceId { get; set; }
+    public string? WriteNonce { get; set; }
     public Dictionary<string, SyncSessionEntry> Sessions { get; set; } = new(StringComparer.Ordinal);
     public SyncBlobRef? Glossary { get; set; }
     public SyncBlobRef? Templates { get; set; }

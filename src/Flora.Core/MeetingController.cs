@@ -5,7 +5,7 @@ namespace Flora;
 
 /// Wires one meeting together: listening → lines in the record → translation → notes, and the live
 /// subtitle (last line + the line being said). UI-free: events fire on worker threads.
-public sealed class MeetingController
+public sealed partial class MeetingController
 {
     /// `LineId`: the finished line shown (for whose voice it is), nil while nothing is.
     /// Source and Translation are the running streams (recent lines and the one being said);
@@ -599,36 +599,6 @@ public sealed class MeetingController
         }
     }
 
-    private string? ArchiveTakeAudio(string id, string?[] audio, bool wasResumedTake)
-    {
-        if (wasResumedTake)
-        {
-            var folder = store.SessionFolder(id);
-            var existingWav = Path.Combine(folder, "audio.wav");
-            if (File.Exists(existingWav) && new FileInfo(existingWav).Length > 44)
-            {
-                var tempMix = Path.Combine(folder, $"audio.resume-mix-{Guid.NewGuid():N}.tmp.wav");
-                var tempCombined = Path.Combine(folder, $"audio.resume-all-{Guid.NewGuid():N}.tmp.wav");
-                try
-                {
-                    if (AudioArchive.MixWavsToMonoPcm16(audio, tempMix))
-                    {
-                        File.Copy(existingWav, tempCombined, overwrite: true);
-                        Pcm16WavWriter.TryRepairHeader(tempCombined);
-                        if (AudioArchive.AppendWavSamples(tempCombined, tempMix))
-                            return ArchiveAudio!(id, [tempCombined, null]);
-                    }
-                }
-                finally
-                {
-                    try { if (File.Exists(tempMix)) File.Delete(tempMix); } catch { }
-                    try { if (File.Exists(tempCombined)) File.Delete(tempCombined); } catch { }
-                }
-            }
-        }
-        return ArchiveAudio!(id, audio);
-    }
-
     // MARK: The recording for the after-meeting check
 
     private void StartRecording(string id, bool resuming = false)
@@ -649,7 +619,7 @@ public sealed class MeetingController
         }
         catch (Exception e)
         {
-            Log.Debug($"meeting: can't keep the recording {e.Message}");
+            Log.Debug($"meeting: can't keep the recording ({e.GetType().Name})");
             lock (recordingGate) for (var ch = 0; ch < 2; ch++) { recording[ch]?.Dispose(); recording[ch] = null; }
         }
     }
@@ -890,7 +860,7 @@ public sealed class MeetingController
         }
         catch (Exception e)
         {
-            Log.Debug($"redo: failed {e.Message}");
+            Log.Debug($"redo: failed ({e.GetType().Name})");
         }
         finally
         {
@@ -1343,7 +1313,7 @@ public sealed class MeetingController
             Render();
             TranslateLine(sessionId, lineId);
         }
-        catch (Exception e) { Log.Debug($"glossary: AI check failed {e.Message}"); }
+        catch (Exception e) { Log.Debug($"glossary: AI check failed ({e.GetType().Name})"); }
     }
 
     private void QueueRefine(Func<float[], CancellationToken, Task<Recognized?>> refine, string sessionId, string lineId,

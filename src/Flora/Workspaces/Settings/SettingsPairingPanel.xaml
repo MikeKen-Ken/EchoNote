@@ -31,8 +31,8 @@
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="{local:Loc Key='换一个'}" Style="{StaticResource GhostBtn}" Click="Regen_Click"/>
                                 <StackPanel>
-                                    <TextBlock Text="{local:Loc Key='6 位配对解锁码'}" FontSize="11" Foreground="{DynamicResource Muted}"/>
-                                    <TextBlock x:Name="PinText" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource Primary}"/>
+                                    <TextBlock Text="{local:Loc Key='12 位高安全配对解锁码'}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                    <TextBlock x:Name="PinText" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource Primary}"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>

@@ -183,7 +183,7 @@ public sealed partial class AndroidAppModel : AppModelBase
         if (!ModelsReady) return false;
         return await RunModelLoadingAsync(_ => LoadCore(), e =>
         {
-            Log.Debug($"app: recognizer failed {e.Message}");
+            Log.Debug($"app: recognizer failed ({e.GetType().Name})");
             Say(L.T("识别模型加载失败：") + e.Message);
         });
     }
@@ -221,7 +221,7 @@ public sealed partial class AndroidAppModel : AppModelBase
                     {
                         printsFailed = true;
                         Say(L.T("声纹模型不可用，本次仅转写。"));
-                        Log.Debug($"voiceprint model failed to load: {e.Message}");
+                        Log.Debug($"voiceprint model failed to load ({e.GetType().Name})");
                     }
                     return voiceprints;
                 }

@@ -67,6 +67,8 @@ public sealed class MainActivity : AppCompatActivity
     private string? pendingSharedTitle;
     private string? pendingSharedBilibiliText;
     private AndroidX.AppCompat.App.AlertDialog? updateDialog;
+    private AndroidX.AppCompat.App.AlertDialog? saveAlertDialog;
+    private (string Message, bool IsDiskFull)? pendingSaveAlert;
     private static bool keyStoreSelfTested;
     private static bool startupUpdateChecked;
     private bool startupUpdateCheckInFlight;
@@ -118,6 +120,9 @@ public sealed class MainActivity : AppCompatActivity
         Model.StateChanged += OnModelStateChanged;
         Model.MeetingEnded += OnMeetingEnded;
         Model.Toast += OnModelToast;
+        Model.SaveAlert += OnSaveAlert;
+        Model.SaveAlertCleared += OnSaveAlertCleared;
+        if (Model.LatestSaveAlert is { } activeAlert) pendingSaveAlert = activeAlert;
         ApplyLanguage();
         if (SupportFragmentManager.FindFragmentById(Resource.Id.tabContainer) == null)
         {
@@ -456,6 +461,11 @@ public sealed class MainActivity : AppCompatActivity
         Model.ApplyScreenSecurity(this);
         Flora.App.Platform.PocketJobs.Kick(this, restore: true);
         ApplyLanguage();
+        if (pendingSaveAlert is { } pending)
+        {
+            pendingSaveAlert = null;
+            ShowSaveAlertDialog(pending.Message, pending.IsDiskFull);
+        }
         if (Model.Settings.OnboardingDone && Model.Models.Ready)
             ScheduleStartupUpdateCheckOnce();
     }
@@ -485,10 +495,14 @@ public sealed class MainActivity : AppCompatActivity
         ClearPendingSharedMedia();
         updateDialog?.Dismiss();
         updateDialog = null;
+        saveAlertDialog?.Dismiss();
+        saveAlertDialog = null;
         L.Changed -= OnLanguageChanged;
         Model.StateChanged -= OnModelStateChanged;
         Model.MeetingEnded -= OnMeetingEnded;
         Model.Toast -= OnModelToast;
+        Model.SaveAlert -= OnSaveAlert;
+        Model.SaveAlertCleared -= OnSaveAlertCleared;
         if (bottomNav != null) bottomNav.ItemSelected -= OnNavItemSelected;
         base.OnDestroy();
     }
@@ -524,6 +538,36 @@ public sealed class MainActivity : AppCompatActivity
         if (IsDestroyed || IsFinishing || string.IsNullOrWhiteSpace(message)) return;
         Android.Widget.Toast.MakeText(this, message, ToastLength.Long)?.Show();
     });
+
+    private void OnSaveAlert(string message, bool isDiskFull) => Model.Ui(() =>
+    {
+        if (IsDestroyed || IsFinishing) return;
+        if (!isResumed)
+        {
+            pendingSaveAlert = (message, isDiskFull);
+            return;
+        }
+        ShowSaveAlertDialog(message, isDiskFull);
+    });
+
+    private void OnSaveAlertCleared() => Model.Ui(() =>
+    {
+        pendingSaveAlert = null;
+        if (IsDestroyed || IsFinishing) return;
+        saveAlertDialog?.Dismiss();
+        saveAlertDialog = null;
+    });
+
+    private void ShowSaveAlertDialog(string message, bool isDiskFull)
+    {
+        if (IsDestroyed || IsFinishing || !isResumed) return;
+        saveAlertDialog?.Dismiss();
+        saveAlertDialog = new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(this)
+            .SetTitle(isDiskFull ? L.T("存储空间不足") : L.T("保存失败"))!
+            .SetMessage(message)!
+            .SetPositiveButton(L.T("知道了"), (_, _) => { })!
+            .Show();
+    }
 
     private void ApplyLanguage()
     {

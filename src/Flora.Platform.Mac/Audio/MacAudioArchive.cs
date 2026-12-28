@@ -26,6 +26,100 @@ public static class MacAudioArchive
         }
     }
 
+    /// Decodes ordered input audio files (.m4a/.wav/.opus) to 16 kHz mono PCM16 WAVs, concatenates them,
+    /// and encodes a single AAC `.m4a` at `outputM4aPath`. Returns false without touching inputs on failure.
+    public static bool ConcatToM4a(IReadOnlyList<string> inputs, string outputM4aPath)
+    {
+        if (inputs == null || inputs.Count == 0 || string.IsNullOrWhiteSpace(outputM4aPath)) return false;
+        foreach (var path in inputs)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length <= 44) return false;
+            }
+            catch { return false; }
+        }
+
+        var outDir = Path.GetDirectoryName(outputM4aPath);
+        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+        var workDir = string.IsNullOrEmpty(outDir) ? Path.GetTempPath() : outDir;
+        var nonce = Guid.NewGuid().ToString("N");
+        var combinedWav = Path.Combine(workDir, $"audio.concat-{nonce}.tmp.wav");
+        var tempM4a = Path.Combine(workDir, $"audio.concat-{nonce}.tmp.m4a");
+        var partWav = Path.Combine(workDir, $"audio.concat-part-{nonce}.tmp.wav");
+
+        try
+        {
+            var hasCombined = false;
+            foreach (var input in inputs)
+            {
+                try { if (File.Exists(partWav)) File.Delete(partWav); } catch { }
+                if (!DecodeToWav16k(input, partWav)) return false;
+                if (!hasCombined)
+                {
+                    File.Move(partWav, combinedWav, overwrite: true);
+                    hasCombined = true;
+                }
+                else if (!AudioArchive.AppendWavSamples(combinedWav, partWav))
+                {
+                    return false;
+                }
+            }
+            if (!hasCombined || !File.Exists(combinedWav) || new FileInfo(combinedWav).Length <= 44) return false;
+            if (!Encode(combinedWav, tempM4a)) return false;
+            if (File.Exists(tempM4a) && new FileInfo(tempM4a).Length > 128)
+            {
+                File.Move(tempM4a, outputM4aPath, overwrite: true);
+                return true;
+            }
+            return false;
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"audio: concat to m4a failed ({e.GetType().Name})");
+            return false;
+        }
+        finally
+        {
+            try { if (File.Exists(partWav)) File.Delete(partWav); } catch { }
+            try { if (File.Exists(combinedWav)) File.Delete(combinedWav); } catch { }
+            try { if (File.Exists(tempM4a)) File.Delete(tempM4a); } catch { }
+        }
+    }
+
+    private static bool DecodeToWav16k(string sourcePath, string targetWavPath)
+    {
+        try
+        {
+            var native = MacNative.hy_media_to_wav16k(sourcePath, targetWavPath);
+            if (native == 0 && File.Exists(targetWavPath) && new FileInfo(targetWavPath).Length > 44)
+                return true;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+
+        try
+        {
+            var start = new ProcessStartInfo("/usr/bin/afconvert")
+            {
+                ArgumentList = { "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", sourcePath, targetWavPath },
+                UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true,
+            };
+            using var p = Process.Start(start);
+            if (p == null) return false;
+            p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit();
+            return p.ExitCode == 0 && File.Exists(targetWavPath) && new FileInfo(targetWavPath).Length > 44;
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"audio: afconvert decode failed ({e.GetType().Name})");
+            return false;
+        }
+    }
+
     private static bool Encode(string wav, string m4a)
     {
         try

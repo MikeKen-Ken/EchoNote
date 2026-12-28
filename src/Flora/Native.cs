@@ -191,13 +191,13 @@ internal static class Native
         }
         catch (Exception e)
         {
-            Log.Debug($"login item: {e.Message}");
+            Log.Debug($"login item: {e.GetType().Name} (0x{e.HResult:X8})");
         }
     }
 
     public static void Open(string target)
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
-        catch (Exception e) { Log.Debug($"open: {e.Message}"); }
+        catch (Exception e) { Log.Debug($"open: {e.GetType().Name} (0x{e.HResult:X8})"); }
     }
 }

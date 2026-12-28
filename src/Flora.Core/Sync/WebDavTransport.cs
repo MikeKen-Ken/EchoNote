@@ -7,7 +7,7 @@ namespace Flora.Sync;
 /// Zero-dependency WebDAV transport over .NET HttpClient.
 /// Handles Nutstore/Nextcloud/NAS quirks: unquoted raw ETag headers, unquoted If-None-Match/If-Match,
 /// idempotent MKCOL (201/405), and automatic nested parent directory creation.
-public sealed class WebDavTransport : ISyncTransport
+public sealed class WebDavTransport : ISyncTransport, ISyncTransportCapabilities
 {
     private static readonly HttpMethod PropFindMethod = new("PROPFIND");
     private static readonly HttpMethod MkColMethod = new("MKCOL");
@@ -16,15 +16,20 @@ public sealed class WebDavTransport : ISyncTransport
     private readonly bool ownsHttp;
     private readonly Uri serverBaseUri;
     private readonly string rootFolder;
+    private readonly bool isNutstore;
     private readonly HashSet<string> knownDirs = new(StringComparer.Ordinal);
     private readonly object dirGate = new();
     private readonly SemaphoreSlim mkcolGate = new(1, 1);
+
+    bool ISyncTransportCapabilities.SupportsStrictIfMatch => !isNutstore;
+    bool ISyncTransportCapabilities.PutReturnsETag => !isNutstore;
 
     public WebDavTransport(string serverUrl, string remoteFolder, string username, string password, HttpMessageHandler? handler = null)
     {
         var normalized = (serverUrl ?? "").Trim();
         if (!normalized.EndsWith('/')) normalized += "/";
         serverBaseUri = new Uri(normalized, UriKind.Absolute);
+        isNutstore = serverBaseUri.Host.Contains("jianguoyun.com", StringComparison.OrdinalIgnoreCase);
         rootFolder = (remoteFolder ?? "FloraSync").Trim().Replace('\\', '/').Trim('/');
         if (rootFolder.Length == 0) rootFolder = "FloraSync";
         SyncPathValidator.ValidateRelativePath(rootFolder);

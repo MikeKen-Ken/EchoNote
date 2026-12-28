@@ -36,7 +36,7 @@ namespace Flora.App.UI;
         | ConfigChanges.ScreenLayout
         | ConfigChanges.SmallestScreenSize)]
 [Register("app.echonote.mobile.UI.CloudSyncActivity")]
-public sealed class CloudSyncActivity : AppCompatActivity
+public sealed partial class CloudSyncActivity : AppCompatActivity
 {
     private int ColorInk => AndroidTheme.ColorOf(this, Resource.Color.flora_ink);
     private int ColorMuted => AndroidTheme.ColorOf(this, Resource.Color.flora_muted);
@@ -895,130 +895,5 @@ public sealed class CloudSyncActivity : AppCompatActivity
         var pixels = new int[w * h];
         bitmap.GetPixels(pixels, 0, w, 0, 0, w, h);
         return ConfigPairing.DecodeQrArgb(pixels, w, h);
-    }
-
-    private void HandleScannedQr(string? decoded)
-    {
-        if (IsFinishing || IsDestroyed) return;
-        if (!ConfigPairing.LooksLikePairingCode(decoded))
-        {
-            Toast.MakeText(this, L.T("未识别到拾声配对二维码，请重试或改用粘贴配对码"), ToastLength.Long)?.Show();
-            return;
-        }
-        ShowPairingPinDialog(decoded!.Trim());
-    }
-
-    private void ShowPairingPinDialog(string code)
-    {
-        var wrap = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        wrap.SetPadding(Dp(20), Dp(12), Dp(20), Dp(4));
-
-        var note = new TextView(this)
-        {
-            Text = L.T("已识别加密配对二维码，请输入电脑端显示的 6 位解锁码："),
-            TextSize = 13f,
-        };
-        note.SetTextColor(new Color(ColorMuted));
-        wrap.AddView(note);
-
-        var pinBox = new EditText(this)
-        {
-            Hint = "000000",
-            TextSize = 18f,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                TopMargin = Dp(10),
-            },
-        };
-        pinBox.SetSingleLine(true);
-        pinBox.InputType = InputTypes.ClassNumber;
-        pinBox.SetTextColor(new Color(ColorInk));
-        pinBox.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
-        pinBox.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, Dp(10));
-        wrap.AddView(pinBox);
-
-        new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("输入配对解锁码"))!
-            .SetView(wrap)!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .SetPositiveButton(L.T("解密并导入"), (_, _) => _ = TryImportPairingAsync(code, pinBox.Text ?? ""))!
-            .Show();
-    }
-
-    private void ShowPastePairingDialog()
-    {
-        var wrap = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        wrap.SetPadding(Dp(20), Dp(12), Dp(20), Dp(4));
-
-        var clip = (GetSystemService(ClipboardService) as ClipboardManager)?.PrimaryClip?.GetItemAt(0)?.Text?.Trim();
-        var prefill = ConfigPairing.LooksLikePairingCode(clip) ? clip : "";
-
-        var codeBox = new EditText(this)
-        {
-            Text = prefill,
-            Hint = L.T("先在电脑端点击「复制加密配对码」，再粘贴到这里"),
-            TextSize = 13f,
-            Gravity = GravityFlags.Top | GravityFlags.Start,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent),
-        };
-        codeBox.SetMinLines(3);
-        codeBox.SetMaxLines(5);
-        codeBox.SetTextColor(new Color(ColorInk));
-        codeBox.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
-        codeBox.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, Dp(10));
-        wrap.AddView(codeBox);
-
-        var pinBox = new EditText(this)
-        {
-            Hint = L.T("输入电脑端显示的 6 位解锁码"),
-            TextSize = 15f,
-            LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-            {
-                TopMargin = Dp(10),
-            },
-        };
-        pinBox.SetSingleLine(true);
-        pinBox.InputType = InputTypes.ClassNumber;
-        pinBox.SetTextColor(new Color(ColorInk));
-        pinBox.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
-        pinBox.Background = LiveNotesViewBuilder.MakeRounded(ColorGround, Dp(10));
-        wrap.AddView(pinBox);
-
-        new MaterialAlertDialogBuilder(this)
-            .SetTitle(L.T("粘贴加密配对码"))!
-            .SetView(wrap)!
-            .SetNegativeButton(L.T("取消"), (_, _) => { })!
-            .SetPositiveButton(L.T("解密并导入"), (_, _) => _ = TryImportPairingAsync(codeBox.Text ?? "", pinBox.Text ?? ""))!
-            .Show();
-
-        if (!string.IsNullOrEmpty(prefill)) pinBox.RequestFocus();
-    }
-
-    private async Task TryImportPairingAsync(string code, string pin)
-    {
-        var cleanPin = new string((pin ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
-        ShowFeedback(L.T("正在解密配对配置…"), ColorMuted);
-        var payload = await Task.Run(() => ConfigPairing.Decode(code, cleanPin));
-        if (IsFinishing || IsDestroyed) return;
-        if (payload == null)
-        {
-            ShowFeedback(L.T("配对码或 6 位解锁码不正确，请检查后重试"), ColorWarn);
-            Toast.MakeText(this, L.T("配对码或 6 位解锁码不正确，请检查后重试"), ToastLength.Long)?.Show();
-            return;
-        }
-
-        var (syncOk, aiOk) = ConfigPairing.Apply(payload, Model.Settings, Model.Ai);
-        LoadFromSettings();
-        RefreshStatus();
-
-        var imported = new List<string>();
-        if (syncOk) imported.Add(L.T("云同步"));
-        if (aiOk) imported.Add(L.T("AI 服务"));
-        var summary = string.Join(" + ", imported);
-        ShowFeedback(L.F("已导入：{0}，正在验证连接…", summary), ColorOnAir);
-        Toast.MakeText(this, L.F("已成功导入：{0}", summary), ToastLength.Long)?.Show();
-
-        if (aiOk) _ = Model.Ai.Check();
-        if (syncOk) _ = RunSyncAsync();
     }
 }

@@ -263,7 +263,7 @@ public sealed class MeetingForegroundService : Service
                 }
             }
 
-            Log.Debug($"fgs: StartForegroundService failed ({e.GetType().Name}: {e.Message})");
+            Log.Debug($"fgs: StartForegroundService failed ({e.GetType().Name})");
             Model.Say(L.T("无法打开麦克风：") + e.Message);
         }
     }
@@ -651,7 +651,7 @@ public sealed class MeetingForegroundService : Service
         }
         catch (Exception e)
         {
-            Log.Debug($"fgs: start listening threw ({e.GetType().Name}: {e.Message})");
+            Log.Debug($"fgs: start listening threw ({e.GetType().Name})");
             started = false;
         }
 
@@ -1114,7 +1114,7 @@ public sealed class MeetingForegroundService : Service
             }
             catch (Exception e)
             {
-                Log.Debug($"fgs: background task failed ({e.GetType().Name}: {e.Message})");
+                Log.Debug($"fgs: background task failed ({e.GetType().Name})");
             }
             finally
             {
@@ -1293,7 +1293,7 @@ public sealed class MeetingForegroundService : Service
         }
         catch (Exception e) when (IsForegroundStartBlocked(e))
         {
-            Log.Debug($"fgs: StartMicForeground blocked ({e.GetType().Name}: {e.Message})");
+            Log.Debug($"fgs: StartMicForeground blocked ({e.GetType().Name})");
             return false;
         }
     }
@@ -1313,7 +1313,7 @@ public sealed class MeetingForegroundService : Service
         }
         catch (Exception e) when (IsForegroundStartBlocked(e))
         {
-            Log.Debug($"fgs: StartPostProcessForeground blocked ({e.GetType().Name}: {e.Message})");
+            Log.Debug($"fgs: StartPostProcessForeground blocked ({e.GetType().Name})");
             return false;
         }
     }

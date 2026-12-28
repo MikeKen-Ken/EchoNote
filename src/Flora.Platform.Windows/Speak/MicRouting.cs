@@ -56,7 +56,7 @@ public static class DefaultDevices
         }
         catch (Exception e)
         {
-            Log.Debug($"devices: set default failed {e.Message}");
+            Log.Debug($"devices: set default failed ({e.GetType().Name}, 0x{e.HResult:X8})");
             return false;
         }
         finally
@@ -247,7 +247,7 @@ public static class VirtualCable
         }
         catch (Exception e)
         {
-            Log.Debug($"vbcable: install failed {e.Message}");
+            Log.Debug($"vbcable: install failed ({e.GetType().Name}, 0x{e.HResult:X8})");
             return (InstallResult.Failed, e.Message);
         }
         finally

@@ -18,11 +18,11 @@ public sealed class PairingWindow : Window
     private readonly CheckBox includeAiBox;
     private readonly Path qr = new() { Fill = Palette.Ink, Stretch = Stretch.Uniform, Width = 228, Height = 228, IsVisible = false };
     private readonly TextBlock emptyNote;
-    private readonly TextBlock pinText = new() { FontSize = 22, FontWeight = FontWeight.Bold, Foreground = Palette.Primary, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly TextBlock pinText = new() { FontSize = 19, FontWeight = FontWeight.Bold, Foreground = Palette.Primary, Margin = new Thickness(0, 2, 0, 0) };
     private readonly TextBlock copyStatus = new() { FontSize = 12, Foreground = Palette.OnAir, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), IsVisible = false };
     private readonly Button copyBtn = new() { Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 6) };
 
-    private string currentPin = ConfigPairing.GeneratePin();
+    private string currentPin = ConfigPairing.GenerateStrongPin();
     private string? currentCode;
     private int copyEpoch;
     private int rebuildEpoch;
@@ -83,14 +83,14 @@ public sealed class PairingWindow : Window
         var regen = new Button { Classes = { "ghost" }, Content = L.T("换一个"), VerticalAlignment = VerticalAlignment.Center };
         regen.Click += (_, _) =>
         {
-            currentPin = ConfigPairing.GeneratePin();
+            currentPin = ConfigPairing.GenerateStrongPin();
             Rebuild();
         };
         DockPanel.SetDock(regen, Dock.Right);
         var pinInfo = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { new TextBlock { Text = L.T("6 位配对解锁码（手机导入时输入）"), FontSize = 11.5, Foreground = Palette.Grey }, pinText },
+            Children = { new TextBlock { Text = L.T("12 位高安全配对解锁码（手机导入时输入）"), FontSize = 11.5, Foreground = Palette.Grey }, pinText },
         };
         root.Children.Add(new Border
         {
@@ -118,7 +118,7 @@ public sealed class PairingWindow : Window
         await clipboard.SetTextAsync(currentCode);
         copyBtn.Content = L.T("✓ 已复制配对码");
         copyBtn.Background = Palette.OnAir;
-        copyStatus.Text = L.T("✓ 已复制到剪贴板，请在手机端粘贴并输入上方 6 位解锁码");
+        copyStatus.Text = L.T("✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码");
         copyStatus.IsVisible = true;
         await Task.Delay(2500);
         if (epoch != copyEpoch || !IsVisible) return;
@@ -133,7 +133,7 @@ public sealed class PairingWindow : Window
         copyBtn.Content = L.T("复制加密配对码");
         copyBtn.ClearValue(BackgroundProperty);
         copyStatus.IsVisible = false;
-        pinText.Text = $"{currentPin[..3]} {currentPin[3..]}";
+        pinText.Text = ConfigPairing.FormatPin(currentPin);
         var includeSync = includeSyncBox.IsChecked == true;
         var includeAi = includeAiBox.IsChecked == true;
         var pin = currentPin;

@@ -146,7 +146,7 @@ public sealed class Glossary
         catch (Exception e)
         {
             loadError = e;
-            Log.Debug($"glossary: can't read {e.Message}");
+            Log.Debug($"glossary: can't read ({e.GetType().Name})");
             terms = [];
             scopes = [];
         }
@@ -168,7 +168,7 @@ public sealed class Glossary
             foreach (var g in scopes.Keys.Where(g => terms.All(t => t.Group != g)).ToList()) scopes.Remove(g);
             Write(ScopesPath, JsonSerializer.Serialize(scopes, Json.Options));
         }
-        catch (Exception e) { Log.Debug($"glossary: can't save {e.Message}"); }
+        catch (Exception e) { Log.Debug($"glossary: can't save ({e.GetType().Name})"); }
     }
 
     private static void Write(string file, string json)

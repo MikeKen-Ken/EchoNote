@@ -400,7 +400,7 @@ public static class MediaImport
         try { return new VoiceActivityDetector(config, 60); }
         catch (Exception e)
         {
-            Log.Debug($"media-import: VAD failed {e.Message}");
+            Log.Debug($"media-import: VAD failed ({e.GetType().Name})");
             throw new InvalidOperationException(L.T("语音检测模型加载失败"));
         }
     }

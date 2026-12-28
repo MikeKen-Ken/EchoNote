@@ -37,6 +37,7 @@ public sealed class MacAppModel : AppModelBase
     })
     {
         Routing = new MacMicRouting(Settings);
+        Store.ConcatAudio = MacAudioArchive.ConcatToM4a;
         // Preserve any recordings left behind by a crash and repair truncated WAV headers safely.
         if (!preview)
         {
@@ -93,7 +94,7 @@ public sealed class MacAppModel : AppModelBase
                 catch (Exception e)
                 {
                     printsFailed = true;
-                    Log.Debug($"voiceprint model failed to load: {e.Message}");
+                    Log.Debug($"voiceprint model failed to load ({e.GetType().Name})");
                 }
                 return prints;
             }
@@ -108,7 +109,7 @@ public sealed class MacAppModel : AppModelBase
             var meeting = new MeetingController(Settings, Store, Translator, Notes, listen, SystemLanguages,
                 tagger, new SpeakerNamer(Ai, Store), Voices);
             var speak = new SpeakEngine(Settings, rec, Translator, () => meeting.TheirLanguage, SystemLanguages, Ai, new MacSpeakPlatform());
-            WireMeetingEvents(meeting, (id, paths) => MacAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths));
+            WireMeetingEvents(meeting, (id, paths) => MacAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths), MacAudioArchive.ConcatToM4a);
             meeting.Redo = (slice, lines, step) => Prints() is { } vp ? MeetingRedo.Run(slice, lines, vp.Embed, rec.Recognize, step) : null;
             speak.MyMic = Routing.MyMicId;
             speak.StateChanged += () => Ui(() => SpeakChanged?.Invoke());
@@ -255,7 +256,7 @@ public sealed class MacAppModel : AppModelBase
             if (!ModelsReady) return false;
             return await RunModelLoadingAsync(Load, e =>
             {
-                Log.Debug($"app: recognizer failed {e.Message}");
+                Log.Debug($"app: recognizer failed ({e.GetType().Name})");
                 Say(L.T("识别模型加载失败：") + e.Message);
             });
         }
@@ -466,7 +467,7 @@ public sealed class MacAppModel : AppModelBase
             _ = Task.Run(() =>
             {
                 try { Routing.Apply(); }
-                catch (Exception e) { Log.Debug($"routing: {e.Message}"); }
+                catch (Exception e) { Log.Debug($"routing: ({e.GetType().Name})"); }
             });
         }
         if (!Settings.SpeakEnabled)
@@ -577,7 +578,7 @@ public sealed class MacAppModel : AppModelBase
         Log.Debug("app: shutting down");
         keyWatch?.Dispose();
         try { Routing.Restore(); }
-        catch (Exception e) { Log.Debug($"routing: restore failed {e.Message}"); }
+        catch (Exception e) { Log.Debug($"routing: restore failed ({e.GetType().Name})"); }
         ShutdownBase();
     }
 }

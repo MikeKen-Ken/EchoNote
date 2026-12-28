@@ -509,7 +509,7 @@ internal sealed class QwenWorker : IQwenWorker
         var text = raw.Text;
         IReadOnlyList<TermFix>? fixes = null;
         try { (text, fixes) = fix(text); }
-        catch (Exception e) { Log.Debug($"glossary: fix failed {e.Message}"); }
+        catch (Exception e) { Log.Debug($"glossary: fix failed ({e.GetType().Name})"); }
         return new Recognized(text, raw.Lang, raw.Tokens, raw.Times, fixes is { Count: > 0 } ? fixes : null);
     }
 

@@ -138,6 +138,9 @@ public sealed partial class SessionStore
 {
     private const float MergeVoiceSimThreshold = 0.65f;
 
+    /// Optional platform audio concatenator for preserving source recordings as a single `.m4a` on merge.
+    public Func<IReadOnlyList<string>, string, bool>? ConcatAudio { get; set; }
+
     /// Re-opens an ended meeting as the active live session so recording continues into the same record.
     public Session Resume(string id)
     {
@@ -304,7 +307,6 @@ public sealed partial class SessionStore
             AutomaticNotesDisabled = ordered.Any(s => s.AutomaticNotesDisabled),
             StartedAt = first.StartedAt.ToUniversalTime(),
             EndedAt = endedAt,
-            HasAudio = false,
             Notes = null,
             TemplateId = ordered.Select(s => s.TemplateId).FirstOrDefault(t => !string.IsNullOrEmpty(t)),
             SpeakerDisplay = ordered.Select(s => s.SpeakerDisplay).FirstOrDefault(m => m != null),
@@ -320,6 +322,7 @@ public sealed partial class SessionStore
         try
         {
             Directory.CreateDirectory(mergedFolder);
+            PreserveMergedAudio(ordered, merged, mergedFolder);
 
             foreach (var src in ordered)
             {
@@ -522,6 +525,60 @@ public sealed partial class SessionStore
 
         Changed?.Invoke();
         return merged;
+    }
+
+    private void PreserveMergedAudio(IReadOnlyList<Session> ordered, Session merged, string mergedFolder)
+    {
+        var sourceAudioFiles = new List<string>();
+        Session? firstAudioSrc = null;
+        double firstAudioOffsetSec = 0;
+
+        foreach (var src in ordered)
+        {
+            var files = AudioArchive.FindAudioFiles(Folder(src.Id));
+            if (files.Count == 0) continue;
+            if (firstAudioSrc == null)
+            {
+                firstAudioSrc = src;
+                firstAudioOffsetSec = Math.Max(0, (src.StartedAt.ToUniversalTime() - merged.StartedAt).TotalSeconds);
+            }
+            sourceAudioFiles.AddRange(files);
+        }
+
+        if (sourceAudioFiles.Count == 0)
+        {
+            merged.HasAudio = false;
+            return;
+        }
+
+        var audioStart = Math.Round(firstAudioOffsetSec + Math.Max(0, firstAudioSrc!.AudioStart), 2);
+        if (audioStart > 0) merged.AudioStart = audioStart;
+
+        if (ConcatAudio != null)
+        {
+            var tempConcatM4a = Path.Combine(mergedFolder, $"audio.merge-{Guid.NewGuid():N}.tmp.m4a");
+            try
+            {
+                if (ConcatAudio(sourceAudioFiles, tempConcatM4a)
+                    && File.Exists(tempConcatM4a)
+                    && new FileInfo(tempConcatM4a).Length > 128)
+                {
+                    File.Move(tempConcatM4a, Path.Combine(mergedFolder, "audio.m4a"), overwrite: true);
+                    merged.HasAudio = true;
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"merge: concat audio failed ({ex.GetType().Name})");
+            }
+            finally
+            {
+                try { if (File.Exists(tempConcatM4a)) File.Delete(tempConcatM4a); } catch { }
+            }
+        }
+
+        merged.HasAudio = AudioArchive.SaveSegmentedFallback(mergedFolder, sourceAudioFiles);
     }
 
     private List<Session> ResolveMergeSourcesLocked(IReadOnlyList<string> sessionIds)

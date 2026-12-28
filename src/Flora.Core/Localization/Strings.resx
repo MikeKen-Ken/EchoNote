@@ -8055,4 +8055,31 @@
   <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
     <value>输入会议主题关键词筛选本组记忆（纯本地）…</value>
   </data>
+  <data name="磁盘空间不足，会议记录未能保存，请立即清理存储空间以免丢失内容" xml:space="preserve">
+    <value>磁盘空间不足，会议记录未能保存，请立即清理存储空间以免丢失内容</value>
+  </data>
+  <data name="会议记录保存失败（{0}），请检查磁盘权限或可用空间" xml:space="preserve">
+    <value>会议记录保存失败（{0}），请检查磁盘权限或可用空间</value>
+  </data>
+  <data name="存储空间不足" xml:space="preserve">
+    <value>存储空间不足</value>
+  </data>
+  <data name="12 位高安全配对解锁码" xml:space="preserve">
+    <value>12 位高安全配对解锁码</value>
+  </data>
+  <data name="12 位高安全配对解锁码（手机导入时输入）" xml:space="preserve">
+    <value>12 位高安全配对解锁码（手机导入时输入）</value>
+  </data>
+  <data name="✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码" xml:space="preserve">
+    <value>✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码</value>
+  </data>
+  <data name="已识别加密配对二维码，请输入电脑端显示的配对解锁码：" xml:space="preserve">
+    <value>已识别加密配对二维码，请输入电脑端显示的配对解锁码：</value>
+  </data>
+  <data name="输入电脑端显示的配对解锁码" xml:space="preserve">
+    <value>输入电脑端显示的配对解锁码</value>
+  </data>
+  <data name="配对码或解锁码不正确，请检查后重试" xml:space="preserve">
+    <value>配对码或解锁码不正确，请检查后重试</value>
+  </data>
 </root>

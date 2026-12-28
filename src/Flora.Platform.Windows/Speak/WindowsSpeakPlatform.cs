@@ -117,7 +117,7 @@ public static class Voices
         }
         catch (Exception e)
         {
-            Log.Debug($"voices: install failed {e.Message}");
+            Log.Debug($"voices: install failed ({e.GetType().Name}, 0x{e.HResult:X8})");
             return InstallResult.Failed;
         }
         return All.Any(v => Fits(v, code)) ? InstallResult.Installed : InstallResult.NeedsRestart;

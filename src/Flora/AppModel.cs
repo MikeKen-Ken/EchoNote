@@ -92,6 +92,7 @@ public sealed class AppModel : AppModelBase
     })
     {
         Routing = new MicRouting(Settings);
+        Store.ConcatAudio = WindowsAudioArchive.ConcatToM4a;
         // --data can run alongside the regular app. Its shared recording folder may still be in use.
         // Never destroy orphaned recordings: repair RIFF/data headers and preserve them in session archives.
         if (!preview && !separateProfile)
@@ -173,7 +174,7 @@ public sealed class AppModel : AppModelBase
             catch (Exception e)
             {
                 printsFailed = true;
-                Log.Debug($"voiceprint model failed to load: {e.Message}");
+                Log.Debug($"voiceprint model failed to load ({e.GetType().Name})");
             }
             return prints;
         }
@@ -188,7 +189,7 @@ public sealed class AppModel : AppModelBase
         var meeting = new MeetingController(Settings, Store, Translator, Notes, listen, SystemLanguages,
             tagger, new SpeakerNamer(Ai, Store), Voices);
         var speak = new SpeakEngine(Settings, rec, Translator, () => meeting.TheirLanguage, SystemLanguages, Ai, new WindowsSpeakPlatform());
-        WireMeetingEvents(meeting, (id, paths) => WindowsAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths));
+        WireMeetingEvents(meeting, (id, paths) => WindowsAudioArchive.CompressToLocalArchive(Store.SessionFolder(id), paths), WindowsAudioArchive.ConcatToM4a);
         meeting.Redo = (slice, lines, step) => Prints() is { } vp ? MeetingRedo.Run(slice, lines, vp.Embed, rec.Recognize, step) : null;
         speak.MyMic = Routing.MyMicId;
         speak.StateChanged += () => Ui(() => SpeakChanged?.Invoke());
@@ -315,7 +316,7 @@ public sealed class AppModel : AppModelBase
             return Meeting != null;
         }, e =>
         {
-            Log.Debug($"app: recognizer failed {e.Message}");
+            Log.Debug($"app: recognizer failed ({e.GetType().Name})");
             Say(L.T("识别模型加载失败：") + e.Message);
         });
     }
@@ -576,7 +577,7 @@ public sealed class AppModel : AppModelBase
         {
             routedFor = (Settings.SpeakEnabled, Settings.SpeakRouteMic);
             try { Routing.Apply(); }
-            catch (Exception e) { Log.Debug($"routing: {e.Message}"); }
+            catch (Exception e) { Log.Debug($"routing: ({e.GetType().Name})"); }
         }
         var key = Settings.SpeakKey == SpeakKey.RightAlt ? Native.VK_RMENU : Native.VK_RCONTROL;
         if (!Settings.SpeakEnabled)
@@ -636,7 +637,7 @@ public sealed class AppModel : AppModelBase
         Inbox?.Dispose();
         keyWatch?.Dispose();
         try { Routing.Restore(); }
-        catch (Exception e) { Log.Debug($"routing: restore failed {e.Message}"); }
+        catch (Exception e) { Log.Debug($"routing: restore failed ({e.GetType().Name})"); }
         ShutdownBase();
     }
 }

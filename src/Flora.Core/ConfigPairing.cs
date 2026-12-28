@@ -76,6 +76,72 @@ public static class ConfigPairing
         return new string(chars);
     }
 
+    /// Formats a pairing PIN for display (`XXXX-XXXX-XXXX` for 12-char strong PINs, `XXX XXX` for legacy 6-digit PINs).
+    public static string FormatPin(string? pin)
+    {
+        if (string.IsNullOrWhiteSpace(pin)) return "";
+        var trimmed = pin.Trim();
+        var stripped = StripSeparators(trimmed);
+        if (IsStrongPinCore(stripped))
+        {
+            var upper = stripped.ToUpperInvariant();
+            var sb = new StringBuilder(upper.Length + upper.Length / 4);
+            for (var i = 0; i < upper.Length; i++)
+            {
+                if (i > 0 && i % 4 == 0) sb.Append('-');
+                sb.Append(upper[i]);
+            }
+            return sb.ToString();
+        }
+        if (stripped.Length == 6 && IsAllAsciiDigits(stripped))
+            return $"{stripped[..3]} {stripped[3..]}";
+        return trimmed;
+    }
+
+    /// Normalizes strong Base32 PINs (>= 8 chars in StrongPinAlphabet) by stripping whitespace/hyphens and uppercasing,
+    /// and strips whitespace/hyphens from 6-digit numeric PINs, while leaving custom passphrases untouched.
+    public static string NormalizePin(string? pin)
+    {
+        if (string.IsNullOrWhiteSpace(pin)) return "";
+        var trimmed = pin.Trim();
+        var stripped = StripSeparators(trimmed);
+        if (IsStrongPinCore(stripped))
+            return stripped.ToUpperInvariant();
+        if (stripped.Length == 6 && IsAllAsciiDigits(stripped))
+            return stripped;
+        return trimmed;
+    }
+
+    private static string StripSeparators(string s)
+    {
+        Span<char> buf = s.Length <= 128 ? stackalloc char[s.Length] : new char[s.Length];
+        var len = 0;
+        foreach (var c in s)
+        {
+            if (!char.IsWhiteSpace(c) && c != '-') buf[len++] = c;
+        }
+        return new string(buf[..len]);
+    }
+
+    private static bool IsStrongPinCore(string stripped)
+    {
+        if (stripped.Length < 8) return false;
+        foreach (var c in stripped)
+        {
+            if (StrongPinAlphabet.IndexOf(char.ToUpperInvariant(c)) < 0) return false;
+        }
+        return true;
+    }
+
+    private static bool IsAllAsciiDigits(string s)
+    {
+        foreach (var c in s)
+        {
+            if (!char.IsAsciiDigit(c)) return false;
+        }
+        return s.Length > 0;
+    }
+
     public static bool LooksLikePairingCode(string? text) =>
         !string.IsNullOrWhiteSpace(text) && text.Trim().StartsWith(Prefix, StringComparison.Ordinal);
 
@@ -187,6 +253,15 @@ public static class ConfigPairing
     public static PairingPayload? Decode(string? code, string? pin) =>
         Decode(code, pin, maxAge: DefaultMaxAge, allowMissingTimestamp: true, utcNow: null);
 
+    /// Strict decryption requiring <see cref="PairingPayload.ExportedAtUtc"/> (`allowMissingTimestamp: false`)
+    /// and enforcing <paramref name="maxAge"/> (defaults to <see cref="DefaultMaxAge"/>) + future skew checks.
+    public static PairingPayload? DecodeStrict(
+        string? code,
+        string? pin,
+        TimeSpan? maxAge = null,
+        DateTime? utcNow = null) =>
+        Decode(code, pin, maxAge: maxAge ?? DefaultMaxAge, allowMissingTimestamp: false, utcNow: utcNow);
+
     /// Decrypts a "HYP1:..." code with explicit expiry policy controls.
     public static PairingPayload? Decode(
         string? code,
@@ -197,9 +272,10 @@ public static class ConfigPairing
     {
         var cleanCode = (code ?? "").Trim();
         var cleanPin = (pin ?? "").Trim();
-        if (!cleanCode.StartsWith(Prefix, StringComparison.Ordinal) || cleanPin.Length < 4) return null;
+        var normalizedPin = NormalizePin(pin);
+        if (!cleanCode.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        if (cleanPin.Length < 4 && normalizedPin.Length < 4) return null;
 
-        byte[]? key = null;
         try
         {
             var raw = FromBase64Url(cleanCode[Prefix.Length..]);
@@ -210,10 +286,12 @@ public static class ConfigPairing
             var tag = raw.AsSpan(SaltSize + NonceSize, TagSize);
             var cipher = raw.AsSpan(SaltSize + NonceSize + TagSize);
 
-            key = DeriveKey(cleanPin, salt);
-            var compressed = new byte[cipher.Length];
-            using (var aes = new AesGcm(key, TagSize))
-                aes.Decrypt(nonce, cipher, tag, compressed);
+            byte[]? compressed = null;
+            if (cleanPin.Length >= 4)
+                compressed = TryDecryptWithPin(cleanPin, salt, nonce, cipher, tag);
+            if (compressed == null && normalizedPin.Length >= 4 && !string.Equals(normalizedPin, cleanPin, StringComparison.Ordinal))
+                compressed = TryDecryptWithPin(normalizedPin, salt, nonce, cipher, tag);
+            if (compressed == null) return null;
 
             var json = Decompress(compressed, MaxDecompressedBytes);
             var payload = JsonSerializer.Deserialize<PairingPayload>(json, Json.Options);
@@ -224,7 +302,9 @@ public static class ConfigPairing
                 if (maxAge is { } window)
                 {
                     var now = (utcNow ?? DateTime.UtcNow).ToUniversalTime();
-                    var expUtc = exportedAt.ToUniversalTime();
+                    var expUtc = exportedAt.Kind == DateTimeKind.Unspecified
+                        ? DateTime.SpecifyKind(exportedAt, DateTimeKind.Utc)
+                        : exportedAt.ToUniversalTime();
                     if (now - expUtc > window || expUtc - now > MaxFutureSkew)
                         return null;
                 }
@@ -239,6 +319,28 @@ public static class ConfigPairing
         catch
         {
             // Never log payload or PIN details on failure.
+            return null;
+        }
+    }
+
+    private static byte[]? TryDecryptWithPin(
+        string pin,
+        byte[] salt,
+        ReadOnlySpan<byte> nonce,
+        ReadOnlySpan<byte> cipher,
+        ReadOnlySpan<byte> tag)
+    {
+        byte[]? key = null;
+        try
+        {
+            key = DeriveKey(pin, salt);
+            var compressed = new byte[cipher.Length];
+            using (var aes = new AesGcm(key, TagSize))
+                aes.Decrypt(nonce, cipher, tag, compressed);
+            return compressed;
+        }
+        catch (CryptographicException)
+        {
             return null;
         }
         finally

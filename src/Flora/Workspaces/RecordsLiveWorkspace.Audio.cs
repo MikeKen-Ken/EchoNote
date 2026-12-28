@@ -15,6 +15,7 @@ public partial class RecordsLiveWorkspace
     private int audioLoadVersion;
     private string? audioSectionSessionId;
     private string? currentAudioPath;
+    private double currentAudioStart;
     private bool draggingAudioSlider;
     private string? playingLineId;
     private string? pendingPlayLineId;
@@ -52,6 +53,7 @@ public partial class RecordsLiveWorkspace
     {
         var sessionId = session.Id;
         var folder = model.Store.SessionFolder(sessionId);
+        currentAudioStart = session.AudioStart;
         var switchedSession = !string.Equals(audioSectionSessionId, sessionId, StringComparison.Ordinal);
         audioSectionSessionId = sessionId;
         if (switchedSession)
@@ -78,9 +80,10 @@ public partial class RecordsLiveWorkspace
             try
             {
                 if (host.IsLibraryClosed || version != Volatile.Read(ref audioLoadVersion)) return;
-                path = AudioArchive.FindAudioFile(folder);
-                if (path != null && version == Volatile.Read(ref audioLoadVersion))
-                    loaded = audioPlayer.Load(path);
+                var files = AudioArchive.FindAudioFiles(folder);
+                path = files.FirstOrDefault();
+                if (files.Count > 0 && version == Volatile.Read(ref audioLoadVersion))
+                    loaded = files.Count > 1 ? audioPlayer.LoadPlaylist(files) : audioPlayer.Load(files[0]);
                 else audioPlayer.Unload();
             }
             catch (ObjectDisposedException) { loaded = false; }
@@ -104,12 +107,18 @@ public partial class RecordsLiveWorkspace
         AudioReplayBar.IsEnabled = !model.IsListening;
         AudioReplayBar.Visibility = path != null ? Visibility.Visible : Visibility.Collapsed;
         AudioFileActions.Visibility = AudioReplayBar.Visibility;
-        foreach (var line in lines) line.CanReplay = path != null;
+        foreach (var line in lines) line.CanReplay = path != null && line.T >= currentAudioStart;
         UpdateAudioFileMissingUi(show: path == null && selected != null && selected != model.Store.LiveId);
         if (path != null)
         {
             if (alreadyLoaded) RefreshAudioBar();
-            else if (loadSync) { audioPlayer.Load(path); RefreshAudioBar(); }
+            else if (loadSync)
+            {
+                var files = Path.GetDirectoryName(path) is { } dir ? AudioArchive.FindAudioFiles(dir) : [path];
+                if (files.Count > 1) audioPlayer.LoadPlaylist(files);
+                else audioPlayer.Load(path);
+                RefreshAudioBar();
+            }
             else if (selected is { } sid)
             {
                 var ver = Interlocked.Increment(ref audioLoadVersion);
@@ -169,7 +178,7 @@ public partial class RecordsLiveWorkspace
             }
             if (active == null)
             {
-                var idx = LocalAudioPlayer.FindLineIndexAtTime(lineTimes, pos);
+                var idx = LocalAudioPlayer.FindLineIndexAtTime(lineTimes, pos + currentAudioStart);
                 if (idx >= 0 && idx < lines.Count) active = lines[idx];
             }
             SetPlayingLine(active, scrollIfFollowing: true);

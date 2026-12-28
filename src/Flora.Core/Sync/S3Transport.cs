@@ -8,7 +8,7 @@ namespace Flora.Sync;
 
 /// Zero-dependency S3-compatible object storage transport using AWS Signature Version 4 (AWS4-HMAC-SHA256).
 /// Works with Aliyun OSS, Tencent COS, Cloudflare R2, AWS S3, MinIO, RustFS, and Backblaze B2.
-public sealed class S3Transport : ISyncTransport
+public sealed class S3Transport : ISyncTransport, ISyncTransportCapabilities
 {
     private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -21,6 +21,11 @@ public sealed class S3Transport : ISyncTransport
     private readonly string accessKeyId;
     private readonly string secretAccessKey;
     private readonly bool pathStyle;
+    private readonly bool isAliyunOss;
+    private readonly bool isTencentCos;
+
+    bool ISyncTransportCapabilities.SupportsStrictIfMatch => !isAliyunOss && !isTencentCos;
+    bool ISyncTransportCapabilities.PutReturnsETag => true;
 
     public S3Transport(
         string endpointUrl,
@@ -45,6 +50,8 @@ public sealed class S3Transport : ISyncTransport
         this.accessKeyId = accessKeyId.Trim();
         this.secretAccessKey = secretAccessKey.Trim();
         this.pathStyle = pathStyle || IPAddress.TryParse(endpointUri.Host, out _) || endpointUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+        isAliyunOss = endpointUri.Host.Contains(".aliyuncs.com", StringComparison.OrdinalIgnoreCase);
+        isTencentCos = endpointUri.Host.Contains(".myqcloud.com", StringComparison.OrdinalIgnoreCase);
 
         // Use SocketsHttpHandler so SigV4 signed headers stay intact across Windows and Android.
         http = handler == null
@@ -141,12 +148,26 @@ public sealed class S3Transport : ISyncTransport
         if (!string.IsNullOrEmpty(ifMatch))
             (extra ??= new(StringComparer.OrdinalIgnoreCase))["If-Match"] = ifMatch;
         if (!string.IsNullOrEmpty(ifNoneMatch))
-            (extra ??= new(StringComparer.OrdinalIgnoreCase))["If-None-Match"] = ifNoneMatch;
+        {
+            extra ??= new(StringComparer.OrdinalIgnoreCase);
+            extra["If-None-Match"] = ifNoneMatch;
+            if (string.Equals(ifNoneMatch, "*", StringComparison.Ordinal))
+            {
+                if (isAliyunOss) extra["x-oss-forbid-overwrite"] = "true";
+                else if (isTencentCos) extra["x-cos-forbid-overwrite"] = "true";
+            }
+        }
+
+        var isPutIfAbsent = string.Equals(ifNoneMatch, "*", StringComparison.Ordinal);
+        HttpStatusCode[] allowed = isPutIfAbsent
+            ? [HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.NoContent, HttpStatusCode.PreconditionFailed, HttpStatusCode.Conflict]
+            : [HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.NoContent, HttpStatusCode.PreconditionFailed];
 
         using var req = CreateSignedRequest(HttpMethod.Put, BuildKey(relativePath), data, contentType, extra);
-        using var resp = await SendCheckedAsync(req, [HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.NoContent, HttpStatusCode.PreconditionFailed], ct).ConfigureAwait(false);
+        using var resp = await SendCheckedAsync(req, allowed, ct).ConfigureAwait(false);
 
-        if (resp.StatusCode == HttpStatusCode.PreconditionFailed)
+        if (resp.StatusCode == HttpStatusCode.PreconditionFailed
+            || (resp.StatusCode == HttpStatusCode.Conflict && isPutIfAbsent))
             return new(SyncPutStatus.PreconditionFailed);
 
         return new(SyncPutStatus.Ok, ReadRawETag(resp));
@@ -229,7 +250,9 @@ public sealed class S3Transport : ISyncTransport
             {
                 req.Headers.TryAddWithoutValidation(k, v);
                 if (k.Equals("If-Match", StringComparison.OrdinalIgnoreCase)
-                    || k.Equals("If-None-Match", StringComparison.OrdinalIgnoreCase))
+                    || k.Equals("If-None-Match", StringComparison.OrdinalIgnoreCase)
+                    || k.StartsWith("x-oss-", StringComparison.OrdinalIgnoreCase)
+                    || k.StartsWith("x-cos-", StringComparison.OrdinalIgnoreCase))
                 {
                     headersToSign[k.ToLowerInvariant()] = v.Trim();
                 }

@@ -123,6 +123,8 @@ public partial class MainWindow : Window
         model.Sync.Changed += SyncUpdated;
         model.NotesChanged += OnNotesChanged;
         model.Glossary.Changed += GlossaryUpdated;
+        model.SaveAlert += OnSaveAlert;
+        model.SaveAlertCleared += OnSaveAlertCleared;
 
         RecordsWorkspace.ViewModel.PropertyChanged += WorkspaceSensitivity_Changed;
         ActionsWorkspace.ViewModel.PropertyChanged += WorkspaceSensitivity_Changed;
@@ -138,6 +140,8 @@ public partial class MainWindow : Window
             model.Sync.Changed -= SyncUpdated;
             model.Glossary.Changed -= GlossaryUpdated;
             model.NotesChanged -= OnNotesChanged;
+            model.SaveAlert -= OnSaveAlert;
+            model.SaveAlertCleared -= OnSaveAlertCleared;
             RecordsWorkspace.ViewModel.PropertyChanged -= WorkspaceSensitivity_Changed;
             ActionsWorkspace.ViewModel.PropertyChanged -= WorkspaceSensitivity_Changed;
             KnowledgeWorkspace.ViewModel.PropertyChanged -= WorkspaceSensitivity_Changed;
@@ -188,6 +192,8 @@ public partial class MainWindow : Window
         todoBadgeDirty = true;
         if (model.Sync.Status.State == SyncState.Succeeded) RefreshTodoBadge();
     });
+    private void OnSaveAlert(string msg, bool _) => Dispatcher.BeginInvoke(() => RecordsWorkspace.ShowSaveError(msg));
+    private void OnSaveAlertCleared() => Dispatcher.BeginInvoke(RecordsWorkspace.ClearSaveError);
     private void GlossaryUpdated() => Dispatcher.BeginInvoke(() => { RecordsWorkspace.OnGlossaryUpdated(); RefreshSelectedDetails(); });
     private void OnNotesChanged() => Dispatcher.BeginInvoke(() =>
     {

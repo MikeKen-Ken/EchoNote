@@ -8055,4 +8055,31 @@
   <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
     <value>会議テーマでグループ内メモリをローカル検索…</value>
   </data>
+  <data name="磁盘空间不足，会议记录未能保存，请立即清理存储空间以免丢失内容" xml:space="preserve">
+    <value>ディスク容量が不足しているため会議記録を保存できませんでした。データ損失を防ぐため直ちに空き容量を確保してください。</value>
+  </data>
+  <data name="会议记录保存失败（{0}），请检查磁盘权限或可用空间" xml:space="preserve">
+    <value>会議記録の保存に失敗しました（{0}）。ディスク権限または空き容量を確認してください。</value>
+  </data>
+  <data name="存储空间不足" xml:space="preserve">
+    <value>ストレージ容量不足</value>
+  </data>
+  <data name="12 位高安全配对解锁码" xml:space="preserve">
+    <value>12桁の高セキュリティ ペアリングPIN</value>
+  </data>
+  <data name="12 位高安全配对解锁码（手机导入时输入）" xml:space="preserve">
+    <value>12桁の高セキュリティ ロック解除 PIN（スマホ側で入力）</value>
+  </data>
+  <data name="✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码" xml:space="preserve">
+    <value>✓ クリップボードにコピーしました。スマホ側で貼り付け、上のペアリングPINを入力してください</value>
+  </data>
+  <data name="已识别加密配对二维码，请输入电脑端显示的配对解锁码：" xml:space="preserve">
+    <value>暗号化ペアリングQRコードを読み取りました。PC画面のペアリングPINを入力してください：</value>
+  </data>
+  <data name="输入电脑端显示的配对解锁码" xml:space="preserve">
+    <value>PC画面のペアリングPINを入力</value>
+  </data>
+  <data name="配对码或解锁码不正确，请检查后重试" xml:space="preserve">
+    <value>ペアリングコードまたはPINが正しくありません。確認してやり直してください</value>
+  </data>
 </root>

@@ -525,7 +525,7 @@ public sealed class ListenEngine : IDisposable
         try { vad = new VoiceActivityDetector(config, 60); }
         catch (Exception e)
         {
-            Log.Debug($"listen: VAD failed {e.Message}");
+            Log.Debug($"listen: VAD failed ({e.GetType().Name})");
             if (!eventsClosed) Failed?.Invoke(L.T("语音检测模型加载失败"));
             return;
         }
@@ -765,7 +765,7 @@ public sealed class ListenEngine : IDisposable
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
-            Log.Debug($"listen: worker {c.Index} failed {e}");
+            Log.Debug($"listen: worker {c.Index} failed ({e.GetType().Name})");
             if (!eventsClosed) Failed?.Invoke(L.T("识别出错：") + e.Message);
         }
         finally
@@ -877,7 +877,7 @@ public sealed class ListenEngine : IDisposable
         if (Turns != null && !recognizer.IsRemote && recognizer.CanDecodeSubsegments && samples.Length >= 2 * TurnFinder.MinSentence * rate)
         {
             try { points = Turns(samples, whole); }
-            catch (Exception e) { Log.Debug($"listen: turn split failed {e.Message}"); }
+            catch (Exception e) { Log.Debug($"listen: turn split failed ({e.GetType().Name})"); }
         }
         var edges = new List<int> { 0 };
         edges.AddRange(points);

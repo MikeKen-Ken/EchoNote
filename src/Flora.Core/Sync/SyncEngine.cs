@@ -9,7 +9,7 @@ namespace Flora.Sync;
 
 /// Coordinates bidirectional incremental cloud sync for completed sessions, organization, glossary, and templates.
 /// UI-free and thread-safe; raises <see cref="Changed"/> on worker threads so AppModel can hop to the UI thread.
-public sealed class SyncEngine : IDisposable
+public sealed partial class SyncEngine : IDisposable
 {
     private const string ManifestPath = "manifest.dat";
     private const string E2eeHeaderPath = "meta/e2ee.json";
@@ -41,6 +41,10 @@ public sealed class SyncEngine : IDisposable
     private readonly object stateFileGate = new();
     private readonly object localChangeGate = new();
     private readonly Dictionary<string, DateTime> pendingLocalDeletions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> pendingDeletedGlossary = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> pendingDeletedVoices = new(StringComparer.Ordinal);
+    private HashSet<string> lastObservedGlossaryIds = new(StringComparer.Ordinal);
+    private HashSet<string> lastObservedVoiceIds = new(StringComparer.Ordinal);
     private readonly string? storeRootDir;
     private readonly string? glossaryFilePath;
     private readonly string? glossaryScopesPath;
@@ -55,6 +59,7 @@ public sealed class SyncEngine : IDisposable
     private string? cachedManifestFingerprint;
     private string? cachedManifestETag;
     private SyncManifest? cachedManifest;
+    private string? cachedManifestPlainSha256;
     private string? cachedE2eeFingerprint;
     private string? cachedE2eeETag;
     private string? cachedE2eePassphraseHash;
@@ -123,6 +128,10 @@ public sealed class SyncEngine : IDisposable
         glossary.Changed += OnGlossaryChanged;
         if (voices != null) voices.Changed += OnVoicesChanged;
 
+        lastObservedGlossaryIds = glossary.ExportSnapshot().Terms.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        if (voices != null)
+            lastObservedVoiceIds = voices.ExportSnapshot().Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+
         var initial = LoadState();
         if (initial.LastSyncAt is { } last)
             status = new(SyncState.Idle, LastSyncAt: last);
@@ -136,14 +145,16 @@ public sealed class SyncEngine : IDisposable
 
     private void OnGlossaryChanged()
     {
-        if (!applyingSyncedCommit)
-            Volatile.Write(ref glossaryMemDirty, 1);
+        if (applyingSyncedCommit) return;
+        Volatile.Write(ref glossaryMemDirty, 1);
+        RecordGlossaryDeletesFromEvent();
     }
 
     private void OnVoicesChanged()
     {
-        if (!applyingSyncedCommit)
-            Volatile.Write(ref voicesMemDirty, 1);
+        if (applyingSyncedCommit) return;
+        Volatile.Write(ref voicesMemDirty, 1);
+        RecordVoiceDeletesFromEvent();
     }
 
     private void OnLocalSessionDeleted(string id)
@@ -216,13 +227,15 @@ public sealed class SyncEngine : IDisposable
         cachedManifestFingerprint = null;
         cachedManifestETag = null;
         cachedManifest = null;
+        cachedManifestPlainSha256 = null;
     }
 
-    private void SetManifestCache(string fingerprint, string etag, SyncManifest manifest)
+    private void SetManifestCache(string fingerprint, string etag, SyncManifest manifest, string plainSha256)
     {
         cachedManifestFingerprint = fingerprint;
         cachedManifestETag = etag;
         cachedManifest = manifest;
+        cachedManifestPlainSha256 = plainSha256;
     }
 
     private void ClearE2eeCache()
@@ -471,57 +484,6 @@ public sealed class SyncEngine : IDisposable
         }
     }
 
-    private SyncManifest ParseManifestBlob(
-        SyncBlobResult manifestBlob,
-        byte[]? key,
-        DateTime now,
-        string fingerprint,
-        bool requireEncrypted,
-        out string? remoteManifestETag,
-        out bool forceReencrypt,
-        out bool manifestMissing,
-        out bool allowPlaintextBlobMigration)
-    {
-        remoteManifestETag = null;
-        forceReencrypt = false;
-        manifestMissing = false;
-        allowPlaintextBlobMigration = false;
-
-        if (manifestBlob.Status == SyncBlobStatus.NotFound)
-        {
-            ClearManifestCache();
-            manifestMissing = true;
-            return new SyncManifest { Encrypted = key != null, UpdatedAt = now };
-        }
-        if (manifestBlob.Status == SyncBlobStatus.Ok && manifestBlob.Data is { Length: > 0 })
-        {
-            var wasEncrypted = SyncCodec.IsEncrypted(manifestBlob.Data);
-            var plainManifest = SyncCodec.DecodeWithAad(manifestBlob.Data, key, ManifestPath, requireEncrypted: requireEncrypted);
-            var parsed = Deserialize<SyncManifest>(plainManifest);
-            if (key != null && !wasEncrypted)
-            {
-                if (parsed.Encrypted)
-                    throw new SyncTransportException(SyncFailure.CorruptData, "Plaintext remote manifest claims encrypted flag.");
-                forceReencrypt = true;
-                allowPlaintextBlobMigration = true;
-            }
-            else if (key != null && !parsed.Encrypted)
-            {
-                forceReencrypt = true;
-            }
-
-            remoteManifestETag = manifestBlob.ETag;
-            if (!string.IsNullOrEmpty(remoteManifestETag))
-                SetManifestCache(fingerprint, remoteManifestETag, parsed);
-            else
-                ClearManifestCache();
-            return parsed;
-        }
-
-        ClearManifestCache();
-        return new SyncManifest { Encrypted = key != null, UpdatedAt = now };
-    }
-
     private sealed record SessionReconcileOutcome(
         string Id,
         LocalSessionMeta? SetLocalSession = null,
@@ -547,6 +509,11 @@ public sealed class SyncEngine : IDisposable
         var sameRemoteTarget = !string.IsNullOrEmpty(state.RemoteFingerprint)
             && state.RemoteFingerprint.StartsWith(remoteTarget + "|", StringComparison.Ordinal);
         var previouslyEstablishedE2ee = state.E2eeEstablished && sameRemoteTarget;
+        var wasPlaintextFingerprint = state.RemoteFingerprint.EndsWith("|False", StringComparison.Ordinal);
+        var hadPriorPlaintextSyncOnTarget = sameRemoteTarget
+            && wasPlaintextFingerprint
+            && !previouslyEstablishedE2ee
+            && (state.LastSyncAt != null || state.KnownSessions.Count > 0);
         if (!string.Equals(state.RemoteFingerprint, fingerprint, StringComparison.Ordinal))
         {
             // Switched remote target or encryption mode: reset ETag/known tracking without deleting any local data.
@@ -573,7 +540,7 @@ public sealed class SyncEngine : IDisposable
             throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE was previously established for this remote target; plaintext downgrade is prohibited.");
 
         // 1. Resolve optional E2EE key and check remote encryption header.
-        var (key, createdE2eeHeaderThisSync) = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, state.E2eeEstablished, transport, ct).ConfigureAwait(false);
+        var (key, createdE2eeHeaderThisSync) = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, state.E2eeEstablished, hadPriorPlaintextSyncOnTarget, transport, ct).ConfigureAwait(false);
         var tentativeUploads = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -598,39 +565,14 @@ public sealed class SyncEngine : IDisposable
                         return new(true, Summary: new(0, 0, 0, false, true));
                     }
 
-                    SyncManifest remoteManifest;
-                    string? remoteManifestETag = null;
-                    bool forceReencrypt = false;
-                    bool manifestMissing = false;
-                    bool allowPlaintextBlobMigration = false;
-                    var requireEncryptedManifest = state.E2eeEstablished || (key != null && !createdE2eeHeaderThisSync);
-
-                    if (manifestBlob.Status == SyncBlobStatus.NotModified)
-                    {
-                        var effectiveEtag = manifestBlob.ETag ?? etagToCheck;
-                        if (cachedManifest != null
-                            && string.Equals(cachedManifestFingerprint, fingerprint, StringComparison.Ordinal)
-                            && !string.IsNullOrEmpty(effectiveEtag)
-                            && string.Equals(cachedManifestETag, effectiveEtag, StringComparison.Ordinal))
-                        {
-                            // Local has edits while remote is unchanged; reuse decoded manifest without a second GET.
-                            remoteManifest = cachedManifest;
-                            remoteManifestETag = effectiveEtag;
-                            if (key != null && !remoteManifest.Encrypted)
-                                forceReencrypt = true;
-                        }
-                        else
-                        {
-                            // Cold cache (e.g. after app restart): pull full manifest once so we can merge cleanly.
-                            manifestBlob = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
-                            remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, requireEncryptedManifest, out remoteManifestETag, out forceReencrypt, out manifestMissing, out allowPlaintextBlobMigration);
-                        }
-                    }
-                    else
-                    {
-                        remoteManifest = ParseManifestBlob(manifestBlob, key, now, fingerprint, requireEncryptedManifest, out remoteManifestETag, out forceReencrypt, out manifestMissing, out allowPlaintextBlobMigration);
-                    }
-
+                    var requireEncryptedManifest = state.E2eeEstablished || (key != null && !(createdE2eeHeaderThisSync && hadPriorPlaintextSyncOnTarget));
+                    var fetch = await ResolveRemoteManifestAsync(
+                        manifestBlob, etagToCheck, key, now, fingerprint, requireEncryptedManifest, transport, ct).ConfigureAwait(false);
+                    var remoteManifest = fetch.Manifest;
+                    var remoteManifestETag = fetch.RemoteETag;
+                    var forceReencrypt = fetch.ForceReencrypt;
+                    var manifestMissing = fetch.ManifestMissing;
+                    var allowPlaintextBlobMigration = fetch.AllowPlaintextBlobMigration;
                     var requireEncryptedBlobs = state.E2eeEstablished || (key != null && !allowPlaintextBlobMigration);
 
                     var nextManifest = new SyncManifest
@@ -1088,46 +1030,14 @@ public sealed class SyncEngine : IDisposable
                     if (voicesChanged) { nextManifest.Voices = voicesRef; manifestChanged = true; metaUpdated = true; }
                     else if (voicesRef != null) nextManifest.Voices = voicesRef;
 
-                    // 5. Commit updated manifest with optimistic lock (If-Match).
-                    string? finalETag = remoteManifestETag;
-                    if (manifestChanged)
-                    {
-                        var encodedManifest = SyncCodec.EncodeWithAad(JsonSerializer.SerializeToUtf8Bytes(nextManifest, Json.Options), key, ManifestPath);
-                        var put = await transport.PutAsync(ManifestPath, encodedManifest, "application/octet-stream", remoteManifestETag, ct).ConfigureAwait(false);
-                        if (put.Status == SyncPutStatus.PreconditionFailed)
-                        {
-                            ClearManifestCache();
-                            Log.Debug($"sync: manifest 412 conflict, retrying ({attempt + 1}/{MaxConflictRetries})");
-                            continue;
-                        }
-                        finalETag = put.ETag;
-                        if (!string.IsNullOrEmpty(finalETag))
-                        {
-                            SetManifestCache(fingerprint, finalETag, nextManifest);
-                        }
-                        else
-                        {
-                            // Nutstore PUT does not return ETag header; read fresh ETag on next sync or cache fresh copy.
-                            var check = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
-                            finalETag = check.ETag;
-                            if (!string.IsNullOrEmpty(finalETag) && check.Status == SyncBlobStatus.Ok && check.Data is { Length: > 0 })
-                            {
-                                try
-                                {
-                                    var fresh = Deserialize<SyncManifest>(SyncCodec.DecodeWithAad(check.Data, key, ManifestPath, requireEncrypted: key != null || state.E2eeEstablished));
-                                    SetManifestCache(fingerprint, finalETag, fresh);
-                                }
-                                catch
-                                {
-                                    ClearManifestCache();
-                                }
-                            }
-                            else
-                            {
-                                ClearManifestCache();
-                            }
-                        }
-                    }
+                    // 5. Commit updated manifest with optimistic lock (If-Match) + OSS/COS/Nutstore overwrite guards.
+                    var commitResult = await CommitManifestWithGuardsAsync(
+                        transport, cfg, key, state, fingerprint, remoteManifest, remoteManifestETag,
+                        manifestMissing, fetch.InitialPlainSha256, requireEncryptedManifest,
+                        nextManifest, manifestChanged, attempt, ct).ConfigureAwait(false);
+                    if (!commitResult.Committed)
+                        continue;
+                    var finalETag = commitResult.FinalETag;
 
                     // 6. Manifest commit succeeded: apply staged local mutations and clean up obsolete/superseded blobs.
                     applyingSyncedCommit = true;
@@ -1208,6 +1118,7 @@ public sealed class SyncEngine : IDisposable
                         state.DeletedVoiceIds = PruneTombstones(deletedVoiceIds, now);
                     }
 
+                    RefreshObservedMetadataIds(glIds, state.DeletedGlossaryIds, voiceIds, state.DeletedVoiceIds);
                     UpdatePersistedSessionHashCache(state, local.Sessions, cacheableUpsertIds);
                     RefreshPostCommitMetadataHashCache(state, local, glHash, tplHash, orgHash, voicesHash);
 
@@ -1279,94 +1190,6 @@ public sealed class SyncEngine : IDisposable
         }
         check = header.Check;
         return key;
-    }
-
-    private async Task<(byte[]? Key, bool CreatedHeaderThisSync)> ResolveEncryptionKeyAsync(
-        SyncSettings cfg,
-        string? passphrase,
-        string fingerprint,
-        bool e2eeEstablished,
-        ISyncTransport transport,
-        CancellationToken ct)
-    {
-        var passphraseHash = ComputeSecretHash(passphrase);
-        var canUseCached =
-            cachedE2eeSalt != null
-            && !string.IsNullOrEmpty(cachedE2eeETag)
-            && !string.IsNullOrEmpty(cachedE2eeCheck)
-            && string.Equals(cachedE2eeFingerprint, fingerprint, StringComparison.Ordinal)
-            && string.Equals(cachedE2eePassphraseHash, passphraseHash, StringComparison.Ordinal)
-            && cfg.EncryptEnabled
-            && !string.IsNullOrWhiteSpace(passphrase);
-
-        if (!canUseCached)
-            ClearE2eeCache();
-
-        var headerBlob = await transport.GetAsync(E2eeHeaderPath, canUseCached ? cachedE2eeETag : null, ct).ConfigureAwait(false);
-        if (headerBlob.Status == SyncBlobStatus.NotModified)
-        {
-            if (canUseCached && cachedE2eeSalt != null)
-            {
-                if (!string.IsNullOrEmpty(headerBlob.ETag))
-                    cachedE2eeETag = headerBlob.ETag;
-                return (SyncCodec.DeriveKey(passphrase!, cachedE2eeSalt), false);
-            }
-            headerBlob = await transport.GetAsync(E2eeHeaderPath, null, ct).ConfigureAwait(false);
-        }
-
-        if (headerBlob.Status == SyncBlobStatus.Ok && headerBlob.Data is { Length: > 0 })
-        {
-            var key = ResolveExistingE2eeHeader(cfg, passphrase, headerBlob.Data, out var salt, out var check);
-            if (!string.IsNullOrEmpty(headerBlob.ETag))
-                SetE2eeCache(fingerprint, headerBlob.ETag, passphraseHash, salt, check);
-            else
-                ClearE2eeCache();
-            return (key, false);
-        }
-
-        ClearE2eeCache();
-        if (e2eeEstablished)
-        {
-            if (!cfg.EncryptEnabled || string.IsNullOrWhiteSpace(passphrase))
-                throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE was previously established for this sync folder.");
-
-            // If meta/e2ee.json vanished while manifest.dat still exists, refuse silent downgrade or re-keying.
-            var manifestProbe = await transport.GetAsync(ManifestPath, null, ct).ConfigureAwait(false);
-            if (manifestProbe.Status != SyncBlobStatus.NotFound)
-                throw new SyncTransportException(SyncFailure.CorruptData, "Remote E2EE header missing while manifest still exists.");
-        }
-
-        if (!cfg.EncryptEnabled) return (null, false);
-        if (string.IsNullOrWhiteSpace(passphrase))
-            throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE passphrase is empty.");
-
-        var newSalt = SyncCodec.GenerateSalt();
-        var newKey = SyncCodec.DeriveKey(passphrase, newSalt);
-        var newHeader = new SyncE2eeHeader
-        {
-            Version = 1,
-            Salt = Convert.ToBase64String(newSalt),
-            Check = SyncCodec.CreateKeyCheck(newKey),
-        };
-        var headerBytes = JsonSerializer.SerializeToUtf8Bytes(newHeader, Json.Options);
-        var put = await transport.PutIfAbsentAsync(E2eeHeaderPath, headerBytes, "application/json", ct).ConfigureAwait(false);
-        if (put.Status == SyncPutStatus.PreconditionFailed)
-        {
-            CryptographicOperations.ZeroMemory(newKey);
-            // Another device initialized E2EE concurrently: re-read and adopt the winning header.
-            var winningBlob = await transport.GetAsync(E2eeHeaderPath, null, ct).ConfigureAwait(false);
-            if (winningBlob.Status == SyncBlobStatus.Ok && winningBlob.Data is { Length: > 0 })
-            {
-                var winnerKey = ResolveExistingE2eeHeader(cfg, passphrase, winningBlob.Data, out var winnerSalt, out var winnerCheck);
-                if (!string.IsNullOrEmpty(winningBlob.ETag))
-                    SetE2eeCache(fingerprint, winningBlob.ETag, passphraseHash, winnerSalt, winnerCheck);
-                return (winnerKey, false);
-            }
-            throw new SyncTransportException(SyncFailure.ConflictRetryExhausted, "Concurrent E2EE header initialization conflict.");
-        }
-        if (!string.IsNullOrEmpty(put.ETag))
-            SetE2eeCache(fingerprint, put.ETag, passphraseHash, newSalt, newHeader.Check);
-        return (newKey, !e2eeEstablished);
     }
 
     private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncGlossaryAsync(
@@ -1457,7 +1280,6 @@ public sealed class SyncEngine : IDisposable
             }
         }
 
-        // Deduplicate terms created independently on two devices with identical Text.
         var deduped = new List<GlossaryTerm>();
         var byText = new Dictionary<string, GlossaryTerm>(StringComparer.Ordinal);
         foreach (var term in byId.Values.OrderBy(t => t.Id, StringComparer.Ordinal))
@@ -1489,88 +1311,6 @@ public sealed class SyncEngine : IDisposable
             mergedScopes.Remove(g);
 
         return new SyncGlossaryPayload { Terms = deduped, Scopes = mergedScopes, DeletedIds = deleted };
-    }
-
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncTemplatesAsync(
-        ISyncTransport transport,
-        byte[]? key,
-        bool requireEncrypted,
-        LocalSnapshot local,
-        SyncBlobRef? remoteRef,
-        LocalSyncState state,
-        DateTime now,
-        bool forceReencrypt,
-        Action<string> recordUpload,
-        CancellationToken ct)
-    {
-        var localModified = !string.Equals(local.TemplatesHash, state.KnownTemplatesHash, StringComparison.Ordinal);
-        var remoteExists = remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path);
-        var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownTemplatesHash, StringComparison.Ordinal);
-
-        if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.TemplatesHash, local.TemplateIds, local.DeletedTemplateIds, null, null);
-
-        SyncTemplatesPayload? remotePayload = null;
-        if (remoteExists)
-        {
-            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
-            if (plain is { Length: > 0 })
-                remotePayload = Deserialize<SyncTemplatesPayload>(plain);
-        }
-
-        var localTemplates = local.GetTemplates();
-        var merged = MergeTemplates(localTemplates, remotePayload, localModified, remoteModified);
-        var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
-        var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
-
-        Action? applyLocal = null;
-        if (remotePayload != null && !string.Equals(mergedHash, local.TemplatesHash, StringComparison.Ordinal))
-            applyLocal = () => applyTemplates(merged.Templates);
-
-        var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
-        SyncBlobRef? finalRef = remoteRef;
-        string? oldPath = null;
-        if (needsUpload)
-        {
-            var path = MetaRemotePath("templates", mergedHash, key != null);
-            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
-            recordUpload(path);
-            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
-                oldPath = remoteRef.Path;
-            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
-        }
-
-        var finalIds = merged.Templates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal, oldPath);
-    }
-
-    private static SyncTemplatesPayload MergeTemplates(
-        SyncTemplatesPayload local,
-        SyncTemplatesPayload? remote,
-        bool localModified,
-        bool remoteModified)
-    {
-        if (remote == null) return local;
-
-        var deleted = new Dictionary<string, DateTime>(local.DeletedIds, StringComparer.Ordinal);
-        foreach (var (id, at) in remote.DeletedIds)
-            if (!deleted.TryGetValue(id, out var existing) || at > existing) deleted[id] = at;
-
-        var localMap = local.Templates.Where(t => !t.BuiltIn).ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var remoteMap = remote.Templates.Where(t => !t.BuiltIn).ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var merged = new List<NoteTemplate>();
-
-        foreach (var id in localMap.Keys.Concat(remoteMap.Keys).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
-        {
-            if (deleted.ContainsKey(id)) continue;
-            var hasL = localMap.TryGetValue(id, out var l);
-            var hasR = remoteMap.TryGetValue(id, out var r);
-            if (hasL && !hasR) merged.Add(l!);
-            else if (!hasL && hasR) merged.Add(r!);
-            else if (hasL && hasR) merged.Add(localModified && !remoteModified ? l! : r!);
-        }
-
-        return new SyncTemplatesPayload { Templates = merged, DeletedIds = deleted };
     }
 
     private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> GroupIds, Dictionary<string, DateTime> DeletedGroups, Dictionary<string, SyncOrganizationEntry> Sessions, Dictionary<string, DateTime> ClearedSessions, Action? ApplyLocal, string? OldPath)> SyncOrganizationAsync(
@@ -1634,6 +1374,59 @@ public sealed class SyncEngine : IDisposable
         var finalGroupIds = merged.Groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
         var finalCleared = merged.ClearedSessions ?? new Dictionary<string, DateTime>(StringComparer.Ordinal);
         return (needsUpload || remoteModified, finalRef, mergedHash, finalGroupIds, merged.DeletedGroupIds, merged.Sessions, finalCleared, applyLocal, oldPath);
+    }
+
+    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncVoicesAsync(
+        ISyncTransport transport,
+        byte[]? key,
+        bool requireEncrypted,
+        LocalSnapshot local,
+        SyncBlobRef? remoteRef,
+        LocalSyncState state,
+        DateTime now,
+        bool forceReencrypt,
+        Action<string> recordUpload,
+        CancellationToken ct)
+    {
+        var localModified = !string.Equals(local.VoicesHash, state.KnownVoicesHash, StringComparison.Ordinal);
+        var remoteExists = remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path);
+        var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownVoicesHash, StringComparison.Ordinal);
+
+        if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
+            return (false, remoteRef, local.VoicesHash, local.VoiceIds, local.DeletedVoiceIds, null, null);
+
+        SyncVoicesPayload? remotePayload = null;
+        if (remoteExists)
+        {
+            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
+            if (plain is { Length: > 0 })
+                remotePayload = Deserialize<SyncVoicesPayload>(plain);
+        }
+
+        var localVoices = local.GetVoices();
+        var merged = MergeVoices(localVoices, remotePayload, localModified, remoteModified);
+        var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
+        var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
+
+        Action? applyLocal = null;
+        if (remotePayload != null && !string.Equals(mergedHash, local.VoicesHash, StringComparison.Ordinal))
+            applyLocal = () => voices!.ApplySynced(merged.Profiles);
+
+        var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
+        SyncBlobRef? finalRef = remoteRef;
+        string? oldPath = null;
+        if (needsUpload)
+        {
+            var path = MetaRemotePath("voices", mergedHash, key != null);
+            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
+            recordUpload(path);
+            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
+                oldPath = remoteRef.Path;
+            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
+        }
+
+        var finalIds = merged.Profiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal, oldPath);
     }
 
     internal static SyncOrganizationPayload MergeOrganization(
@@ -1841,110 +1634,6 @@ public sealed class SyncEngine : IDisposable
             Sessions = sessions,
             DeletedGroupIds = deletedGroups,
             ClearedSessions = clearedSessions.Count > 0 ? clearedSessions : null,
-        };
-    }
-
-    private async Task<(bool Changed, SyncBlobRef? Ref, string Hash, HashSet<string> Ids, Dictionary<string, DateTime> Deleted, Action? ApplyLocal, string? OldPath)> SyncVoicesAsync(
-        ISyncTransport transport,
-        byte[]? key,
-        bool requireEncrypted,
-        LocalSnapshot local,
-        SyncBlobRef? remoteRef,
-        LocalSyncState state,
-        DateTime now,
-        bool forceReencrypt,
-        Action<string> recordUpload,
-        CancellationToken ct)
-    {
-        var localModified = !string.Equals(local.VoicesHash, state.KnownVoicesHash, StringComparison.Ordinal);
-        var remoteExists = remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path);
-        var remoteModified = remoteExists && !string.Equals(remoteRef!.Sha256, state.KnownVoicesHash, StringComparison.Ordinal);
-
-        if (!localModified && !remoteModified && remoteExists && !forceReencrypt)
-            return (false, remoteRef, local.VoicesHash, local.VoiceIds, local.DeletedVoiceIds, null, null);
-
-        SyncVoicesPayload? remotePayload = null;
-        if (remoteExists)
-        {
-            var plain = await DownloadBlobPlainAsync(transport, remoteRef!.Path, remoteRef.Sha256, key, requireEncrypted, ct).ConfigureAwait(false);
-            if (plain is { Length: > 0 })
-                remotePayload = Deserialize<SyncVoicesPayload>(plain);
-        }
-
-        var localVoices = local.GetVoices();
-        var merged = MergeVoices(localVoices, remotePayload, localModified, remoteModified);
-        var mergedBytes = JsonSerializer.SerializeToUtf8Bytes(merged, Json.Options);
-        var mergedHash = SyncCodec.Sha256Hex(mergedBytes);
-
-        Action? applyLocal = null;
-        if (remotePayload != null && !string.Equals(mergedHash, local.VoicesHash, StringComparison.Ordinal))
-            applyLocal = () => voices!.ApplySynced(merged.Profiles);
-
-        var needsUpload = forceReencrypt || !remoteExists || !string.Equals(mergedHash, remoteRef!.Sha256, StringComparison.Ordinal);
-        SyncBlobRef? finalRef = remoteRef;
-        string? oldPath = null;
-        if (needsUpload)
-        {
-            var path = MetaRemotePath("voices", mergedHash, key != null);
-            await UploadBytesAsync(transport, path, mergedBytes, key, ct).ConfigureAwait(false);
-            recordUpload(path);
-            if (remoteRef != null && !string.IsNullOrEmpty(remoteRef.Path) && !string.Equals(remoteRef.Path, path, StringComparison.Ordinal))
-                oldPath = remoteRef.Path;
-            finalRef = new SyncBlobRef { Path = path, UpdatedAt = now, Sha256 = mergedHash };
-        }
-
-        var finalIds = merged.Profiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        return (needsUpload || remoteModified, finalRef, mergedHash, finalIds, merged.DeletedIds, applyLocal, oldPath);
-    }
-
-    internal static SyncVoicesPayload MergeVoices(
-        SyncVoicesPayload local,
-        SyncVoicesPayload? remote,
-        bool localModified,
-        bool remoteModified)
-    {
-        if (remote == null) return local;
-
-        var deleted = new Dictionary<string, DateTime>(local.DeletedIds, StringComparer.Ordinal);
-        foreach (var (id, at) in remote.DeletedIds)
-            if (!deleted.TryGetValue(id, out var existing) || at > existing) deleted[id] = at;
-
-        var localMap = local.Profiles.ToDictionary(p => p.Id, StringComparer.Ordinal);
-        var remoteMap = remote.Profiles.ToDictionary(p => p.Id, StringComparer.Ordinal);
-        var byId = new List<VoiceProfile>();
-
-        foreach (var id in localMap.Keys.Concat(remoteMap.Keys).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
-        {
-            if (deleted.ContainsKey(id)) continue;
-            var hasL = localMap.TryGetValue(id, out var l);
-            var hasR = remoteMap.TryGetValue(id, out var r);
-            if (hasL && !hasR) byId.Add(l!);
-            else if (!hasL && hasR) byId.Add(r!);
-            else if (hasL && hasR)
-            {
-                if (l!.UpdatedAt > r!.UpdatedAt) byId.Add(l);
-                else if (r.UpdatedAt > l.UpdatedAt) byId.Add(r);
-                else byId.Add(localModified && !remoteModified ? l : r);
-            }
-        }
-
-        // Deduplicate profiles sharing the same name across devices, keeping the newer / more-sampled one.
-        var deduped = new Dictionary<string, VoiceProfile>(StringComparer.CurrentCultureIgnoreCase);
-        foreach (var p in byId)
-        {
-            var key = p.Name.Trim();
-            if (!deduped.TryGetValue(key, out var existing)
-                || p.UpdatedAt > existing.UpdatedAt
-                || (p.UpdatedAt == existing.UpdatedAt && p.Samples > existing.Samples))
-            {
-                deduped[key] = p;
-            }
-        }
-
-        return new SyncVoicesPayload
-        {
-            Profiles = deduped.Values.OrderBy(p => p.Id, StringComparer.Ordinal).ToList(),
-            DeletedIds = deleted,
         };
     }
 
@@ -2853,266 +2542,13 @@ public sealed class SyncEngine : IDisposable
 
         var metadataCacheEntries = new Dictionary<string, PersistedMetadataHash>(StringComparer.Ordinal);
 
-        // 1. Glossary (file-fingerprint cached across restarts).
-        var glDirty = Interlocked.Exchange(ref glossaryMemDirty, 0) != 0;
-        var glFiles = !string.IsNullOrEmpty(glossaryFilePath)
-            ? new List<PersistedFileStat> { ReadFileStat(glossaryFilePath), ReadFileStat(glossaryScopesPath) }
-            : null;
-        var glStamp = ComputeTombstoneStamp(state.KnownGlossaryIds, state.DeletedGlossaryIds);
-        string glHash;
-        HashSet<string> glIds;
-        Dictionary<string, DateTime> glDeleted;
-        Func<SyncGlossaryPayload> getGlossaryPayload;
+        var gl = CaptureGlossarySnapshot(state, now, metadataCacheEntries, out var glDiscovered);
+        var tpl = CaptureTemplatesSnapshot(state, now, metadataCacheEntries, out var tplDiscovered);
+        var org = CaptureOrganizationSnapshot(state, now, metadataCacheEntries);
+        var vox = CaptureVoicesSnapshot(state, now, metadataCacheEntries, out var voicesDiscovered);
 
-        SyncGlossaryPayload BuildGlossaryPayload(out HashSet<string> ids, out Dictionary<string, DateTime> deleted)
-        {
-            var (terms, scopes) = glossary.ExportSnapshot();
-            ids = terms.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-            deleted = new Dictionary<string, DateTime>(state.DeletedGlossaryIds, StringComparer.Ordinal);
-            foreach (var oldId in state.KnownGlossaryIds)
-                if (!ids.Contains(oldId) && !deleted.ContainsKey(oldId)) deleted[oldId] = now;
-            foreach (var id in ids) deleted.Remove(id);
-            return new SyncGlossaryPayload { Terms = terms, Scopes = scopes, DeletedIds = deleted };
-        }
-
-        if (!glDirty
-            && glFiles != null
-            && !string.IsNullOrEmpty(state.KnownGlossaryHash)
-            && state.MetadataHashCache.TryGetValue("glossary", out var cachedGl)
-            && string.Equals(cachedGl.Sha256, state.KnownGlossaryHash, StringComparison.Ordinal)
-            && string.Equals(cachedGl.ExtraStamp, glStamp, StringComparison.Ordinal)
-            && FileStatListsMatch(cachedGl.Files, glFiles))
-        {
-            glHash = cachedGl.Sha256;
-            glIds = new HashSet<string>(state.KnownGlossaryIds, StringComparer.Ordinal);
-            glDeleted = new Dictionary<string, DateTime>(state.DeletedGlossaryIds, StringComparer.Ordinal);
-            metadataCacheEntries["glossary"] = cachedGl;
-            SyncGlossaryPayload? materializedGl = null;
-            getGlossaryPayload = () => materializedGl ??= BuildGlossaryPayload(out _, out _);
-        }
-        else
-        {
-            var glPayload = BuildGlossaryPayload(out glIds, out glDeleted);
-            glHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(glPayload));
-            getGlossaryPayload = () => glPayload;
-            if (glFiles != null)
-            {
-                metadataCacheEntries["glossary"] = new PersistedMetadataHash
-                {
-                    Files = glFiles,
-                    Sha256 = glHash,
-                    ExtraStamp = ComputeTombstoneStamp(glIds, glDeleted),
-                };
-            }
-        }
-
-        // 2. Custom Templates (file-fingerprint + lightweight content stamp cached across restarts).
-        var customTemplates = getTemplates().Where(t => !t.BuiltIn).ToList();
-        var tplFiles = new List<PersistedFileStat> { ReadFileStat(templatesFilePath) };
-        var tplStamp = ComputeTemplatesStamp(customTemplates, state.KnownTemplateIds, state.DeletedTemplateIds);
-        string tplHash;
-        HashSet<string> tplIds;
-        Dictionary<string, DateTime> tplDeleted;
-        Func<SyncTemplatesPayload> getTemplatesPayload;
-
-        SyncTemplatesPayload BuildTemplatesPayload(out HashSet<string> ids, out Dictionary<string, DateTime> deleted)
-        {
-            ids = customTemplates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-            deleted = new Dictionary<string, DateTime>(state.DeletedTemplateIds, StringComparer.Ordinal);
-            foreach (var oldId in state.KnownTemplateIds)
-                if (!ids.Contains(oldId) && !deleted.ContainsKey(oldId)) deleted[oldId] = now;
-            foreach (var id in ids) deleted.Remove(id);
-            return new SyncTemplatesPayload { Templates = customTemplates, DeletedIds = deleted };
-        }
-
-        if (!string.IsNullOrEmpty(state.KnownTemplatesHash)
-            && state.MetadataHashCache.TryGetValue("templates", out var cachedTpl)
-            && string.Equals(cachedTpl.Sha256, state.KnownTemplatesHash, StringComparison.Ordinal)
-            && string.Equals(cachedTpl.ExtraStamp, tplStamp, StringComparison.Ordinal)
-            && FileStatListsMatch(cachedTpl.Files, tplFiles))
-        {
-            tplHash = cachedTpl.Sha256;
-            tplIds = new HashSet<string>(state.KnownTemplateIds, StringComparer.Ordinal);
-            tplDeleted = new Dictionary<string, DateTime>(state.DeletedTemplateIds, StringComparer.Ordinal);
-            metadataCacheEntries["templates"] = cachedTpl;
-            SyncTemplatesPayload? materializedTpl = null;
-            getTemplatesPayload = () => materializedTpl ??= BuildTemplatesPayload(out _, out _);
-        }
-        else
-        {
-            var tplPayload = BuildTemplatesPayload(out tplIds, out tplDeleted);
-            tplHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(tplPayload));
-            getTemplatesPayload = () => tplPayload;
-            metadataCacheEntries["templates"] = new PersistedMetadataHash
-            {
-                Files = tplFiles,
-                Sha256 = tplHash,
-                ExtraStamp = ComputeTemplatesStamp(customTemplates, tplIds, tplDeleted),
-            };
-        }
-
-        // 3. Organization (file-fingerprint cached across restarts, tracks per-session archive/unarchive timestamps).
-        var orgDirty = Interlocked.Exchange(ref orgMemDirty, 0) != 0;
-        var orgFiles = !string.IsNullOrEmpty(storeRootDir)
-            ? new List<PersistedFileStat> { ReadFileStat(Path.Combine(storeRootDir, "organization.json")) }
-            : null;
-        var orgStamp = ComputeOrgExtraStamp(state.KnownGroupIds, state.DeletedGroupIds, state.KnownOrgSessions, state.ClearedOrgSessions);
-        string orgHash;
-        HashSet<string> groupIds;
-        Dictionary<string, DateTime> groupDeleted;
-        Func<SyncOrganizationPayload> getOrgPayload;
-
-        SyncOrganizationPayload BuildOrgPayload(
-            out HashSet<string> gIds,
-            out Dictionary<string, DateTime> gDeleted,
-            out Dictionary<string, SyncOrganizationEntry> orgSessionsOut,
-            out Dictionary<string, DateTime> orgClearedOut)
-        {
-            var (groups, orgEntries) = store.ExportOrganizationSnapshot();
-            gIds = groups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
-            gDeleted = new Dictionary<string, DateTime>(state.DeletedGroupIds, StringComparer.Ordinal);
-            foreach (var oldId in state.KnownGroupIds)
-                if (!gIds.Contains(oldId) && !gDeleted.ContainsKey(oldId)) gDeleted[oldId] = now;
-            foreach (var id in gIds) gDeleted.Remove(id);
-
-            var orgFileWriteUtc = orgFiles != null && orgFiles[0].Exists && orgFiles[0].LastWriteUtcTicks > 0
-                ? new DateTime(orgFiles[0].LastWriteUtcTicks, DateTimeKind.Utc)
-                : now;
-
-            orgSessionsOut = new Dictionary<string, SyncOrganizationEntry>(orgEntries.Count, StringComparer.Ordinal);
-            foreach (var (sid, val) in orgEntries)
-            {
-                state.KnownOrgSessions.TryGetValue(sid, out var prev);
-                var groupChanged = prev == null || !string.Equals(prev.GroupId, val.GroupId, StringComparison.Ordinal);
-                var archiveChanged = prev == null || prev.Archived != val.Archived;
-                var updatedAt = (groupChanged || archiveChanged) ? orgFileWriteUtc : (prev!.UpdatedAt ?? orgFileWriteUtc);
-                var archivedAt = archiveChanged ? orgFileWriteUtc : (prev!.ArchivedAt ?? prev.UpdatedAt ?? orgFileWriteUtc);
-                orgSessionsOut[sid] = new SyncOrganizationEntry
-                {
-                    GroupId = val.GroupId,
-                    Archived = val.Archived,
-                    UpdatedAt = updatedAt,
-                    ArchivedAt = archivedAt,
-                };
-            }
-
-            orgClearedOut = state.ClearedOrgSessions != null
-                ? new Dictionary<string, DateTime>(state.ClearedOrgSessions, StringComparer.Ordinal)
-                : new Dictionary<string, DateTime>(StringComparer.Ordinal);
-            foreach (var knownSid in state.KnownOrgSessions.Keys)
-            {
-                if (!orgSessionsOut.ContainsKey(knownSid) && !orgClearedOut.ContainsKey(knownSid))
-                    orgClearedOut[knownSid] = orgFileWriteUtc;
-            }
-            foreach (var (activeSid, entry) in orgSessionsOut)
-            {
-                if (orgClearedOut.TryGetValue(activeSid, out var clearedAt) && entry.UpdatedAt is { } u && u > clearedAt)
-                    orgClearedOut.Remove(activeSid);
-            }
-
-            return new SyncOrganizationPayload
-            {
-                Groups = groups,
-                Sessions = orgSessionsOut,
-                DeletedGroupIds = gDeleted,
-                ClearedSessions = orgClearedOut.Count > 0 ? orgClearedOut : null,
-            };
-        }
-
-        if (!orgDirty
-            && orgFiles != null
-            && !string.IsNullOrEmpty(state.KnownOrgHash)
-            && state.MetadataHashCache.TryGetValue("organization", out var cachedOrg)
-            && string.Equals(cachedOrg.Sha256, state.KnownOrgHash, StringComparison.Ordinal)
-            && string.Equals(cachedOrg.ExtraStamp, orgStamp, StringComparison.Ordinal)
-            && FileStatListsMatch(cachedOrg.Files, orgFiles))
-        {
-            orgHash = cachedOrg.Sha256;
-            groupIds = new HashSet<string>(state.KnownGroupIds, StringComparer.Ordinal);
-            groupDeleted = new Dictionary<string, DateTime>(state.DeletedGroupIds, StringComparer.Ordinal);
-            metadataCacheEntries["organization"] = cachedOrg;
-            SyncOrganizationPayload? materializedOrg = null;
-            getOrgPayload = () => materializedOrg ??= BuildOrgPayload(out _, out _, out _, out _);
-        }
-        else
-        {
-            var orgPayload = BuildOrgPayload(out groupIds, out groupDeleted, out var builtOrgSessions, out var builtOrgCleared);
-            orgHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(orgPayload));
-            getOrgPayload = () => orgPayload;
-            if (orgFiles != null)
-            {
-                metadataCacheEntries["organization"] = new PersistedMetadataHash
-                {
-                    Files = orgFiles,
-                    Sha256 = orgHash,
-                    ExtraStamp = ComputeOrgExtraStamp(groupIds, groupDeleted, builtOrgSessions, builtOrgCleared),
-                };
-            }
-        }
-
-        // 4. Voices (file-fingerprint cached across restarts).
-        var voicesDirty = Interlocked.Exchange(ref voicesMemDirty, 0) != 0;
-        var voicesFiles = voices != null && !string.IsNullOrEmpty(voicesFilePath)
-            ? new List<PersistedFileStat> { ReadFileStat(voicesFilePath) }
-            : null;
-        var voicesStamp = ComputeTombstoneStamp(state.KnownVoiceIds, state.DeletedVoiceIds);
-        string voicesHash;
-        HashSet<string> voiceIds;
-        Dictionary<string, DateTime> voiceDeleted;
-        Func<SyncVoicesPayload> getVoicesPayload;
-
-        SyncVoicesPayload BuildVoicesPayload(out HashSet<string> ids, out Dictionary<string, DateTime> deleted)
-        {
-            var voiceProfiles = voices?.ExportSnapshot() ?? [];
-            ids = voiceProfiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-            deleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
-            foreach (var oldId in state.KnownVoiceIds)
-                if (!ids.Contains(oldId) && !deleted.ContainsKey(oldId)) deleted[oldId] = now;
-            foreach (var id in ids) deleted.Remove(id);
-            return new SyncVoicesPayload
-            {
-                Profiles = voiceProfiles.OrderBy(p => p.Id, StringComparer.Ordinal).ToList(),
-                DeletedIds = deleted,
-            };
-        }
-
-        if (voices == null)
-        {
-            voicesHash = state.KnownVoicesHash ?? "";
-            voiceIds = new HashSet<string>(state.KnownVoiceIds, StringComparer.Ordinal);
-            voiceDeleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
-            getVoicesPayload = static () => new SyncVoicesPayload();
-        }
-        else if (!voicesDirty
-            && voicesFiles != null
-            && !string.IsNullOrEmpty(state.KnownVoicesHash)
-            && state.MetadataHashCache.TryGetValue("voices", out var cachedVoices)
-            && string.Equals(cachedVoices.Sha256, state.KnownVoicesHash, StringComparison.Ordinal)
-            && string.Equals(cachedVoices.ExtraStamp, voicesStamp, StringComparison.Ordinal)
-            && FileStatListsMatch(cachedVoices.Files, voicesFiles))
-        {
-            voicesHash = cachedVoices.Sha256;
-            voiceIds = new HashSet<string>(state.KnownVoiceIds, StringComparer.Ordinal);
-            voiceDeleted = new Dictionary<string, DateTime>(state.DeletedVoiceIds, StringComparer.Ordinal);
-            metadataCacheEntries["voices"] = cachedVoices;
-            SyncVoicesPayload? materializedVoices = null;
-            getVoicesPayload = () => materializedVoices ??= BuildVoicesPayload(out _, out _);
-        }
-        else
-        {
-            var voicesPayload = BuildVoicesPayload(out voiceIds, out voiceDeleted);
-            voicesHash = SyncCodec.Sha256Hex(SerializeMetadataBytes(voicesPayload));
-            getVoicesPayload = () => voicesPayload;
-            if (voicesFiles != null)
-            {
-                metadataCacheEntries["voices"] = new PersistedMetadataHash
-                {
-                    Files = voicesFiles,
-                    Sha256 = voicesHash,
-                    ExtraStamp = ComputeTombstoneStamp(voiceIds, voiceDeleted),
-                };
-            }
-        }
+        if (!newlyDiscoveredDeletions && (glDiscovered || tplDiscovered || voicesDiscovered))
+            SaveState(state);
 
         return new LocalSnapshot
         {
@@ -3120,22 +2556,22 @@ public sealed class SyncEngine : IDisposable
             DeletedSessions = deletedSessions,
             PendingUploadPayloads = pendingUploadPayloads,
             MetadataCacheEntries = metadataCacheEntries,
-            GetGlossary = getGlossaryPayload,
-            GlossaryHash = glHash,
-            GlossaryIds = glIds,
-            DeletedGlossaryIds = glDeleted,
-            GetTemplates = getTemplatesPayload,
-            TemplatesHash = tplHash,
-            TemplateIds = tplIds,
-            DeletedTemplateIds = tplDeleted,
-            GetOrganization = getOrgPayload,
-            OrgHash = orgHash,
-            GroupIds = groupIds,
-            DeletedGroupIds = groupDeleted,
-            GetVoices = getVoicesPayload,
-            VoicesHash = voicesHash,
-            VoiceIds = voiceIds,
-            DeletedVoiceIds = voiceDeleted,
+            GetGlossary = gl.GetPayload,
+            GlossaryHash = gl.Hash,
+            GlossaryIds = gl.Ids,
+            DeletedGlossaryIds = gl.DeletedIds,
+            GetTemplates = tpl.GetPayload,
+            TemplatesHash = tpl.Hash,
+            TemplateIds = tpl.Ids,
+            DeletedTemplateIds = tpl.DeletedIds,
+            GetOrganization = org.GetPayload,
+            OrgHash = org.Hash,
+            GroupIds = org.Ids,
+            DeletedGroupIds = org.DeletedIds,
+            GetVoices = vox.GetPayload,
+            VoicesHash = vox.Hash,
+            VoiceIds = vox.Ids,
+            DeletedVoiceIds = vox.DeletedIds,
         };
     }
 

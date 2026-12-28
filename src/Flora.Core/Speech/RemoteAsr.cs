@@ -381,7 +381,7 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
             if (fix != null && cleaned.Length > 0)
             {
                 try { (cleaned, fixes) = fix(cleaned); }
-                catch (Exception e) { Log.Debug($"glossary: fix failed {e.Message}"); }
+                catch (Exception e) { Log.Debug($"glossary: fix failed ({e.GetType().Name})"); }
             }
             return new Recognized(cleaned, lang, null, null, fixes);
         }
@@ -434,7 +434,7 @@ public sealed class RemoteAsrRecognizer : ISpeechRecognizer
         if (Fix != null && cleaned.Length > 0)
         {
             try { (cleaned, fixes) = Fix(cleaned); }
-            catch (Exception e) { Log.Debug($"glossary: fix failed {e.Message}"); }
+            catch (Exception e) { Log.Debug($"glossary: fix failed ({e.GetType().Name})"); }
         }
         return new Recognized(cleaned, lang, null, null, fixes);
     }

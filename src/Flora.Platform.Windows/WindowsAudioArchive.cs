@@ -5,7 +5,7 @@ namespace Flora;
 
 /// Windows compressed local audio archiver (AAC .m4a ~48 kbps, ~21 MB/hour via Windows Media Foundation)
 /// and lightweight seekable playback engine for click-to-replay transcript verification.
-public static class WindowsAudioArchive
+public static partial class WindowsAudioArchive
 {
     private static bool mfInitialized;
     private static readonly object MfGate = new();
@@ -797,7 +797,7 @@ internal sealed class TimeStretchSampleProvider : ISampleProvider
 
 /// Lightweight seekable local audio player backed by NAudio (supports .m4a and .wav)
 /// with pitch-preserving variable playback speed.
-public sealed class LocalAudioPlayer : IDisposable
+public sealed partial class LocalAudioPlayer : IDisposable
 {
     public static readonly float[] SupportedSpeeds = [0.75f, 1.0f, 1.25f, 1.5f, 2.0f];
 
@@ -815,8 +815,8 @@ public sealed class LocalAudioPlayer : IDisposable
     public string? LoadedPath { get { lock (gate) return loadedPath; } }
     public bool IsLoaded { get { lock (gate) return reader != null; } }
     public bool IsPlaying { get { lock (gate) return output?.PlaybackState == PlaybackState.Playing; } }
-    public double PositionSeconds { get { lock (gate) return PositionSecondsLocked(); } }
-    public double DurationSeconds { get { lock (gate) return reader?.TotalTime.TotalSeconds ?? 0; } }
+    public double PositionSeconds { get { lock (gate) return PositionSecondsWithPlaylistLocked(); } }
+    public double DurationSeconds { get { lock (gate) return DurationSecondsWithPlaylistLocked(); } }
 
     private double PositionSecondsLocked()
     {
@@ -895,7 +895,7 @@ public sealed class LocalAudioPlayer : IDisposable
     {
         lock (gate)
         {
-            if (string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase) && reader != null)
+            if ((IsSamePlaylistPrimaryLocked(path) || string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase)) && reader != null)
                 return true;
         }
 
@@ -915,12 +915,7 @@ public sealed class LocalAudioPlayer : IDisposable
             newStretcher = new TimeStretchSampleProvider(newReader, initialRate, () => localReader.CurrentTime.TotalSeconds);
             newOutput = new WaveOutEvent();
             var localOutput = newOutput;
-            newOutput.PlaybackStopped += (_, _) =>
-            {
-                bool active;
-                lock (gate) active = ReferenceEquals(output, localOutput);
-                if (active) StateChanged?.Invoke();
-            };
+            newOutput.PlaybackStopped += (_, args) => OnOutputPlaybackStopped(localOutput, args.Exception == null);
             newOutput.Init(newStretcher.ToWaveProvider());
 
             lock (gate)
@@ -959,6 +954,7 @@ public sealed class LocalAudioPlayer : IDisposable
     public void Seek(double seconds)
     {
         if (double.IsNaN(seconds)) return;
+        if (TrySeekPlaylist(seconds)) return;
         bool sought;
         lock (gate)
         {
@@ -990,6 +986,7 @@ public sealed class LocalAudioPlayer : IDisposable
 
     public void Play()
     {
+        if (TryPlayPlaylistRewind()) return;
         bool started;
         lock (gate)
         {
@@ -1033,6 +1030,7 @@ public sealed class LocalAudioPlayer : IDisposable
         bool hadOutput;
         lock (gate)
         {
+            suppressAutoAdvance = true;
             hadOutput = output != null;
             output?.Pause();
         }
@@ -1051,6 +1049,8 @@ public sealed class LocalAudioPlayer : IDisposable
         AudioFileReader? oldReader;
         lock (gate)
         {
+            suppressAutoAdvance = true;
+            ClearPlaylistLocked();
             loadedPath = null;
             oldOutput = output;
             oldReader = reader;

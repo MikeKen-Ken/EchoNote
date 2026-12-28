@@ -8055,4 +8055,31 @@
   <data name="输入会议主题关键词筛选本组记忆（纯本地）…" xml:space="preserve">
     <value>輸入會議主題關鍵詞篩選本組記憶（純本機）…</value>
   </data>
+  <data name="磁盘空间不足，会议记录未能保存，请立即清理存储空间以免丢失内容" xml:space="preserve">
+    <value>磁碟空間不足，會議記錄未能儲存，請立即清理儲存空間以免遺失內容</value>
+  </data>
+  <data name="会议记录保存失败（{0}），请检查磁盘权限或可用空间" xml:space="preserve">
+    <value>會議記錄儲存失敗（{0}），請檢查磁碟權限或可用空間</value>
+  </data>
+  <data name="存储空间不足" xml:space="preserve">
+    <value>儲存空間不足</value>
+  </data>
+  <data name="12 位高安全配对解锁码" xml:space="preserve">
+    <value>12 位高安全配對解鎖碼</value>
+  </data>
+  <data name="12 位高安全配对解锁码（手机导入时输入）" xml:space="preserve">
+    <value>12 位高安全配對解鎖碼（手機匯入時輸入）</value>
+  </data>
+  <data name="✓ 已复制到剪贴板，请在手机端粘贴并输入上方配对解锁码" xml:space="preserve">
+    <value>✓ 已複製到剪貼簿，請在手機端貼上並輸入上方配對解鎖碼</value>
+  </data>
+  <data name="已识别加密配对二维码，请输入电脑端显示的配对解锁码：" xml:space="preserve">
+    <value>已辨識加密配對 QR Code，請輸入電腦端顯示的配對解鎖碼：</value>
+  </data>
+  <data name="输入电脑端显示的配对解锁码" xml:space="preserve">
+    <value>輸入電腦端顯示的配對解鎖碼</value>
+  </data>
+  <data name="配对码或解锁码不正确，请检查后重试" xml:space="preserve">
+    <value>配對碼或解鎖碼不正確，請檢查後重試</value>
+  </data>
 </root>

@@ -18,6 +18,7 @@ public sealed class AppModelOptions
     public List<NoteTemplate>? MyTemplates { get; init; }
     public Action<AppSettings>? ConfigureSettings { get; init; }
     public string? ProfileDir { get; init; }
+    public Func<long>? NowTicksMs { get; init; }
 }
 
 /// Shared application state and Core engine orchestration across Windows, macOS, and Android.
@@ -53,10 +54,19 @@ public abstract partial class AppModelBase
     public event Action? NotesChanged;
     public event Action<string>? Toast;
     public event Action<MeetingEndWatch.Pending?>? EndPending;
+    public event Action<string, bool>? SaveAlert;
+    public event Action? SaveAlertCleared;
+
+    public (string Message, bool IsDiskFull)? LatestSaveAlert { get; private set; }
+    internal TimeSpan SaveAlertCooldown { get; set; } = TimeSpan.FromSeconds(15);
 
     protected readonly SemaphoreSlim engineGate = new(1, 1);
     protected readonly CancellationTokenSource shutdownCts = new();
     private readonly string profileDir;
+    private readonly Func<long> nowTicksMs;
+    private readonly object saveAlertGate = new();
+    private long lastSaveAlertMs = long.MinValue;
+    private bool lastSaveAlertWasDiskFull;
     private int shutDownOnce;
 
     protected string ProfileDirectory => profileDir;
@@ -64,6 +74,7 @@ public abstract partial class AppModelBase
     protected AppModelBase(AppModelOptions? options = null)
     {
         profileDir = string.IsNullOrWhiteSpace(options?.ProfileDir) ? Paths.Roaming : options.ProfileDir;
+        nowTicksMs = options?.NowTicksMs ?? (() => Environment.TickCount64);
         Settings = options?.Settings ?? AppSettings.Load();
         options?.ConfigureSettings?.Invoke(Settings);
 
@@ -134,6 +145,8 @@ public abstract partial class AppModelBase
             if (!IsListening) Sync.RequestAutoSync(6000);
         });
         Store.Changed += OnStoreChangedCore;
+        Store.SaveFailed += OnStoreSaveFailed;
+        Store.Changed += OnStoreChangedForSaveAlert;
         Glossary.Changed += () =>
         {
             if (!IsListening) Sync.RequestAutoSync(6000);
@@ -155,6 +168,56 @@ public abstract partial class AppModelBase
     {
         if (!IsListening) Sync.RequestAutoSync(6000);
         OnStoreChangedCoach();
+    }
+
+    private void OnStoreChangedForSaveAlert()
+    {
+        if (Store.ConsecutiveSaveFailures == 0 && LatestSaveAlert != null)
+            ClearSaveAlert();
+    }
+
+    private void OnStoreSaveFailed(string sessionId, Exception ex)
+    {
+        var isDiskFull = SessionStore.IsDiskFull(ex);
+        var msg = isDiskFull
+            ? L.T("磁盘空间不足，会议记录未能保存，请立即清理存储空间以免丢失内容")
+            : L.F("会议记录保存失败（{0}），请检查磁盘权限或可用空间", ex.GetType().Name);
+        var emit = false;
+        var now = nowTicksMs();
+        lock (saveAlertGate)
+        {
+            var first = lastSaveAlertMs == long.MinValue;
+            var cooledDown = !first && (now - lastSaveAlertMs >= (long)SaveAlertCooldown.TotalMilliseconds || now < lastSaveAlertMs);
+            var escalated = isDiskFull && !lastSaveAlertWasDiskFull;
+            LatestSaveAlert = (msg, isDiskFull);
+            if (first || cooledDown || escalated)
+            {
+                lastSaveAlertMs = now;
+                lastSaveAlertWasDiskFull = isDiskFull;
+                emit = true;
+            }
+        }
+        if (emit)
+        {
+            Ui(() =>
+            {
+                SaveAlert?.Invoke(msg, isDiskFull);
+                RaiseToast(msg);
+            });
+        }
+    }
+
+    public void ClearSaveAlert()
+    {
+        bool hadAlert;
+        lock (saveAlertGate)
+        {
+            hadAlert = LatestSaveAlert != null;
+            LatestSaveAlert = null;
+            lastSaveAlertMs = long.MinValue;
+            lastSaveAlertWasDiskFull = false;
+        }
+        if (hadAlert) Ui(() => SaveAlertCleared?.Invoke());
     }
 
     public abstract void Ui(Action action);
@@ -528,7 +591,10 @@ public abstract partial class AppModelBase
     protected virtual void OnMeetingEndPending(MeetingEndWatch.Pending? pending) => RaiseEndPending(pending);
     protected virtual void OnMeetingEnded(string sessionId) => OnMeetingEndedProactive(sessionId);
 
-    protected void WireMeetingEvents(MeetingController meeting, Func<string, string?[], string?>? archiveAudio = null)
+    protected void WireMeetingEvents(
+        MeetingController meeting,
+        Func<string, string?[], string?>? archiveAudio = null,
+        Func<IReadOnlyList<string>, string, bool>? concatAudio = null)
     {
         meeting.SubtitleChanged += s => Ui(() => OnMeetingSubtitle(s));
         meeting.LineChanged += id => Ui(() => RaiseLineChanged(id));
@@ -541,6 +607,11 @@ public abstract partial class AppModelBase
         meeting.Error += m => Ui(() => RaiseToast(m));
         meeting.EndPending += p => Ui(() => OnMeetingEndPending(p));
         if (archiveAudio != null) meeting.ArchiveAudio = archiveAudio;
+        if (concatAudio != null)
+        {
+            meeting.ConcatAudio = concatAudio;
+            Store.ConcatAudio = concatAudio;
+        }
         meeting.CheckLine = CheckLine;
         meeting.RefineLine = RefineLineAsync;
         meeting.Redone += (_, relabelled, split) => Ui(() => RaiseToast(
@@ -554,6 +625,8 @@ public abstract partial class AppModelBase
     {
         if (Interlocked.Exchange(ref shutDownOnce, 1) == 1) return;
         shutdownCts.Cancel();
+        Store.SaveFailed -= OnStoreSaveFailed;
+        Store.Changed -= OnStoreChangedForSaveAlert;
         FlushAndDisposeSettingsTimerOnShutdown();
         DisposeCoachTimerOnShutdown();
         ProjectMemory.Changed -= OnProjectMemoryChanged;

@@ -79,7 +79,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, ex) =>
         {
             if (e.Args.Contains("--snapshot")) Environment.ExitCode = 1;
-            Log.Debug($"app: unhandled {ex.Exception}");
+            Log.Debug($"app: unhandled {ex.Exception.GetType().Name}");
             ex.Handled = true;
         };
         Model = new AppModel(preview: e.Args.Contains("--snapshot"), separateProfile: data != null);
@@ -109,7 +109,7 @@ public partial class App : Application
             Dispatcher.BeginInvoke(async () =>
             {
                 try { await Snapshot.Run(Model, shots, data == null && e.Args.Contains("--demo")); }
-                catch (Exception ex) { Environment.ExitCode = 1; Log.Debug($"snapshot failed {ex}"); }
+                catch (Exception ex) { Environment.ExitCode = 1; Log.Debug($"snapshot failed ({ex.GetType().Name})"); }
                 Quit();
             });
             return;
