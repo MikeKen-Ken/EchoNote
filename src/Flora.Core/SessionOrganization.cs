@@ -158,6 +158,7 @@ public sealed partial class SessionStore
             var next = CopyOrganization();
             change(next);
             SaveOrganization(next);
+            Interlocked.Increment(ref storeMutationVersion);
         }
         Changed?.Invoke();
     }
@@ -243,6 +244,7 @@ public sealed partial class SessionStore
                 ExportFolders = organization.ExportFolders?.Where(kv => ids.Contains(kv.Key)).ToDictionary(),
             };
             SaveOrganization(next);
+            Interlocked.Increment(ref storeMutationVersion);
             changed = true;
         }
         if (changed) Changed?.Invoke();

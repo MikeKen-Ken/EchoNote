@@ -1033,7 +1033,7 @@ public sealed partial class SessionStore
     private long storeMutationVersion;
 
     internal int WalCheckpointThreshold { get; set; } = 200;
-    internal long StoreMutationVersion => Volatile.Read(ref storeMutationVersion);
+    public long StoreMutationVersion => Volatile.Read(ref storeMutationVersion);
     public string? LiveId { get; private set; }
     public string? LastSaveError { get; private set; }
     public int ConsecutiveSaveFailures { get; private set; }

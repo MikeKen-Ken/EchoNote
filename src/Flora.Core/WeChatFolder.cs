@@ -46,7 +46,7 @@ public sealed class WeChatPreference(string profile)
 
 /// A bounded snapshot owned by the open search window. Check timestamps between scans,
 /// and never follow junctions or open paths from the contents of a message.
-public sealed class WeChatFolder
+public sealed partial class WeChatFolder
 {
     private const int MaxFiles = 2048;
     private const long MaxTotal = 128L * 1024 * 1024;
@@ -76,27 +76,70 @@ public sealed class WeChatFolder
             if (existing != null) return existing;
             var count = MessagesDesc.Length;
             var title = count > 0 ? MessagesDesc[0].Chat : "";
-            var indexed = new (WeChatMessage Msg, DateTime? When, int Order)[count];
-            for (var i = 0; i < count; i++)
-                indexed[i] = (MessagesDesc[i], WeChatCoverage.Parse(MessagesDesc[i].Time), i);
-            Array.Sort(indexed, static (a, b) =>
+            WeChatMessage[] threadMsgs;
+            if (Undated == 0 && TryBuildThreadMonotonic(out var fastMsgs))
             {
-                var nullCmp = (a.When == null).CompareTo(b.When == null);
-                if (nullCmp != 0) return nullCmp;
-                if (a.When.HasValue && b.When.HasValue)
+                threadMsgs = fastMsgs;
+            }
+            else
+            {
+                var indexed = new (WeChatMessage Msg, DateTime? When, int Order)[count];
+                for (var i = 0; i < count; i++)
+                    indexed[i] = (MessagesDesc[i], WeChatCoverage.Parse(MessagesDesc[i].Time), i);
+                Array.Sort(indexed, static (a, b) =>
                 {
-                    var dtCmp = a.When.Value.CompareTo(b.When.Value);
-                    if (dtCmp != 0) return dtCmp;
-                }
-                var timeCmp = string.CompareOrdinal(a.Msg.Time, b.Msg.Time);
-                return timeCmp != 0 ? timeCmp : a.Order.CompareTo(b.Order);
-            });
-            var threadMsgs = new WeChatMessage[count];
-            for (var i = 0; i < count; i++)
-                threadMsgs[i] = indexed[i].Msg;
+                    var nullCmp = (a.When == null).CompareTo(b.When == null);
+                    if (nullCmp != 0) return nullCmp;
+                    if (a.When.HasValue && b.When.HasValue)
+                    {
+                        var dtCmp = a.When.Value.CompareTo(b.When.Value);
+                        if (dtCmp != 0) return dtCmp;
+                    }
+                    var timeCmp = string.CompareOrdinal(a.Msg.Time, b.Msg.Time);
+                    return timeCmp != 0 ? timeCmp : a.Order.CompareTo(b.Order);
+                });
+                threadMsgs = new WeChatMessage[count];
+                for (var i = 0; i < count; i++)
+                    threadMsgs[i] = indexed[i].Msg;
+            }
             var built = new ChatThread(ConversationId, title, LastDate, threadMsgs);
             Volatile.Write(ref thread, built);
             return built;
+        }
+
+        private bool TryBuildThreadMonotonic(out WeChatMessage[] threadMsgs)
+        {
+            var count = MessagesDesc.Length;
+            if (count == 0) { threadMsgs = []; return true; }
+            var prevWhen = WeChatCoverage.Parse(MessagesDesc[0].Time);
+            if (prevWhen == null) { threadMsgs = []; return false; }
+            for (var i = 1; i < count; i++)
+            {
+                var w = WeChatCoverage.Parse(MessagesDesc[i].Time);
+                if (w == null) { threadMsgs = []; return false; }
+                var cmp = prevWhen.Value.CompareTo(w.Value);
+                if (cmp < 0 || (cmp == 0 && string.CompareOrdinal(MessagesDesc[i - 1].Time, MessagesDesc[i].Time) < 0))
+                {
+                    threadMsgs = [];
+                    return false;
+                }
+                prevWhen = w;
+            }
+            threadMsgs = new WeChatMessage[count];
+            for (var i = 0; i < count; i++)
+                threadMsgs[i] = MessagesDesc[count - 1 - i];
+            var runStart = 0;
+            while (runStart < count)
+            {
+                var runEnd = runStart + 1;
+                var runTime = threadMsgs[runStart].Time;
+                while (runEnd < count && string.Equals(threadMsgs[runEnd].Time, runTime, StringComparison.Ordinal))
+                    runEnd++;
+                if (runEnd - runStart > 1)
+                    Array.Reverse(threadMsgs, runStart, runEnd - runStart);
+                runStart = runEnd;
+            }
+            return true;
         }
     }
 
@@ -346,50 +389,22 @@ public sealed class WeChatFolder
             catch (Exception e) when (depth > 0 && ReadError(e)) { next.Skipped++; }
         }
         Find(root, 0, root.FullName);
-        long bytes = 0;
         int rows = 0;
         var scopes = new Dictionary<string, string>(StringComparer.Ordinal);
         Dictionary<string, FileInfo>? deferredBases = conversationIds != null ? new(StringComparer.Ordinal) : null;
-        foreach (var (file, scope) in candidates.OrderByDescending(c => c.File.LastWriteTimeUtc)
-            .ThenBy(c => c.File.FullName, StringComparer.Ordinal))
+        var slots = PrepareAndReadCandidates(candidates, next, previous, conversationIds, deferredBases, token);
+        for (var i = 0; i < slots.Count; i++)
         {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                if (file.Length > WeChatSnapshot.MaxBytes) { next.Skipped++; continue; }
-                var path = file.FullName;
-                var mtimeUtc = file.LastWriteTimeUtc;
-                if (conversationIds != null
-                    && TryPeekFileConversationId(path, scope, file.Length, mtimeUtc.Ticks, token, out var peekedConvId)
-                    && !conversationIds.Contains(peekedConvId!))
-                {
-                    // Remember skipped full baselines in case a child echonote_delta_* matches and needs anchor validation.
-                    if (file.Name.Equals("chat_full_parsed.json", StringComparison.OrdinalIgnoreCase)
-                        && Path.GetDirectoryName(path) is { } baseDir)
-                        deferredBases!.TryAdd(baseDir, file);
-                    continue;
-                }
-                if (bytes + file.Length > MaxTotal || rows >= WeChatSnapshot.MaxRows) { next.Limited = true; next.Skipped++; continue; }
-                bytes += file.Length;
-                // Targeted verification scans never trust cached length/mtime; always read directly from disk.
-                var cached = conversationIds == null ? previous?.files.GetValueOrDefault(path) : null;
-                if (cached == null || cached.Length != file.Length || cached.Modified != mtimeUtc)
-                {
-                    var messages = WeChatSnapshot.ReadExport(path, token);
-                    var current = new FileInfo(path);
-                    if (current.Length != file.Length || current.LastWriteTimeUtc != mtimeUtc)
-                        throw new IOException();
-                    cached = new(file.Length, mtimeUtc, messages);
-                    var convName = messages.ChatName.Length != 0 ? messages.ChatName : Path.GetFileName(scope);
-                    StorePeekCache(path, scope, file.Length, mtimeUtc.Ticks, ConversationShelf.Chat(scope, messages.ChatId, convName));
-                }
-                if (rows + cached.Export.Rows.Count > WeChatSnapshot.MaxRows) { next.Limited = true; next.Skipped++; continue; }
-                next.files.Add(path, cached);
-                scopes.Add(path, scope);
-                rows += cached.Export.Rows.Count;
-            }
-            catch (WeChatSnapshot.TooManyMessagesException) { next.Skipped++; next.Limited = true; }
-            catch (Exception e) when (ReadError(e)) { next.Skipped++; }
+            var slot = slots[i];
+            if (slot.LimitExceeded || slot.TooMany) { next.Limited = true; next.Skipped++; continue; }
+            if (slot.Failed || slot.Entry == null) { next.Skipped++; continue; }
+            var rowCount = slot.Entry.Export.Rows.Count;
+            if (rows >= WeChatSnapshot.MaxRows || rows + rowCount > WeChatSnapshot.MaxRows) { next.Limited = true; next.Skipped++; continue; }
+            if (slot.WasRead && slot.ConvId != null)
+                StorePeekCache(slot.Path, slot.Scope, slot.Length, slot.Modified.Ticks, slot.ConvId);
+            next.files.Add(slot.Path, slot.Entry);
+            scopes.Add(slot.Path, slot.Scope);
+            rows += rowCount;
         }
 
         // A new full export may have reused a previous account's or contact's directory.
@@ -459,29 +474,7 @@ public sealed class WeChatFolder
         var canReuseBuckets = conversationIds == null && previous != null && !previous.isFiltered && previous.buckets.Count > 0;
         var changedBuckets = new List<ConversationBucket>();
         var excludedConvIds = canReuseBuckets ? new HashSet<string>(StringComparer.Ordinal) : null;
-        var totalMessages = 0;
-
-        foreach (var (convId, fileList) in filesByConv)
-        {
-            token.ThrowIfCancellationRequested();
-            if (canReuseBuckets
-                && previous!.buckets.TryGetValue(convId, out var prevBucket)
-                && SameSourceFiles(prevBucket.SourceFiles, fileList))
-            {
-                next.buckets[convId] = prevBucket;
-                totalMessages += prevBucket.MessagesDesc.Length;
-                continue;
-            }
-
-            var built = BuildBucket(convId, fileList, token);
-            next.buckets[convId] = built;
-            totalMessages += built.MessagesDesc.Length;
-            if (canReuseBuckets)
-            {
-                changedBuckets.Add(built);
-                excludedConvIds!.Add(convId);
-            }
-        }
+        BuildBucketsParallel(filesByConv, next, previous, canReuseBuckets, changedBuckets, excludedConvIds, out var totalMessages, token);
 
         if (canReuseBuckets)
         {
@@ -492,18 +485,12 @@ public sealed class WeChatFolder
             }
         }
 
-        // Assemble sorted global Messages list (descending by Time, Ordinal) via incremental 2-way merge or K-way heap merge.
+        // Assemble sorted global Messages list (descending by Time, Ordinal) via incremental 2-way merge or parallel 2-way merge tree.
         if (totalMessages == 0)
-        {
             next.Messages = [];
-        }
         else if (next.buckets.Count == 1)
         {
-            foreach (var b in next.buckets.Values)
-            {
-                next.Messages = b.MessagesDesc;
-                break;
-            }
+            foreach (var b in next.buckets.Values) { next.Messages = b.MessagesDesc; break; }
         }
         else if (canReuseBuckets && previous!.Messages.Count > 0 && excludedConvIds!.Count > 0)
         {
@@ -572,208 +559,5 @@ public sealed class WeChatFolder
                 return false;
         }
         return true;
-    }
-
-    private static ConversationBucket BuildBucket(
-        string convId,
-        List<(string Path, string Scope, Entry Entry)> fileList,
-        CancellationToken token)
-    {
-        var estimated = 0;
-        var sourceMap = new Dictionary<string, Entry>(fileList.Count, StringComparer.Ordinal);
-        for (var i = 0; i < fileList.Count; i++)
-        {
-            estimated += fileList[i].Entry.Export.Rows.Count;
-            sourceMap[fileList[i].Path] = fileList[i].Entry;
-        }
-
-        var unique = new Dictionary<(string Scope, string ChatKey, string Key), int>(estimated);
-        var result = new List<WeChatMessage>(estimated);
-        for (var f = 0; f < fileList.Count; f++)
-        {
-            var (_, scope, entry) = fileList[f];
-            var rows = entry.Export.Rows;
-            string? fallbackName = null;
-            for (var r = 0; r < rows.Count; r++)
-            {
-                token.ThrowIfCancellationRequested();
-                var row = rows[r];
-                var name = row.Chat.Length != 0 ? row.Chat : (fallbackName ??= Path.GetFileName(scope));
-                var message = row.Chat == name && row.ConversationId == convId ? row : row with { Chat = name, ConversationId = convId };
-                if (row.Key != null)
-                {
-                    var id = (scope, row.ChatId.Length > 0 ? "id:" + row.ChatId : "name:" + row.Chat, row.Key);
-                    if (unique.TryGetValue(id, out var index))
-                    {
-                        if (message.Transcribed && !result[index].Transcribed)
-                            result[index] = message with { Attachment = message.Attachment ?? result[index].Attachment };
-                        else if (message.Attachment != null && result[index].Attachment == null)
-                            result[index] = result[index] with { Attachment = message.Attachment };
-                        continue;
-                    }
-                    unique.Add(id, result.Count);
-                }
-                result.Add(message);
-            }
-        }
-
-        var count = result.Count;
-        var indexed = new (WeChatMessage Msg, int Order)[count];
-        DateTime? first = null, last = null;
-        int undated = 0;
-        for (var i = 0; i < count; i++)
-        {
-            var msg = result[i];
-            indexed[i] = (msg, i);
-            var when = WeChatCoverage.Parse(msg.Time);
-            if (when is { } dt)
-            {
-                if (first == null || first > dt) first = dt;
-                if (last == null || last < dt) last = dt;
-            }
-            else undated++;
-        }
-
-        // Descending by Time (Ordinal, stable via original index) for global Messages view.
-        Array.Sort(indexed, static (a, b) =>
-        {
-            var cmp = string.CompareOrdinal(b.Msg.Time, a.Msg.Time);
-            return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
-        });
-        var desc = new WeChatMessage[count];
-        for (var i = 0; i < count; i++)
-            desc[i] = indexed[i].Msg;
-
-        return new ConversationBucket(convId, desc, first, last, undated, sourceMap);
-    }
-
-    private static WeChatMessage[] MergeIncrementalDesc(
-        IReadOnlyList<WeChatMessage> previousMessages,
-        HashSet<string> excludedConvIds,
-        WeChatMessage[] changedMerged,
-        int totalMessages)
-    {
-        var output = new WeChatMessage[totalMessages];
-        var outIdx = 0;
-        var prevCount = previousMessages.Count;
-        var changedCount = changedMerged.Length;
-        var prevIdx = 0;
-        var changedIdx = 0;
-        var singleExcluded = excludedConvIds.Count == 1 ? excludedConvIds.First() : null;
-
-        bool IsExcluded(WeChatMessage m) => singleExcluded != null
-            ? string.Equals(m.ConversationId, singleExcluded, StringComparison.Ordinal)
-            : excludedConvIds.Contains(m.ConversationId);
-
-        while (prevIdx < prevCount && IsExcluded(previousMessages[prevIdx]))
-            prevIdx++;
-
-        while (prevIdx < prevCount && changedIdx < changedCount)
-        {
-            var pm = previousMessages[prevIdx];
-            var cm = changedMerged[changedIdx];
-            if (string.CompareOrdinal(pm.Time, cm.Time) >= 0)
-            {
-                output[outIdx++] = pm;
-                prevIdx++;
-                while (prevIdx < prevCount && IsExcluded(previousMessages[prevIdx]))
-                    prevIdx++;
-            }
-            else
-            {
-                output[outIdx++] = cm;
-                changedIdx++;
-            }
-        }
-
-        while (prevIdx < prevCount)
-        {
-            output[outIdx++] = previousMessages[prevIdx++];
-            while (prevIdx < prevCount && IsExcluded(previousMessages[prevIdx]))
-                prevIdx++;
-        }
-
-        while (changedIdx < changedCount)
-            output[outIdx++] = changedMerged[changedIdx++];
-
-        if (outIdx != totalMessages)
-            Array.Resize(ref output, outIdx);
-        return output;
-    }
-
-    private static WeChatMessage[] MergeSortedDesc(IEnumerable<ConversationBucket> sourceBuckets, int totalMessages)
-    {
-        var arrays = new List<WeChatMessage[]>();
-        foreach (var b in sourceBuckets)
-            if (b.MessagesDesc.Length > 0) arrays.Add(b.MessagesDesc);
-        if (arrays.Count == 0) return [];
-        if (arrays.Count == 1) return arrays[0];
-
-        var output = new WeChatMessage[totalMessages];
-        var k = arrays.Count;
-        // Small binary max-heap over bucket heads (K is typically 2..50 conversations).
-        var heap = new (int BucketIdx, int MsgIdx, string Time)[k];
-        var heapSize = 0;
-
-        static bool Greater((int BucketIdx, int MsgIdx, string Time) a, (int BucketIdx, int MsgIdx, string Time) b)
-        {
-            var cmp = string.CompareOrdinal(a.Time, b.Time);
-            return cmp != 0 ? cmp > 0 : a.BucketIdx < b.BucketIdx;
-        }
-
-        void Push((int BucketIdx, int MsgIdx, string Time) item)
-        {
-            var i = heapSize++;
-            heap[i] = item;
-            while (i > 0)
-            {
-                var p = (i - 1) >> 1;
-                if (!Greater(heap[i], heap[p])) break;
-                (heap[i], heap[p]) = (heap[p], heap[i]);
-                i = p;
-            }
-        }
-
-        void SiftDown(int i)
-        {
-            while (true)
-            {
-                var left = (i << 1) + 1;
-                if (left >= heapSize) break;
-                var best = left;
-                var right = left + 1;
-                if (right < heapSize && Greater(heap[right], heap[left])) best = right;
-                if (!Greater(heap[best], heap[i])) break;
-                (heap[i], heap[best]) = (heap[best], heap[i]);
-                i = best;
-            }
-        }
-
-        for (var i = 0; i < k; i++)
-            Push((i, 0, arrays[i][0].Time));
-
-        var outIdx = 0;
-        while (heapSize > 0)
-        {
-            var top = heap[0];
-            var arr = arrays[top.BucketIdx];
-            output[outIdx++] = arr[top.MsgIdx];
-            var nextMsg = top.MsgIdx + 1;
-            if (nextMsg < arr.Length)
-            {
-                heap[0] = (top.BucketIdx, nextMsg, arr[nextMsg].Time);
-                SiftDown(0);
-            }
-            else
-            {
-                heapSize--;
-                if (heapSize > 0)
-                {
-                    heap[0] = heap[heapSize];
-                    SiftDown(0);
-                }
-            }
-        }
-        return output;
     }
 }

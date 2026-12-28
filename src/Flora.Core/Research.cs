@@ -292,9 +292,27 @@ public sealed record LinkedAction(string Id, string Title, string Owner, string 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? QuoteLineId { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? QuoteLineIds { get; init; }
+
+    internal static bool SameQuoteLineIds(IReadOnlyDictionary<string, string>? a, IReadOnlyDictionary<string, string>? b)
+    {
+        var aCount = a?.Count ?? 0;
+        var bCount = b?.Count ?? 0;
+        if (aCount != bCount) return false;
+        if (aCount == 0) return true;
+        foreach (var (k, v) in a!)
+            if (!b!.TryGetValue(k, out var bv) || !string.Equals(v, bv, StringComparison.Ordinal))
+                return false;
+        return true;
+    }
+
     // The same version can be deserialized separately by two open editors.
     public static bool SameVersion(LinkedAction? a, LinkedAction? b) => a == null ? b == null :
-        b != null && a.Sources.SequenceEqual(b.Sources) && a with { Sources = b.Sources } == b;
+        b != null
+        && a.Sources.SequenceEqual(b.Sources)
+        && SameQuoteLineIds(a.QuoteLineIds, b.QuoteLineIds)
+        && a with { Sources = b.Sources, QuoteLineIds = b.QuoteLineIds } == b;
 }
 public sealed class StaleActionException : InvalidOperationException { }
 public sealed record ResearchData(LinkedAction[] Actions, Dictionary<string, string> ChatProjects);
@@ -338,7 +356,8 @@ public sealed class ResearchBook(string profile)
     }
 
     public LinkedAction Confirm(string? id, string title, string owner, string due, ActionState state,
-        IEnumerable<string> keys, DateTime now, string? quoteLineId = null, LinkedAction? expected = null)
+        IEnumerable<string> keys, DateTime now, string? quoteLineId = null, LinkedAction? expected = null,
+        IReadOnlyDictionary<string, string>? quoteLineIds = null)
     {
         lock (gate)
         {
@@ -357,10 +376,31 @@ public sealed class ResearchBook(string profile)
                 if (quoteLineId != null && old.QuoteLineId != quoteLineId) throw new InvalidOperationException();
                 quoteLineId = old.QuoteLineId;
             }
+            Dictionary<string, string>? resolvedQuoteLineIds = null;
+            if (quoteLineIds != null)
+            {
+                if (quoteLineIds.Count > 0)
+                {
+                    resolvedQuoteLineIds = new Dictionary<string, string>(quoteLineIds.Count, StringComparer.Ordinal);
+                    foreach (var (k, v) in quoteLineIds)
+                        if (!string.IsNullOrEmpty(k) && !string.IsNullOrEmpty(v))
+                            resolvedQuoteLineIds[k] = v;
+                    if (resolvedQuoteLineIds.Count == 0) resolvedQuoteLineIds = null;
+                }
+            }
+            else if (old?.QuoteLineIds != null && old.Sources.SequenceEqual(sources))
+            {
+                resolvedQuoteLineIds = new Dictionary<string, string>(old.QuoteLineIds, StringComparer.Ordinal);
+            }
             title = title.Trim(); owner = owner.Trim(); due = due.Trim();
             if (old != null && old.Title == title && old.Owner == owner && old.Due == due &&
-                old.State == state && old.Sources.SequenceEqual(sources) && old.QuoteLineId == quoteLineId) return old;
-            var saved = new LinkedAction(id ?? Guid.NewGuid().ToString("N"), title, owner, due, state, sources, now) { QuoteLineId = quoteLineId };
+                old.State == state && old.Sources.SequenceEqual(sources) && old.QuoteLineId == quoteLineId &&
+                LinkedAction.SameQuoteLineIds(old.QuoteLineIds, resolvedQuoteLineIds)) return old;
+            var saved = new LinkedAction(id ?? Guid.NewGuid().ToString("N"), title, owner, due, state, sources, now)
+            {
+                QuoteLineId = quoteLineId,
+                QuoteLineIds = resolvedQuoteLineIds,
+            };
             Write(data with { Actions = data.Actions.Where(x => x.Id != id).Prepend(saved).ToArray() });
             return saved;
         }

@@ -510,10 +510,14 @@ public static class MeetingRedo
             step?.Invoke(done++, total);
             var start = l.T;
             var end = l.End!.Value;
-            var clip = Slice(start, end);
+            float[]? clip = null;
             IReadOnlyList<int> cuts = [];
-            if (clip.Length >= 2 * TurnFinder.MinSentence * Rate && voices.Known >= 2)
-                cuts = finder.Points(clip, recognize(clip).SentenceEnds());
+            if (voices.Known >= 2 && end - start >= 2 * TurnFinder.MinSentence)
+            {
+                clip = Slice(start, end);
+                if (clip.Length >= 2 * TurnFinder.MinSentence * Rate)
+                    cuts = finder.Points(clip, []);
+            }
             if (cuts.Count == 0)
             {
                 parts[l.Id] = [(start, end, l.Src, l.SrcLang, Who(prints[l.Id]))];
@@ -521,7 +525,7 @@ public static class MeetingRedo
             }
             var edges = new List<int> { 0 };
             edges.AddRange(cuts);
-            edges.Add(clip.Length);
+            edges.Add(clip!.Length);
             var list = new List<(double, double, string, string, int?)>();
             for (var k = 0; k + 1 < edges.Count; k++)
             {

@@ -11,6 +11,7 @@ using Flora.Sync;
 var tempRoot = Path.Combine(Path.GetTempPath(), $"echonote-perfgate-{Guid.NewGuid():N}");
 var sessionsDir = Path.Combine(tempRoot, "sessions");
 var wechatDir = Path.Combine(tempRoot, "wechat");
+var wechat100kDir = Path.Combine(tempRoot, "wechat-100k");
 var profileDir = Path.Combine(tempRoot, "profile");
 
 var failures = new List<string>();
@@ -61,6 +62,7 @@ try
 {
     Directory.CreateDirectory(sessionsDir);
     Directory.CreateDirectory(wechatDir);
+    Directory.CreateDirectory(wechat100kDir);
     Directory.CreateDirectory(profileDir);
 
     var totalSw = Stopwatch.StartNew();
@@ -211,68 +213,76 @@ try
     const int WeChatContacts = 10;
     const int FullPerContact = 1800;
     const int DeltaPerContact = 200;
-    for (var c = 0; c < WeChatContacts; c++)
+    void SeedWeChatDataset(string targetDir, int contacts, int fullCount, int deltaCount, out string? firstDeltaPath)
     {
-        var contactDir = Path.Combine(wechatDir, $"contact_{c:D2}");
-        var deltaDir = Path.Combine(contactDir, "echonote_delta_001");
-        Directory.CreateDirectory(deltaDir);
-        var chatName = $"产品研发群_{c:D2}";
-        var chatId = $"wxid_group_{c:D2}";
-        var anchorAuthor = $"wxid_self_{c:D2}";
-        var anchorServerId = $"{1000000 + c * 10000}";
-        var anchorHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{anchorAuthor}\n{chatName}\ns:{anchorServerId}")));
-
-        var fullPath = Path.Combine(contactDir, "chat_full_parsed.json");
-        using (var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
-        using (var w = new Utf8JsonWriter(fs))
+        firstDeltaPath = null;
+        for (var c = 0; c < contacts; c++)
         {
-            w.WriteStartObject();
-            w.WriteString("chat_name", chatName);
-            w.WriteString("chat_id", chatId);
-            w.WriteStartArray("messages");
-            var msgTime = new DateTime(2026, 1, 1, 8, 0, 0);
-            for (var m = 0; m < FullPerContact; m++)
-            {
-                var isSelf = m == 0 || (m % 7 == 0);
-                var sid = m == 0 ? anchorServerId : $"{1000000 + c * 10000 + m}";
-                w.WriteStartObject();
-                w.WriteString("time", msgTime.AddMinutes(m * 3).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-                w.WriteString("sender", isSelf ? "我自己" : speakerNames[(c + m) % speakerNames.Length]);
-                w.WriteString("sender_username", isSelf ? anchorAuthor : $"wxid_user_{(c + m) % 20}");
-                w.WriteBoolean("is_self", isSelf);
-                w.WriteString("server_id", sid);
-                w.WriteString("content", cnPhrases[(c + m) % cnPhrases.Length] + $" [wx-{c}-{m}]");
-                w.WriteEndObject();
-            }
-            w.WriteEndArray();
-            w.WriteEndObject();
-        }
+            var contactDir = Path.Combine(targetDir, $"contact_{c:D2}");
+            var deltaDir = Path.Combine(contactDir, "echonote_delta_001");
+            Directory.CreateDirectory(deltaDir);
+            var chatName = $"产品研发群_{c:D2}";
+            var chatId = $"wxid_group_{c:D2}";
+            var anchorAuthor = $"wxid_self_{c:D2}";
+            var anchorServerId = $"{1000000 + c * 10000}";
+            var anchorHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{anchorAuthor}\n{chatName}\ns:{anchorServerId}")));
 
-        var deltaPath = Path.Combine(deltaDir, "chat_delta_parsed.json");
-        using (var fs = new FileStream(deltaPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
-        using (var w = new Utf8JsonWriter(fs))
-        {
-            w.WriteStartObject();
-            w.WriteString("chat_name", chatName);
-            w.WriteString("chat_id", chatId);
-            w.WriteString("echonote_anchor", anchorHash);
-            w.WriteStartArray("messages");
-            var msgTime = new DateTime(2026, 5, 1, 8, 0, 0);
-            for (var m = 0; m < DeltaPerContact; m++)
+            var fullPath = Path.Combine(contactDir, "chat_full_parsed.json");
+            using (var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            using (var w = new Utf8JsonWriter(fs))
             {
                 w.WriteStartObject();
-                w.WriteString("time", msgTime.AddMinutes(m * 2).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-                w.WriteString("sender", speakerNames[(c + m) % speakerNames.Length]);
-                w.WriteString("sender_username", $"wxid_user_{(c + m) % 20}");
-                w.WriteBoolean("is_self", false);
-                w.WriteString("server_id", $"{9000000 + c * 10000 + m}");
-                w.WriteString("content", enPhrases[(c + m) % enPhrases.Length] + $" [delta-{c}-{m}]");
+                w.WriteString("chat_name", chatName);
+                w.WriteString("chat_id", chatId);
+                w.WriteStartArray("messages");
+                var msgTime = new DateTime(2026, 1, 1, 8, 0, 0);
+                for (var m = 0; m < fullCount; m++)
+                {
+                    var isSelf = m == 0 || (m % 7 == 0);
+                    var sid = m == 0 ? anchorServerId : $"{1000000 + c * 10000 + m}";
+                    w.WriteStartObject();
+                    w.WriteString("time", msgTime.AddMinutes(m * 3).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                    w.WriteString("sender", isSelf ? "我自己" : speakerNames[(c + m) % speakerNames.Length]);
+                    w.WriteString("sender_username", isSelf ? anchorAuthor : $"wxid_user_{(c + m) % 20}");
+                    w.WriteBoolean("is_self", isSelf);
+                    w.WriteString("server_id", sid);
+                    w.WriteString("content", cnPhrases[(c + m) % cnPhrases.Length] + $" [wx-{c}-{m}]");
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
                 w.WriteEndObject();
             }
-            w.WriteEndArray();
-            w.WriteEndObject();
+
+            var deltaPath = Path.Combine(deltaDir, "chat_delta_parsed.json");
+            if (c == 0) firstDeltaPath = deltaPath;
+            using (var fs = new FileStream(deltaPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            using (var w = new Utf8JsonWriter(fs))
+            {
+                w.WriteStartObject();
+                w.WriteString("chat_name", chatName);
+                w.WriteString("chat_id", chatId);
+                w.WriteString("echonote_anchor", anchorHash);
+                w.WriteStartArray("messages");
+                var msgTime = new DateTime(2026, 5, 1, 8, 0, 0);
+                for (var m = 0; m < deltaCount; m++)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("time", msgTime.AddMinutes(m * 2).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                    w.WriteString("sender", speakerNames[(c + m) % speakerNames.Length]);
+                    w.WriteString("sender_username", $"wxid_user_{(c + m) % 20}");
+                    w.WriteBoolean("is_self", false);
+                    w.WriteString("server_id", $"{9000000 + c * 10000 + m}");
+                    w.WriteString("content", enPhrases[(c + m) % enPhrases.Length] + $" [delta-{c}-{m}]");
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
         }
     }
+
+    SeedWeChatDataset(wechatDir, WeChatContacts, FullPerContact, DeltaPerContact, out _);
+    SeedWeChatDataset(wechat100kDir, contacts: 20, fullCount: 4500, deltaCount: 500, out var sampleDelta100kPath);
 
     setupSw.Stop();
     Console.WriteLine($"EchoNote PerfGate (.NET {Environment.Version}, {Environment.ProcessorCount} cores, setup={setupSw.ElapsedMilliseconds}ms, 400 sessions / 50,900 lines / 20k WeChat)");
@@ -322,6 +332,37 @@ try
     }
     qTimes.Sort();
     CheckBudget("LocalSearch.Find(400+20k) P95", Percentile(qTimes, 0.95), 400, $"(mean={qTimes.Average():F1}ms)");
+
+    // -----------------------------------------------------------------------
+    // 3b. WeChatFolder 100k ColdScan, Delta1Scan & TargetedScan
+    // -----------------------------------------------------------------------
+    var swWxCold = Stopwatch.StartNew();
+    var wx100k = WeChatFolder.Scan(wechat100kDir);
+    swWxCold.Stop();
+    if (wx100k.Messages.Count != 100_000)
+        failures.Add($"WeChatFolder 100k ColdScan returned {wx100k.Messages.Count} messages, expected 100000");
+    CheckBudget("WeChatFolder.ColdScan(100k)", swWxCold.Elapsed.TotalMilliseconds, 400, $"(msgs={wx100k.Messages.Count})");
+
+    var rng100k = new Random(100);
+    var deltaBump = 10;
+    var mWxDelta1 = Measure(5, () =>
+    {
+        File.SetLastWriteTimeUtc(sampleDelta100kPath!, DateTime.UtcNow.AddSeconds(deltaBump += rng100k.Next(1, 50)));
+        var next = WeChatFolder.Scan(wechat100kDir, previous: wx100k);
+        _ = next.Threads;
+        wx100k = next;
+    }, warmup: 1);
+    CheckBudget("WeChatFolder.Delta1Scan(100k) P95", mWxDelta1.P95Ms, 40, $"(mean={mWxDelta1.MeanMs:F2}ms)");
+
+    var targetConvId = wx100k.Threads.Keys.First();
+    var targetConvSet = new HashSet<string>(StringComparer.Ordinal) { targetConvId };
+    var mWxTargeted = Measure(5, () =>
+    {
+        var tScan = WeChatFolder.Scan(wechat100kDir, previous: null, conversationIds: targetConvSet);
+        if (tScan.Messages.Count != 5000)
+            failures.Add($"WeChatFolder 100k TargetedScan returned {tScan.Messages.Count} messages, expected 5000");
+    }, warmup: 1);
+    CheckBudget("WeChatFolder.TargetedScan(100k) P95", mWxTargeted.P95Ms, 40, $"(mean={mWxTargeted.MeanMs:F2}ms)");
 
     // -----------------------------------------------------------------------
     // 4. 5,000-line WAL UpsertLine & Mutate + SaveNow
