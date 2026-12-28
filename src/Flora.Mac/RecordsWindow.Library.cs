@@ -1,9 +1,11 @@
+using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Flora.Localization;
 
@@ -12,13 +14,235 @@ namespace Flora.Mac;
 /// The sidebar: groups, the archive, merging (the Windows app's MainWindow.Library and .GroupExport).
 public partial class RecordsWindow
 {
+    private readonly record struct MacSearchKey(string Query, int Scope, long StoreMutationVersion, string Lang);
+
     private int archiveScope;
     private readonly Dictionary<string, bool> expandedGroups = [];
     private List<SessionGroupNode> treeGroups = [];
+    private ObservableCollection<LibraryNode> visibleNodes = [];
     private string treeQuery = "";
     private int treeScope;
     private bool mergeMode;
     private readonly HashSet<string> mergeCheckedIds = new(StringComparer.Ordinal);
+    private (MacSearchKey Key, List<SessionRow> Rows)? cachedAsyncSearch;
+    private MacSearchKey? activeSearchKey;
+    private CancellationTokenSource? listSearchCts;
+    private int listSearchVersion;
+    private int todoBadgeVersion;
+
+    private static string Minutes(TimeSpan duration)
+    {
+        var m = (int)Math.Round(duration.TotalMinutes);
+        return m < 1 ? L.T("不到 1 分钟") : L.F("{0} 分钟", m);
+    }
+
+    private MacSearchKey CurrentSearchKey(string q) => new(q, archiveScope, model.Store.StoreMutationVersion, L.Language);
+
+    private static bool SameSearchKey(MacSearchKey a, MacSearchKey b) =>
+        string.Equals(a.Query, b.Query, StringComparison.Ordinal)
+        && a.Scope == b.Scope
+        && a.StoreMutationVersion == b.StoreMutationVersion
+        && string.Equals(a.Lang, b.Lang, StringComparison.Ordinal);
+
+    private void InvalidateListSearchCache()
+    {
+        cachedAsyncSearch = null;
+        activeSearchKey = null;
+        listSearchVersion++;
+        listSearchCts?.Cancel();
+    }
+
+    private void CancelPendingListSearch()
+    {
+        activeSearchKey = null;
+        listSearchVersion++;
+        listSearchCts?.Cancel();
+    }
+
+    private void DisposeSearchResources()
+    {
+        todoBadgeVersion++;
+        listSearchVersion++;
+        activeSearchKey = null;
+        cachedAsyncSearch = null;
+        listSearchCts?.Cancel();
+        listSearchCts?.Dispose();
+        listSearchCts = null;
+    }
+
+    private void RefreshTodoBadge()
+    {
+        var ver = ++todoBadgeVersion;
+        var store = model.Store;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var pending = TodoCenter.Collect(store).Count(t => !t.Done);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (isClosed || ver != todoBadgeVersion) return;
+                    TodoBadge.IsVisible = pending > 0;
+                    if (pending > 0) TodoBadgeText.Text = pending > 99 ? "99+" : pending.ToString();
+                });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Log.Debug($"mac-todo-badge: failed {ex.GetType().Name}");
+            }
+        });
+    }
+
+    private string DisplayTitle(SessionStore.SessionSummary summary)
+    {
+        if (summary.Renamed || !summary.Title.StartsWith("会议 ", StringComparison.Ordinal) || L.Language == "zh-CN")
+            return summary.DisplayTitle;
+        var date = summary.StartedAt.ToLocalTime();
+        var culture = System.Globalization.CultureInfo.GetCultureInfo(L.Language);
+        var noteTitle = summary.HasNotes ? model.Store.Get(summary.Id)?.Notes?.Title : null;
+        return !string.IsNullOrEmpty(noteTitle)
+            ? date.ToString("m", culture) + " " + noteTitle
+            : L.F("会议 {0}", date.ToString("g", culture));
+    }
+
+    private List<SessionRow> BuildSummaryRows()
+    {
+        var summaries = model.Store.GetSummaries();
+        var liveId = model.LiveSessionId;
+        var rows = new List<SessionRow>(summaries.Count);
+        for (var i = 0; i < summaries.Count; i++)
+        {
+            var s = summaries[i];
+            var archived = model.Store.IsArchived(s.Id);
+            if (archiveScope != 1 && (archiveScope == 2 ? !archived : archived)) continue;
+            rows.Add(new SessionRow(
+                s.Id,
+                (s.Id == liveId ? "● " : "") + DisplayTitle(s),
+                L.F("{0:MM-dd HH:mm} · {1} · {2} 句", s.StartedAt.ToLocalTime(), Minutes(s.Duration), s.LineCount))
+            { Archived = archived });
+        }
+        return rows;
+    }
+
+    private void RefreshList()
+    {
+        listTimer.Stop();
+        listPending = false;
+        listShown = DateTime.Now;
+        RefreshTodoBadge();
+        var q = (SearchBox.Text ?? "").Trim();
+        if (q.Length == 0)
+        {
+            CancelPendingListSearch();
+            ApplyListRows(BuildSummaryRows(), q);
+            return;
+        }
+        var key = CurrentSearchKey(q);
+        if (cachedAsyncSearch is { } cached && SameSearchKey(cached.Key, key))
+        {
+            ApplyListRows(cached.Rows, q);
+            return;
+        }
+        StartAsyncLibrarySearch(key);
+    }
+
+    private void StartAsyncLibrarySearch(MacSearchKey key)
+    {
+        if (listSearchCts != null && activeSearchKey is { } active && SameSearchKey(active, key)) return;
+        listSearchCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        listSearchCts = cts;
+        activeSearchKey = key;
+        var token = cts.Token;
+        var ver = ++listSearchVersion;
+        var store = model.Store;
+        var liveId = model.LiveSessionId;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                var sessions = store.All;
+                var computed = new List<SessionRow>();
+                for (var i = 0; i < sessions.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var raw = sessions[i];
+                    var archived = store.IsArchived(raw.Id);
+                    if (key.Scope != 1 && (key.Scope == 2 ? !archived : archived)) continue;
+                    var s = raw.Id == liveId ? (store.Snapshot(raw.Id) ?? raw) : raw;
+                    var title = DisplayTitle(s);
+                    if (!SessionSearch.Matches(s, key.Query) && !title.Contains(key.Query, StringComparison.OrdinalIgnoreCase)) continue;
+                    computed.Add(new SessionRow(
+                        s.Id,
+                        (s.Id == liveId ? "● " : "") + title,
+                        L.F("{0:MM-dd HH:mm} · {1} · {2} 句", s.StartedAt.ToLocalTime(), Minutes(s.Duration), s.Lines.Count))
+                    { Archived = archived });
+                }
+                token.ThrowIfCancellationRequested();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (isClosed || token.IsCancellationRequested || ver != listSearchVersion) return;
+                    if (!SameSearchKey(key, CurrentSearchKey((SearchBox.Text ?? "").Trim()))) return;
+                    if (ReferenceEquals(listSearchCts, cts))
+                    {
+                        listSearchCts = null;
+                        activeSearchKey = null;
+                    }
+                    cachedAsyncSearch = (key, computed);
+                    ApplyListRows(computed, key.Query);
+                });
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (InvalidOperationException)
+            {
+                // Concurrent mutation while scanning a session; retry lazily on next refresh.
+            }
+            finally
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (ReferenceEquals(listSearchCts, cts))
+                    {
+                        listSearchCts = null;
+                        activeSearchKey = null;
+                    }
+                    cts.Dispose();
+                });
+            }
+        }, token);
+    }
+
+    private void ApplyListRows(IReadOnlyList<SessionRow> rows, string q)
+    {
+        var keep = selected;
+        refreshingList = true;
+        // Only counts and titles changed (a meeting running): those rows change in place. A new tree
+        // would build every row again and drop the scroll position.
+        if (!UpdateMeetingTree(rows, q)) BuildMeetingTree(rows, q);
+        EmptyText.IsVisible = rows.Count == 0;
+        RenderLibraryEmpty(q);
+        var shown = treeGroups.SelectMany(g => g.Children).ToList();
+        var row = shown.FirstOrDefault(r => r.Id == keep) ?? shown.FirstOrDefault(r => r.Id == rows.FirstOrDefault()?.Id);
+        if (row == null)
+        {
+            selected = null;
+            lines.Clear();
+            SessionList.SelectedItem = null;
+            refreshingList = false;
+            searchRevision++;
+            ClearHighlights();
+            searchMatches.Clear();
+            SearchNavigation.IsVisible = false;
+            Detail.IsVisible = false;
+            return;
+        }
+        foreach (var r in shown) r.IsSelected = ReferenceEquals(r, row);
+        SessionList.SelectedItem = IsRowVisible(row) ? row : null;
+        refreshingList = false;
+        ShowDetail(row.Id, keepTab: true);
+    }
 
     private void SyncRowCheckState(IEnumerable<SessionRow> rows)
     {
@@ -104,9 +328,106 @@ public partial class RecordsWindow
         return groups;
     }
 
+    private List<LibraryNode> FlattenVisibleNodes()
+    {
+        var flat = new List<LibraryNode>();
+        foreach (var group in treeGroups)
+        {
+            flat.Add(group);
+            if (group.IsExpanded) flat.AddRange(group.Children);
+        }
+        return flat;
+    }
+
+    private SessionRow? FindActiveRow() =>
+        selected == null ? null : treeGroups.SelectMany(g => g.Children).FirstOrDefault(r => r.Id == selected);
+
+    private bool IsRowVisible(SessionRow row)
+    {
+        foreach (var group in treeGroups)
+            if (group.IsExpanded && group.Children.Contains(row)) return true;
+        return false;
+    }
+
+    private void SetGroupExpanded(SessionGroupNode group, bool expand, bool restoreSelection)
+    {
+        var prev = refreshingList;
+        refreshingList = true;
+        try
+        {
+            if (group.IsExpanded != expand)
+            {
+                group.IsExpanded = expand;
+                expandedGroups[group.Id] = expand;
+                var groupIdx = visibleNodes.IndexOf(group);
+                if (groupIdx >= 0)
+                {
+                    if (expand)
+                    {
+                        for (var i = 0; i < group.Children.Count; i++)
+                            visibleNodes.Insert(groupIdx + 1 + i, group.Children[i]);
+                    }
+                    else
+                    {
+                        for (var i = group.Children.Count - 1; i >= 0; i--)
+                        {
+                            if (groupIdx + 1 < visibleNodes.Count && visibleNodes[groupIdx + 1] is SessionRow)
+                                visibleNodes.RemoveAt(groupIdx + 1);
+                        }
+                    }
+                }
+            }
+            if (restoreSelection)
+            {
+                var active = FindActiveRow();
+                foreach (var r in treeGroups.SelectMany(g => g.Children)) r.IsSelected = ReferenceEquals(r, active);
+                SessionList.SelectedItem = active != null && IsRowVisible(active) ? active : null;
+            }
+        }
+        finally { refreshingList = prev; }
+    }
+
+    private void GroupExpander_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: SessionGroupNode group }) return;
+        e.Handled = true;
+        SetGroupExpanded(group, !group.IsExpanded, restoreSelection: true);
+    }
+
+    private void GroupRow_PointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.InitialPressMouseButton != MouseButton.Left || sender is not Control { DataContext: SessionGroupNode group }) return;
+        e.Handled = true;
+        SetGroupExpanded(group, !group.IsExpanded, restoreSelection: true);
+    }
+
+    private void SessionList_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (SessionList.SelectedItem is not SessionGroupNode group) return;
+        switch (e.Key)
+        {
+            case Key.Left when group.IsExpanded:
+                SetGroupExpanded(group, false, restoreSelection: false);
+                SessionList.SelectedItem = group;
+                e.Handled = true;
+                break;
+            case Key.Right when !group.IsExpanded:
+                SetGroupExpanded(group, true, restoreSelection: false);
+                SessionList.SelectedItem = group;
+                e.Handled = true;
+                break;
+            case Key.Enter or Key.Space:
+                SetGroupExpanded(group, !group.IsExpanded, restoreSelection: false);
+                SessionList.SelectedItem = group;
+                e.Handled = true;
+                break;
+        }
+    }
+
     private void BuildMeetingTree(IReadOnlyList<SessionRow> rows, string query)
     {
-        foreach (var group in treeGroups) expandedGroups[group.Id] = group.IsExpanded;
+        if (treeQuery.Length == 0)
+            foreach (var group in treeGroups) expandedGroups[group.Id] = group.IsExpanded;
         var byGroup = rows.GroupBy(r => model.Store.GroupOf(r.Id) ?? "").ToDictionary(g => g.Key, g => g.ToList());
         treeGroups = AllGroups().Select(group =>
         {
@@ -120,7 +441,8 @@ public partial class RecordsWindow
         }).ToList();
         treeQuery = query;
         treeScope = archiveScope;
-        SessionList.ItemsSource = treeGroups;
+        visibleNodes = new ObservableCollection<LibraryNode>(FlattenVisibleNodes());
+        SessionList.ItemsSource = visibleNodes;
         SyncRowCheckState(treeGroups.SelectMany(g => g.Children));
     }
 
@@ -223,14 +545,16 @@ public partial class RecordsWindow
 
     private void TreeMenu_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button button || button.FindAncestorOfType<TreeViewItem>() is not { } item) return;
+        if (sender is not Button button) return;
+        var node = button.DataContext ?? button.FindAncestorOfType<ListBoxItem>()?.DataContext;
+        if (node == null) return;
         e.Handled = true;
-        OpenTreeMenu(item.DataContext, button);
+        OpenTreeMenu(node, button);
     }
 
     private void Tree_ContextRequested(object? sender, ContextRequestedEventArgs e)
     {
-        if ((e.Source as Avalonia.Visual)?.FindAncestorOfType<TreeViewItem>(includeSelf: true) is not { } item) return;
+        if ((e.Source as Avalonia.Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not { } item) return;
         e.Handled = true;
         OpenTreeMenu(item.DataContext, item);
     }
@@ -241,7 +565,14 @@ public partial class RecordsWindow
         if (node is SessionRow row)
         {
             if (model.Store.Get(row.Id) is not { } session) return;
-            row.IsSelected = true;
+            var prev = refreshingList;
+            refreshingList = true;
+            try
+            {
+                row.IsSelected = true;
+                SessionList.SelectedItem = row;
+            }
+            finally { refreshingList = prev; }
             ShowDetail(row.Id, keepTab: false);
             MeetingMenu(menu, session);
         }

@@ -214,8 +214,13 @@ public partial class MainWindow
             }
             liveOnlyPending = false;
             var query = SearchBox.Text.Trim();
-            if (selectId == null && query.Length > 0 && !HasCachedAsyncSearch(query) && model.Store.All.Count > 25)
-                StartAsyncConversationSearch(query);
+            if (query.Length > 0 && !HasCachedAsyncSearch(query))
+            {
+                if (todoBadgeDirty) UpdateTodoBadge();
+                if (selectId == null) StartAsyncConversationSearch(query);
+                else StartAsyncConversationSearchWithSelect(query, selectId);
+                return;
+            }
             var rows = ConversationRows(query);
             RefreshMeetingTree(rows, query);
             treeDirty = false;

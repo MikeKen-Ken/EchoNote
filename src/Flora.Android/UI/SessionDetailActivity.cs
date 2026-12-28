@@ -150,6 +150,8 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private ActivityResultLauncher? snapshotPickerLauncher;
     private readonly Handler audioHandler = new(Looper.MainLooper!);
+    private readonly UiRefreshCoalescer refreshCoalescer = new(180);
+    private Java.Lang.Runnable? coalescedRefreshRunnable;
     private Java.Lang.Runnable? audioTickRunnable;
     private MediaPlayer? audioPlayer;
     private string? loadedAudioPath;
@@ -306,6 +308,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     {
         isStarted = false;
         SubscribeEvents(false);
+        CancelCoalescedRefresh();
         PauseAudioPlayback();
         base.OnStop();
     }
@@ -325,6 +328,9 @@ public sealed class SessionDetailActivity : AppCompatActivity
     protected override void OnDestroy()
     {
         SubscribeEvents(false);
+        CancelCoalescedRefresh();
+        coalescedRefreshRunnable?.Dispose();
+        coalescedRefreshRunnable = null;
         videosLoadGeneration++;
         audioProbeGeneration++;
         ReleaseAudioPlayer();
@@ -540,7 +546,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     {
         if (!IsAlive()) return;
         if (Model.Store.Get(sessionId) == null) { Finish(); return; }
-        RefreshAll(allowSearchJump: false);
+        ScheduleCoalescedRefresh(fullRefresh: true);
     });
 
     private void OnNotesChanged() => Model.Ui(() =>
@@ -560,15 +566,21 @@ public sealed class SessionDetailActivity : AppCompatActivity
         if (IsAlive()) RefreshAll(allowSearchJump: false);
     });
 
-    private void OnLineChanged(string _) => Model.Ui(() =>
+    private void OnLineChanged(string _) => Model.Ui(() => { if (IsAlive()) ScheduleCoalescedRefresh(fullRefresh: false); });
+
+    private void ScheduleCoalescedRefresh(bool fullRefresh)
     {
-        if (!IsAlive()) return;
-        if (Model.Store.Snapshot(sessionId) is { } session)
+        if (refreshCoalescer.Request(fullRefresh) is not { } delay) return;
+        coalescedRefreshRunnable ??= new Java.Lang.Runnable(() =>
         {
-            RenderLines(session);
-            RebuildSearchMatches(jumpToActive: false);
-        }
-    });
+            if (!refreshCoalescer.TryConsume(out var full) || !IsAlive()) return;
+            if (full) { RefreshAll(allowSearchJump: false); return; }
+            if (Model.Store.Snapshot(sessionId) is { } s) { RenderLines(s); RebuildSearchMatches(jumpToActive: false); }
+        });
+        audioHandler.PostDelayed(coalescedRefreshRunnable, delay);
+    }
+
+    private void CancelCoalescedRefresh() { refreshCoalescer.Cancel(); if (coalescedRefreshRunnable != null) audioHandler.RemoveCallbacks(coalescedRefreshRunnable); }
 
     private bool IsAlive() => isStarted && !IsDestroyed && !IsFinishing;
 

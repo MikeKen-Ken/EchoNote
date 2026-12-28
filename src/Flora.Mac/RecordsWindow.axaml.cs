@@ -84,7 +84,7 @@ public partial class RecordsWindow : Window
         L.Changed += Refresh;
         Palette.ThemeChanged += OnThemeChanged;
         ReadingScale.Instance.PropertyChanged += OnReadingScaleChanged;
-        void StoreChanged() => Dispatcher.UIThread.Post(RequestList);
+        void StoreChanged() => Dispatcher.UIThread.Post(() => { InvalidateListSearchCache(); RequestList(); });
         void StateChanged() => Dispatcher.UIThread.Post(() => { Refresh(); RefreshSelectedDetails(); model.RefreshCaptureSetting(); });
         void GlossaryChanged() => Dispatcher.UIThread.Post(() => { glossaryRevision++; RefreshSelectedDetails(); });
         void LineVmChanged(object? _, System.ComponentModel.PropertyChangedEventArgs e) { if (e.PropertyName == nameof(LineVM.IsEditing)) model.RefreshCaptureSetting(); }
@@ -104,6 +104,7 @@ public partial class RecordsWindow : Window
         {
             UnwireProactive();
             isClosed = true; snapshotsRenderGen++;
+            DisposeSearchResources();
             searchTimer.Stop(); listTimer.Stop(); audioTimer.Stop(); audioPlayer.Dispose();
             SnapshotsStrip.Children.Clear(); ClearThumbCache();
             L.Changed -= Refresh; Palette.ThemeChanged -= OnThemeChanged;
@@ -186,51 +187,7 @@ public partial class RecordsWindow : Window
 
     private void Translate_Click(object? sender, RoutedEventArgs e) => model.SetTranslation(TranslateOn.IsChecked == true);
 
-    private void RefreshList()
-    {
-        listTimer.Stop();
-        listPending = false;
-        listShown = DateTime.Now;
-        RefreshTodoBadge();
-        var q = (SearchBox.Text ?? "").Trim();
-        var rows = model.Store.All
-            .Where(InLibraryScope)
-            .Where(s => SessionSearch.Matches(s, q) || (q.Length > 0 && DisplayTitle(s).Contains(q, StringComparison.OrdinalIgnoreCase)))
-            .Select(s => new SessionRow(s.Id, (s.Id == model.LiveSessionId ? "● " : "") + DisplayTitle(s),
-                L.F("{0:MM-dd HH:mm} · {1} · {2} 句", s.StartedAt.ToLocalTime(), Minutes(s), s.Lines.Count))
-                { Archived = model.Store.IsArchived(s.Id) })
-            .ToList();
-        var keep = selected;
-        refreshingList = true;
-        // Only counts and titles changed (a meeting running): those rows change in place. A new tree
-        // would build every row again and drop the scroll position.
-        if (!UpdateMeetingTree(rows, q)) BuildMeetingTree(rows, q);
-        EmptyText.IsVisible = rows.Count == 0;
-        RenderLibraryEmpty(q);
-        var shown = treeGroups.SelectMany(g => g.Children).ToList();
-        var row = shown.FirstOrDefault(r => r.Id == keep) ?? shown.FirstOrDefault(r => r.Id == rows.FirstOrDefault()?.Id);
-        if (row == null)
-        {
-            selected = null;
-            lines.Clear();
-            refreshingList = false;
-            searchRevision++;
-            ClearHighlights();
-            searchMatches.Clear();
-            SearchNavigation.IsVisible = false;
-            Detail.IsVisible = false;
-            return;
-        }
-        row.IsSelected = true;
-        refreshingList = false;
-        ShowDetail(row.Id, keepTab: true);
-    }
-
-    private static string Minutes(Session s)
-    {
-        var m = (int)Math.Round(s.Duration.TotalMinutes);
-        return m < 1 ? L.T("不到 1 分钟") : L.F("{0} 分钟", m);
-    }
+    private static string Minutes(Session s) => Minutes(s.Duration);
 
     private void Session_Selected(object? sender, SelectionChangedEventArgs e)
     {
@@ -430,13 +387,6 @@ public partial class RecordsWindow : Window
         });
         todoWindow.Closed += (_, _) => todoWindow = null;
         todoWindow.Show(this);
-    }
-
-    private void RefreshTodoBadge()
-    {
-        var pending = TodoCenter.Collect(model.Store).Count(t => !t.Done);
-        TodoBadge.IsVisible = pending > 0;
-        if (pending > 0) TodoBadgeText.Text = pending > 99 ? "99+" : pending.ToString();
     }
 
     private void AskMeeting_Click(object? sender, RoutedEventArgs e)

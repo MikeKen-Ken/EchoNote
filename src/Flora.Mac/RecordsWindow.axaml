@@ -22,44 +22,31 @@
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
         </Style>
-        <!-- The tree: a row per group or meeting, the hover and selection on the row only. -->
-        <Style Selector="TreeViewItem" x:DataType="local:LibraryNode">
-            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
-            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <StackPanel>
-                        <Border Name="surface" Background="Transparent" CornerRadius="4" Margin="0,1,5,1" Padding="3,6,2,6">
-                            <Grid ColumnDefinitions="16,*,24">
-                                <ToggleButton Name="expander" IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}" IsVisible="{ReflectionBinding IsGroup}"
-                                              Width="16" Height="22" Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" VerticalAlignment="Center" Focusable="False">
-                                    <ToggleButton.Template>
-                                        <ControlTemplate>
-                                            <Border Background="Transparent">
-                                                <TextBlock Name="arrow" Text="›" FontSize="16" Foreground="{DynamicResource Faint}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Border>
-                                        </ControlTemplate>
-                                    </ToggleButton.Template>
-                                </ToggleButton>
-                                <ContentPresenter Name="PART_HeaderPresenter" Grid.Column="1" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
-                                                  HorizontalContentAlignment="Stretch" VerticalAlignment="Center"/>
-                                <Button Grid.Column="2" Classes="ghost" Content="⋯" FontSize="15" Foreground="{DynamicResource Faint}" Padding="1" Width="23" VerticalAlignment="Center"
-                                        HorizontalContentAlignment="Center" Click="TreeMenu_Click" AutomationProperties.Name="{local:Loc 更多操作}" ToolTip.Tip="{local:Loc 更多操作}"/>
-                            </Grid>
-                        </Border>
-                        <ItemsPresenter Name="PART_ItemsPresenter" IsVisible="{TemplateBinding IsExpanded}" Margin="26,0,0,0"/>
-                    </StackPanel>
-                </ControlTemplate>
-            </Setter>
+        <!-- Virtualized flat grouped sidebar list: hover and selection on the row only. -->
+        <Style Selector="ListBox#SessionList ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,1,5,1"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         </Style>
-        <Style Selector="TreeViewItem /template/ ToggleButton#expander:checked TextBlock#arrow">
-            <Setter Property="RenderTransform" Value="rotate(90deg)"/>
+        <Style Selector="ListBox#SessionList ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Background" Value="Transparent"/>
         </Style>
-        <Style Selector="TreeViewItem /template/ Border#surface:pointerover">
+        <Style Selector="ListBox#SessionList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
         </Style>
-        <Style Selector="TreeViewItem:selected /template/ Border#surface">
+        <Style Selector="ListBox#SessionList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource PrimarySoft}"/>
+        </Style>
+        <Style Selector="ListBox#SessionList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PrimarySoft}"/>
+        </Style>
+        <Style Selector="TextBlock.groupArrow.expanded">
+            <Setter Property="RenderTransform" Value="rotate(90deg)"/>
         </Style>
         <!-- A transcript line: the edit pen and the speaker's ▾ show on hover. -->
         <Style Selector="Grid.lineRow Border.editLine">
@@ -185,22 +172,36 @@
                         </DockPanel>
                     </Border>
                 </DockPanel>
-                <TreeView x:Name="SessionList" Background="Transparent" SelectionChanged="Session_Selected" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                          ContextRequested="Tree_ContextRequested">
-                    <TreeView.DataTemplates>
-                        <TreeDataTemplate DataType="local:SessionGroupNode" ItemsSource="{Binding Children}">
-                            <Grid ColumnDefinitions="21,*,Auto">
-                                <Path Data="{x:Static local:Glyphs.Folder}" Stroke="{DynamicResource Faint}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,4,0" VerticalAlignment="Center">
+                <ListBox x:Name="SessionList" Background="Transparent" BorderThickness="0" Padding="0"
+                         SelectionChanged="Session_Selected" KeyDown="SessionList_KeyDown"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ContextRequested="Tree_ContextRequested">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.DataTemplates>
+                        <DataTemplate DataType="local:SessionGroupNode">
+                            <Grid ColumnDefinitions="16,21,*,Auto,24" Background="Transparent" Margin="3,6,2,6" PointerReleased="GroupRow_PointerReleased">
+                                <Button Classes="ghost" Width="16" Height="22" Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                        VerticalAlignment="Center" Focusable="False" Click="GroupExpander_Click" AutomationProperties.Name="{Binding Title}">
+                                    <TextBlock Classes="groupArrow" Classes.expanded="{Binding IsExpanded}" Text="›" FontSize="16"
+                                               Foreground="{DynamicResource Faint}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Button>
+                                <Path Grid.Column="1" Data="{x:Static local:Glyphs.Folder}" Stroke="{DynamicResource Faint}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="6,0,4,0" VerticalAlignment="Center">
                                     <Path Data="{x:Static local:Glyphs.Export}" Stroke="{DynamicResource Primary}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" Width="12" Height="12" Margin="0,0,6,0"
                                           IsVisible="{Binding HasExport}" AutomationProperties.Name="{Binding ExportFolder}" ToolTip.Tip="{Binding ExportFolder}"/>
                                     <TextBlock Text="{Binding Count}" FontSize="11" Foreground="{DynamicResource Faint}"/>
                                 </StackPanel>
+                                <Button Grid.Column="4" Classes="ghost" Content="⋯" FontSize="15" Foreground="{DynamicResource Faint}" Padding="1" Width="23" VerticalAlignment="Center"
+                                        HorizontalContentAlignment="Center" Click="TreeMenu_Click" AutomationProperties.Name="{local:Loc 更多操作}" ToolTip.Tip="{local:Loc 更多操作}"/>
                             </Grid>
-                        </TreeDataTemplate>
+                        </DataTemplate>
                         <DataTemplate DataType="local:SessionRow">
-                            <Grid ColumnDefinitions="Auto,*" Margin="1,0,0,0">
+                            <Grid ColumnDefinitions="Auto,*,24" Background="Transparent" Margin="20,6,2,6">
                                 <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsVisible="{Binding CheckVisible}" VerticalAlignment="Center" Margin="0,0,4,0" MinWidth="0" Click="RowCheck_Click"/>
                                 <StackPanel Grid.Column="1">
                                     <DockPanel>
@@ -211,10 +212,12 @@
                                     </DockPanel>
                                     <TextBlock Text="{Binding Meta}" FontSize="11" Foreground="{DynamicResource Faint}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
+                                <Button Grid.Column="2" Classes="ghost" Content="⋯" FontSize="15" Foreground="{DynamicResource Faint}" Padding="1" Width="23" VerticalAlignment="Center"
+                                        HorizontalContentAlignment="Center" Click="TreeMenu_Click" AutomationProperties.Name="{local:Loc 更多操作}" ToolTip.Tip="{local:Loc 更多操作}"/>
                             </Grid>
                         </DataTemplate>
-                    </TreeView.DataTemplates>
-                </TreeView>
+                    </ListBox.DataTemplates>
+                </ListBox>
             </DockPanel>
         </Border>
 

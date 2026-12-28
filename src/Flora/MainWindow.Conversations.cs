@@ -24,9 +24,21 @@ public partial class MainWindow
     private int cachedChatOrigin = -1;
     private bool cachedChatFavorite;
     private List<(DateTime? Stamp, SessionRow Row)>? cachedChatRows;
+    private readonly record struct AsyncSearchKey(
+        string Query,
+        int Scope,
+        int Origin,
+        bool FavOnly,
+        long StoreMutationVersion,
+        IReadOnlyDictionary<string, ConversationMark> Marks,
+        IReadOnlyDictionary<string, ChatThread> Threads,
+        string Lang);
+
     private CancellationTokenSource? listSearchCts;
     private int listSearchVersion;
-    private (string Query, int Scope, int Origin, bool FavOnly, List<SessionRow> Rows)? cachedAsyncSearch;
+    private (AsyncSearchKey Key, List<SessionRow> Rows)? cachedAsyncSearch;
+    private AsyncSearchKey? activeAsyncSearchKey;
+    private string? pendingAsyncSelectId;
     internal Task ConversationsReady => chatCache.CurrentTask;
     internal event Action? ConversationSourceChanged;
     internal bool ChatSourceAvailable => chatFolder != null;
@@ -51,6 +63,8 @@ public partial class MainWindow
             listSearchCts?.Cancel();
             listSearchCts?.Dispose();
             listSearchCts = null;
+            activeAsyncSearchKey = null;
+            pendingAsyncSelectId = null;
             chatCache.Updated -= OnSharedWeChatUpdated;
             chatCacheLease?.Dispose();
             chatCacheLease = null;
@@ -123,34 +137,57 @@ public partial class MainWindow
     private void InvalidateAsyncSearch()
     {
         cachedAsyncSearch = null;
+        activeAsyncSearchKey = null;
+        pendingAsyncSelectId = null;
         listSearchVersion++;
         listSearchCts?.Cancel();
     }
 
-    private bool HasCachedAsyncSearch(string q) =>
-        cachedAsyncSearch is { } c
-        && string.Equals(c.Query, q, StringComparison.Ordinal)
-        && c.Scope == archiveScope
-        && c.Origin == OriginFilter.SelectedIndex
-        && c.FavOnly == (FavoriteOnly.IsChecked == true);
+    private AsyncSearchKey CurrentAsyncSearchKey(string q) => new(
+        q,
+        archiveScope,
+        OriginFilter.SelectedIndex,
+        FavoriteOnly.IsChecked == true,
+        model.Store.StoreMutationVersion,
+        marks,
+        threads,
+        L.Language);
 
-    private void StartAsyncConversationSearch(string q)
+    private static bool SameAsyncSearchKey(AsyncSearchKey a, AsyncSearchKey b) =>
+        string.Equals(a.Query, b.Query, StringComparison.Ordinal)
+        && a.Scope == b.Scope
+        && a.Origin == b.Origin
+        && a.FavOnly == b.FavOnly
+        && a.StoreMutationVersion == b.StoreMutationVersion
+        && ReferenceEquals(a.Marks, b.Marks)
+        && ReferenceEquals(a.Threads, b.Threads)
+        && string.Equals(a.Lang, b.Lang, StringComparison.Ordinal);
+
+    private bool HasCachedAsyncSearch(string q) =>
+        cachedAsyncSearch is { } c && SameAsyncSearchKey(c.Key, CurrentAsyncSearchKey(q));
+
+    private void StartAsyncConversationSearch(string q) => StartAsyncConversationSearchWithSelect(q, null);
+
+    private void StartAsyncConversationSearchWithSelect(string q, string? selectId)
     {
+        var key = CurrentAsyncSearchKey(q);
+        if (listSearchCts != null && activeAsyncSearchKey is { } active && SameAsyncSearchKey(active, key))
+        {
+            if (selectId != null) pendingAsyncSelectId = selectId;
+            return;
+        }
+
         listSearchCts?.Cancel();
         var cts = new CancellationTokenSource();
         listSearchCts = cts;
+        activeAsyncSearchKey = key;
+        pendingAsyncSelectId = selectId;
         var token = cts.Token;
         var version = ++listSearchVersion;
-        var scope = archiveScope;
-        var origin = OriginFilter.SelectedIndex;
-        var favOnly = FavoriteOnly.IsChecked == true;
-        var chatSnapshot = threads;
-        var markSnapshot = marks;
-        var liveId = model.LiveSessionId;
         var store = model.Store;
+        var liveId = model.LiveSessionId;
         var tag = q.StartsWith('#');
         var tagQuery = tag ? q[1..].Trim() : "";
-        var lang = L.Language;
 
         _ = Task.Run(() =>
         {
@@ -159,17 +196,23 @@ public partial class MainWindow
                 token.ThrowIfCancellationRequested();
                 var sessions = store.All;
                 var computed = ComputeConversationRows(
-                    q, tag, tagQuery, sessions, store, chatSnapshot, markSnapshot,
-                    scope, origin, favOnly, liveId, token);
+                    q, tag, tagQuery, sessions, store, key.Threads, key.Marks,
+                    key.Scope, key.Origin, key.FavOnly, liveId, token);
                 token.ThrowIfCancellationRequested();
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (libraryClosed || token.IsCancellationRequested || version != listSearchVersion) return;
-                    if (!string.Equals(lang, L.Language, StringComparison.Ordinal)) return;
-                    if (SearchBox.Text.Trim() != q || archiveScope != scope || OriginFilter.SelectedIndex != origin || (FavoriteOnly.IsChecked == true) != favOnly)
+                    if (!SameAsyncSearchKey(key, CurrentAsyncSearchKey(SearchBox.Text.Trim())))
                         return;
-                    cachedAsyncSearch = (q, scope, origin, favOnly, computed);
-                    RefreshList();
+                    var nextSelectId = pendingAsyncSelectId;
+                    if (ReferenceEquals(listSearchCts, cts))
+                    {
+                        listSearchCts = null;
+                        activeAsyncSearchKey = null;
+                        pendingAsyncSelectId = null;
+                    }
+                    cachedAsyncSearch = (key, computed);
+                    RefreshList(nextSelectId);
                 });
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -181,7 +224,12 @@ public partial class MainWindow
             {
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (ReferenceEquals(listSearchCts, cts)) listSearchCts = null;
+                    if (ReferenceEquals(listSearchCts, cts))
+                    {
+                        listSearchCts = null;
+                        activeAsyncSearchKey = null;
+                        pendingAsyncSelectId = null;
+                    }
                     cts.Dispose();
                 });
             }
@@ -251,13 +299,11 @@ public partial class MainWindow
 
     private List<SessionRow> ConversationRows(string q)
     {
-        if (q.Length > 0 && HasCachedAsyncSearch(q))
-            return cachedAsyncSearch!.Value.Rows;
+        if (q.Length > 0)
+            return HasCachedAsyncSearch(q) ? cachedAsyncSearch!.Value.Rows : [];
 
         var rows = new List<(DateTime? Stamp, SessionRow Row)>();
-        bool tag = q.StartsWith('#');
-        bool Include(ConversationMark mark) => (FavoriteOnly.IsChecked != true || mark.Favorite)
-            && (!tag || mark.MatchesTag(q[1..].Trim()));
+        bool Include(ConversationMark mark) => FavoriteOnly.IsChecked != true || mark.Favorite;
         static string Title(ConversationMark mark, string title) => (mark.Favorite ? "★ " : "") + title;
         if (OriginFilter.SelectedIndex != 2)
             foreach (var s in model.Store.All)
@@ -266,12 +312,6 @@ public partial class MainWindow
                 var mark = Mark(s.Id);
                 if (!Include(mark)) continue;
                 var stamp = s.StartedAt.ToLocalTime();
-                if (!tag && q.Length > 0 && !SessionSearch.Matches(s, q) &&
-                    !DisplayTitle(s).Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                    !stamp.ToString("yyyy-MM-dd HH:mm").Contains(q) &&
-                    s.UserNotes?.Contains(q, StringComparison.OrdinalIgnoreCase) != true &&
-                    !SpeakerLabels.Names(s).Values.Any(n => n.Contains(q, StringComparison.OrdinalIgnoreCase)) &&
-                    !mark.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
                 rows.Add((stamp, new SessionRow(s.Id, Title(mark, (s.Id == model.LiveSessionId ? "● " : "") + DisplayTitle(s)),
                     L.T("会议") + " · " + L.F("{0:MM-dd HH:mm} · {1} · {2} 句", stamp, Minutes(s), s.Lines.Count))
                     { Archived = model.Store.IsArchived(s.Id) }));
@@ -296,8 +336,6 @@ public partial class MainWindow
                 {
                     var mark = Mark(chat.Id);
                     if (!Include(mark) || !MatchesArchiveScope(chat.Id)) continue;
-                    if (!tag && q.Length > 0 && !mark.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)
-                        && !chat.Messages.Any(m => m.Matches(q))) continue;
                     var time = chat.Last?.ToString("MM-dd HH:mm") ?? L.T("日期不详");
                     chatList.Add((chat.Last, new SessionRow(chat.Id, Title(mark, chat.Title),
                         L.T("微信") + " · " + time + " · " + L.F("{0} 条消息", chat.Messages.Length)) { Archived = mark.Archived }));
