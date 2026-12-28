@@ -17,7 +17,7 @@
     "src/Flora.Android/UI/LiveNotesViewBuilder.cs": 1058,
     "src/Flora.Android/UI/PocketActivity.cs": 819,
     "src/Flora.Android/UI/RecordsFragment.cs": 3017,
-    "src/Flora.Android/UI/SessionDetailActivity.cs": 3605,
+    "src/Flora.Android/UI/SessionDetailActivity.cs": 3599,
     "src/Flora.Android/UI/SettingsFragment.cs": 2190,
     "src/Flora.Android/UI/SetupActivity.cs": 1215,
     "src/Flora.Android/UI/TemplatesActivity.cs": 1614,
@@ -25,13 +25,13 @@
     "src/Flora.Core/Glossary.cs": 1116,
     "src/Flora.Core/MeetingController.cs": 1630,
     "src/Flora.Core/Notes.cs": 1063,
-    "src/Flora.Core/Sessions.cs": 3144,
-    "src/Flora.Core/Speakers.cs": 1359,
+    "src/Flora.Core/Sessions.cs": 3132,
+    "src/Flora.Core/Speakers.cs": 1334,
     "src/Flora.Core/Speech/ListenEngine.cs": 938,
-    "src/Flora.Core/Sync/SyncEngine.cs": 2899,
-    "src/Flora.Core/TodoCenter.cs": 1035,
+    "src/Flora.Core/Sync/SyncEngine.cs": 2897,
+    "src/Flora.Core/TodoCenter.cs": 865,
     "src/Flora.Core/VoiceClone.cs": 1330,
-    "src/Flora.Mac/RecordsWindow.axaml.cs": 1291,
+    "src/Flora.Mac/RecordsWindow.axaml.cs": 1241,
     "src/Flora.Mac/SettingsWindow.cs": 1483,
     "src/Flora.Platform.Windows/WindowsAudioArchive.cs": 1069,
     "src/Flora/NotesWindow.xaml.cs": 999,
@@ -114,15 +114,11 @@
       "RunSyncCoreAsync": 646,
       "MergeOrganization": 207,
       "MergeMeetingNotesConservative": 170,
-      "CaptureLocalSnapshot": 158
-    },
-    "src/Flora.Core/TodoCenter.cs": {
-      "ResolveQuoteLineIdsAndLegacy": 188,
-      "CollectUnified": 152
+      "CaptureLocalSnapshot": 156
     },
     "src/Flora.Core/WeChatFolder.cs": {
       "TryPeekFileConversationId": 165,
-      "Scan": 250
+      "Scan": 194
     },
     "src/Flora/MergeSessionsWindow.cs": {
       "MergeSessionsWindow": 190
