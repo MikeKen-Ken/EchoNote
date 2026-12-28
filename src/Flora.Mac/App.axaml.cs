@@ -54,6 +54,7 @@ public partial class App : Application
             e.Handled = true;
         };
         Model = new MacAppModel();
+        Updates.PreferChinaMirror = () => Model.Settings.ChinaMirror;
         var themeArg = Arg("--theme") ?? Environment.GetEnvironmentVariable("FLORA_SNAPSHOT_THEME");
         Palette.Init(themeArg != null ? AppSettings.ParseTheme(themeArg) : Model.Settings.Theme);
         if (Arg("--ui-language") is { } language) L.SetLanguage(language);

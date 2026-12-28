@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -18,7 +19,18 @@ public sealed record ReleaseInfo(
 /// Pure parsing, mirror-routing, and version-comparison helpers for checking GitHub Releases.
 public static class ReleaseCheck
 {
-    public static bool OnlineUpdatesEnabled => OperatingSystem.IsWindows() || OperatingSystem.IsAndroid();
+    public const bool MacOnlineUpdatesEnabled = false;
+
+    public static bool IsOnlineUpdatesEnabledFor(
+        bool isWindows,
+        bool isAndroid,
+        bool isMacOs,
+        bool macFeedPublished = MacOnlineUpdatesEnabled) =>
+        isWindows || isAndroid || (isMacOs && macFeedPublished);
+
+    public static bool OnlineUpdatesEnabled =>
+        IsOnlineUpdatesEnabledFor(OperatingSystem.IsWindows(), OperatingSystem.IsAndroid(), OperatingSystem.IsMacOS());
+
     public const string RepoUrl = "https://github.com/MikeKen-Ken/EchoNote";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/MikeKen-Ken/EchoNote/releases/latest";
     public const string ReleasesPageUrl = "https://github.com/MikeKen-Ken/EchoNote/releases";
@@ -37,6 +49,31 @@ public static class ReleaseCheck
         return $"{ReleasesPageUrl}/download/v{version}/";
     }
 
+    public static string MacPackageFeed(string version, string fileName, string? architecture = null)
+    {
+        if (ParseVersion(version)?.ToString(3) != version)
+            throw new InvalidDataException("Unexpected macOS release package.");
+
+        if (architecture != null)
+        {
+            var arch = architecture.Trim().ToLowerInvariant();
+            if (arch is not ("arm64" or "x64"))
+                throw new InvalidDataException("Unexpected macOS release architecture.");
+            if (fileName != $"Flora.App-{version}-osx-{arch}-full.nupkg")
+                throw new InvalidDataException("Unexpected macOS release package.");
+        }
+        else if (fileName != $"Flora.App-{version}-osx-arm64-full.nupkg"
+                 && fileName != $"Flora.App-{version}-osx-x64-full.nupkg")
+        {
+            throw new InvalidDataException("Unexpected macOS release package.");
+        }
+
+        return $"{ReleasesPageUrl}/download/v{version}/";
+    }
+
+    public static string PlatformPackageFeed(string version, string fileName, bool isMacOs, string? architecture = null) =>
+        isMacOs ? MacPackageFeed(version, fileName, architecture) : WindowsPackageFeed(version, fileName);
+
     public static string VersionManifestUrl(string version)
     {
         if (ParseVersion(version)?.ToString(3) != version)
@@ -52,7 +89,7 @@ public static class ReleaseCheck
         var asset = release.ApkAsset;
         return release.Tag == "v" + release.Version
             && release.HtmlUrl == ReleasesPageUrl + "/tag/" + release.Tag
-            && asset is { Name: "EchoNote-Android-arm64.apk", Size: > 0 and <= 536870912, Sha256.Length: 64 }
+            && asset is { Name: "EchoNote-Android-arm64.apk" or "EchoNote-Android-x64.apk", Size: > 0 and <= 536870912, Sha256.Length: 64 }
             && asset.Sha256.All(Uri.IsHexDigit)
             && asset.DownloadUrl == ReleasesPageUrl + "/download/" + release.Tag + "/" + asset.Name;
     }
@@ -125,6 +162,70 @@ public static class ReleaseCheck
     {
         var candidates = BuildDownloadCandidates(directUrl, preferChinaMirror, remoteMirrors);
         return candidates.Count > 0 ? candidates[0] : directUrl;
+    }
+
+    /// Validates an official GitHub versioned feed URL and returns ordered feed candidates (mirrors + direct),
+    /// each guaranteed to end with '/'.
+    public static IReadOnlyList<string> BuildPackageFeedCandidates(
+        string officialFeedUrl,
+        bool preferChinaMirror,
+        IReadOnlyList<string>? remoteMirrors = null)
+    {
+        const string prefix = ReleasesPageUrl + "/download/v";
+        var trimmed = officialFeedUrl?.Trim() ?? "";
+        if (!trimmed.StartsWith(prefix, StringComparison.Ordinal)
+            || trimmed.Contains('\\')
+            || trimmed.Contains("..", StringComparison.Ordinal)
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new InvalidDataException("Unexpected release feed URL.");
+        }
+
+        var versionPart = trimmed[prefix.Length..];
+        if (versionPart.EndsWith('/')) versionPart = versionPart[..^1];
+        if (versionPart.Contains('/') || ParseVersion(versionPart)?.ToString(3) != versionPart)
+            throw new InvalidDataException("Unexpected release feed URL.");
+
+        var canonicalFeed = prefix + versionPart + "/";
+        var candidates = BuildDownloadCandidates(canonicalFeed, preferChinaMirror, remoteMirrors);
+        return candidates.Select(u => u.EndsWith('/') ? u : u + "/").ToArray();
+    }
+
+    /// Verifies that a downloaded file's SHA-256 matches expectedSha256 (case-insensitively).
+    /// Returns true when expectedSha256 is null or empty.
+    public static bool VerifyFileSha256IfPresent(string path, string? expectedSha256)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256)) return true;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            if (!File.Exists(path)) return false;
+            using var stream = File.OpenRead(path);
+            var actual = Convert.ToHexString(SHA256.HashData(stream));
+            return string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// Best-effort deletion of partial or corrupt downloaded update files.
+    public static void TryDeleteFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Ignore cleanup failures on locked/missing temporary files.
+        }
     }
 
     /// Parses "v0.4.0", "0.4", or "1.2.3-beta.1" into a normalized 4-part Version; null if invalid.

@@ -13,7 +13,6 @@
     <RootNamespace>Flora.Setup</RootNamespace>
     <ApplicationIcon>..\assets\Flora.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.0</Version>
     <Product>拾声 · EchoNote</Product>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>

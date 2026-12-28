@@ -62,20 +62,66 @@ jobs:
       - name: Pack self-updating Windows build
         if: github.ref_type == 'tag'
         shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX: ${{ secrets.WINDOWS_SIGN_PFX }}
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $version = $env:GITHUB_REF_NAME.Substring(1)
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           dotnet tool install vpk --tool-path tools-bin --version 1.2.161
           if ($LASTEXITCODE) { throw 'vpk install failed' }
-          dotnet publish src/Flora/Flora.csproj -c Release -r win-x64 --self-contained true -p:Version=$version -p:DebugType=none -o dist
-          if ($LASTEXITCODE) { throw 'publish failed' }
-          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md dist
-          ./tools-bin/vpk.exe pack --packId Flora.App --packVersion $version --packDir dist --mainExe Flora.exe --packTitle "拾声 · EchoNote" --packAuthors "MikeKen-Ken" --icon assets/Flora.ico --delta none --runtime win-x64 --outputDir packages
-          if ($LASTEXITCODE) { throw 'pack failed' }
-          New-Item -ItemType Directory upload | Out-Null
-          Copy-Item packages/Flora.App-win-Setup.exe upload/EchoNote-Setup.exe
-          Copy-Item packages/Flora.App-win-Portable.zip upload/EchoNote-win-x64.zip
-          Copy-Item packages/releases.win.json,"packages/Flora.App-$version-full.nupkg" upload
+
+          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PFX)
+          $hasPass = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PASSWORD)
+          $pfxPath = $null
+          $signtool = $null
+
+          try {
+            if ($hasPfx) {
+              if (-not $hasPass) { throw 'WINDOWS_SIGN_PFX is configured, but WINDOWS_SIGN_PASSWORD is missing.' }
+              $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object {
+                  $verText = $_.Directory.Parent.Name
+                  $parsed = [version]'0.0.0.0'
+                  if ([version]::TryParse($verText, [ref]$parsed)) { $parsed } else { [version]'0.0.0.0' }
+                } -Descending |
+                Select-Object -First 1
+              if (-not $signtool) { throw 'WINDOWS_SIGN_PFX is configured, but signtool.exe was not found under Windows Kits.' }
+              $pfxPath = Join-Path $env:RUNNER_TEMP ("echonote-sign-{0}.pfx" -f [guid]::NewGuid().ToString('N'))
+              [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX))
+            } else {
+              Write-Host '[INFO] Skipping Windows Authenticode signing: secrets.WINDOWS_SIGN_PFX / WINDOWS_SIGN_PASSWORD not configured.'
+            }
+
+            dotnet publish src/Flora/Flora.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version=$version -p:DebugType=none -o dist
+            if ($LASTEXITCODE) { throw 'publish failed' }
+            Copy-Item LICENSE,THIRD_PARTY_NOTICES.md dist
+
+            if ($hasPfx) {
+              & $signtool.FullName sign /f $pfxPath /p $env:WINDOWS_SIGN_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/Flora.exe
+              if ($LASTEXITCODE) { throw "signtool failed for dist/Flora.exe (exit $LASTEXITCODE)" }
+            }
+
+            ./tools-bin/vpk.exe pack --packId Flora.App --packVersion $version --packDir dist --mainExe Flora.exe --packTitle "拾声 · EchoNote" --packAuthors "MikeKen-Ken" --icon assets/Flora.ico --delta none --runtime win-x64 --outputDir packages
+            if ($LASTEXITCODE) { throw 'pack failed' }
+
+            dotnet build installer/Flora.Setup.csproj -c Release -p:Version=$version -p:VelopackSetup="$PWD/packages/Flora.App-win-Setup.exe" -o installer-out
+            if ($LASTEXITCODE) { throw 'installer build failed' }
+
+            New-Item -ItemType Directory upload -Force | Out-Null
+            Copy-Item installer-out/Flora-Setup.exe upload/EchoNote-Setup.exe -Force
+            if ($hasPfx) {
+              & $signtool.FullName sign /f $pfxPath /p $env:WINDOWS_SIGN_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 upload/EchoNote-Setup.exe
+              if ($LASTEXITCODE) { throw "signtool failed for upload/EchoNote-Setup.exe (exit $LASTEXITCODE)" }
+            }
+
+            Copy-Item packages/Flora.App-win-Portable.zip upload/EchoNote-win-x64.zip -Force
+            Copy-Item packages/releases.win.json,"packages/Flora.App-$version-full.nupkg" upload -Force
+          } finally {
+            if ($pfxPath -and (Test-Path $pfxPath)) { Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue }
+            Remove-Item Env:WINDOWS_SIGN_PFX, Env:WINDOWS_SIGN_PASSWORD -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.ref_type == 'tag'
         with:
@@ -103,10 +149,88 @@ jobs:
         run: dotnet build Flora.Mac.sln -c Release -p:FloraPlatform=mac
       - name: Run MacPlatformTests
         run: dotnet test tests/Flora.Tests/Flora.Tests.csproj -c Release -p:FloraPlatform=mac --no-build --no-restore --filter FullyQualifiedName~MacPlatformTests
+      - name: Package macOS ARM64 bundle
+        if: github.ref_type == 'tag'
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          pub="$RUNNER_TEMP/mac-pub"
+          stage="$RUNNER_TEMP/mac-stage"
+          rm -rf "$pub" "$stage"
+          mkdir -p "$stage"
+
+          dotnet publish src/Flora.Mac/Flora.Mac.csproj -c Release -r osx-arm64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false \
+            -p:Version="$version" -p:DebugType=none -o "$pub"
+
+          p12_file=""
+          keychain=""
+          cleanup_mac_sign() {
+            if [[ -n "$keychain" ]]; then
+              security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            fi
+            if [[ -n "$p12_file" ]]; then
+              rm -f -- "$p12_file"
+            fi
+          }
+          trap cleanup_mac_sign EXIT
+
+          if [[ -n "${MACOS_SIGN_P12:-}" ]]; then
+            if [[ -z "${MACOS_SIGN_PASSWORD:-}" ]]; then
+              echo "ERROR: MACOS_SIGN_P12 is configured, but MACOS_SIGN_PASSWORD is missing." >&2
+              exit 1
+            fi
+            umask 077
+            p12_file="$(mktemp "$RUNNER_TEMP/echonote-mac.XXXXXXXX.p12")"
+            keychain="$RUNNER_TEMP/echonote-sign.keychain-db"
+            kc_pass="$(uuidgen)"
+            printf '%s' "$MACOS_SIGN_P12" | base64 --decode > "$p12_file"
+            unset MACOS_SIGN_P12
+            security create-keychain -p "$kc_pass" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$kc_pass" "$keychain"
+            security import "$p12_file" -k "$keychain" -P "$MACOS_SIGN_PASSWORD" -T /usr/bin/codesign
+            unset MACOS_SIGN_PASSWORD
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain"
+            existing_keychains=()
+            while IFS= read -r kc; do
+              [[ -n "$kc" ]] && existing_keychains+=("$kc")
+            done < <(security list-keychains -d user | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
+            security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+            sign_hash="$(security find-identity -v -p codesigning "$keychain" | awk '/1\)/ {print $2; exit}')"
+            if [[ -z "$sign_hash" ]]; then
+              echo "ERROR: No codesigning identity found in MACOS_SIGN_P12." >&2
+              exit 1
+            fi
+            export FLORA_SIGN_IDENTITY="$sign_hash"
+            export FLORA_SIGN_KEYCHAIN="$keychain"
+          else
+            unset MACOS_SIGN_P12 MACOS_SIGN_PASSWORD
+            echo "[INFO] Skipping macOS Developer ID signing: secrets.MACOS_SIGN_P12 not configured (using ad-hoc signature)."
+          fi
+
+          bash scripts/mac-bundle.sh "$pub" "$stage/Flora.app" "$version" "src/Flora.Mac/bin/Release/net8.0"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          ditto -c -k --sequesterRsrc "$stage" EchoNote-macOS-arm64.zip
+          unzip -tq EchoNote-macOS-arm64.zip
+          unzip -Z1 EchoNote-macOS-arm64.zip > "$RUNNER_TEMP/mac-files"
+          grep -Fx 'Flora.app/Contents/MacOS/Flora' "$RUNNER_TEMP/mac-files"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref_type == 'tag'
+        with:
+          name: macos
+          path: EchoNote-macOS-arm64.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
 
   android:
     if: ${{ !github.event.deleted }}
-    name: Android ARM64
+    name: Android ARM64 & x64
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -134,14 +258,20 @@ jobs:
           dotnet build src/Flora.Android/Flora.Android.csproj -c Release -f net10.0-android \
             -p:RuntimeIdentifier=android-arm64 \
             -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
-      - name: Publish Android ARM64
+      - name: Publish Android ARM64 and x64
         if: github.ref_type == 'tag'
         run: |
-          dotnet publish src/Flora.Android/Flora.Android.csproj -c Release -f net10.0-android \
-            -p:RuntimeIdentifier=android-arm64 -p:AndroidPackageFormats=apk \
-            -p:ApplicationDisplayVersion="${GITHUB_REF_NAME#v}" -p:ApplicationVersion="$((200000 + GITHUB_RUN_NUMBER))" \
-            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -o "$RUNNER_TEMP/apk"
-      - name: Sign and verify the upgrade
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          code="$((200000 + GITHUB_RUN_NUMBER))"
+          for rid in android-arm64 android-x64; do
+            dotnet publish src/Flora.Android/Flora.Android.csproj -c Release -f net10.0-android \
+              -p:RuntimeIdentifier="$rid" -p:AndroidPackageFormat=apk \
+              -p:ApplicationDisplayVersion="$ver" -p:ApplicationVersion="$code" \
+              -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" \
+              -o "$RUNNER_TEMP/apk-${rid#android-}"
+          done
+      - name: Sign and verify APKs
         if: github.ref_type == 'tag'
         env:
           CI_P12: ${{ secrets.ECHONOTE_CI_P12 }}
@@ -150,32 +280,45 @@ jobs:
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/36.0.0"
           id=app.echonote.personal.ci
-          out=EchoNote-Android-arm64.apk
+          ver="${GITHUB_REF_NAME#v}"
+          code="$((200000 + GITHUB_RUN_NUMBER))"
           umask 077
           key="$(mktemp "$RUNNER_TEMP/echonote.XXXXXXXX")"
           trap 'rm -f -- "$key"' EXIT
           printf '%s' "$CI_P12" | base64 --decode > "$key"
           unset CI_P12
-          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias echonote-ci \
-            --ks-pass env:CI_PASS --key-pass env:CI_PASS --out "$out" "$RUNNER_TEMP/apk/$id-Signed.apk"
+
+          sign_and_check() {
+            local arch="$1" abi="$2"
+            local in_apk="$RUNNER_TEMP/apk-$arch/$id-Signed.apk"
+            local out="EchoNote-Android-$arch.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias echonote-ci \
+              --ks-pass env:CI_PASS --key-pass env:CI_PASS --out "$out" "$in_apk"
+            "$tools/apksigner" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/cert-$arch.txt"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: c72b4cb67522832b1fa1e8e7f497bfe5ab09af8b7f7b8b916438c458fc7b0978' "$RUNNER_TEMP/cert-$arch.txt"
+            "$tools/zipalign" -c 4 "$out"
+            "$tools/aapt" dump badging "$out" > "$RUNNER_TEMP/badging-$arch.txt"
+            grep -F "package: name='$id' versionCode='$code' versionName='$ver'" "$RUNNER_TEMP/badging-$arch.txt"
+            unzip -tq "$out"
+            python3 tools/ci/check_android_apk.py "$out" --abi "$abi" --zipalign "$tools/zipalign"
+          }
+
+          sign_and_check arm64 arm64-v8a
+          sign_and_check x64 x86_64
           unset CI_PASS
-          "$tools/apksigner" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/cert.txt"
-          grep -Fx 'Signer #1 certificate SHA-256 digest: c72b4cb67522832b1fa1e8e7f497bfe5ab09af8b7f7b8b916438c458fc7b0978' "$RUNNER_TEMP/cert.txt"
-          "$tools/zipalign" -c 4 "$out"
-          "$tools/aapt" dump badging "$out" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='$id' versionCode='$((200000 + GITHUB_RUN_NUMBER))' versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/badging.txt"
-          unzip -tq "$out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.ref_type == 'tag'
         with:
           name: android
-          path: EchoNote-Android-arm64.apk
+          path: |
+            EchoNote-Android-arm64.apk
+            EchoNote-Android-x64.apk
           retention-days: 3
           if-no-files-found: error
 
   release:
     if: github.ref_type == 'tag' && !github.event.deleted
-    needs: [gates, windows, android]
+    needs: [gates, windows, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -190,18 +333,31 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           pkg="Flora.App-$version-full.nupkg"
-          apk=EchoNote-Android-arm64.apk
-          for file in "$pkg" "$apk" EchoNote-win-x64.zip; do unzip -tq "$file"; done
+          mac_zip="EchoNote-macOS-arm64.zip"
+          apk_arm64="EchoNote-Android-arm64.apk"
+          apk_x64="EchoNote-Android-x64.apk"
+          [[ -s EchoNote-Setup.exe ]]
+          for file in "$pkg" "$mac_zip" "$apk_arm64" "$apk_x64" EchoNote-win-x64.zip; do unzip -tq "$file"; done
           unzip -Z1 EchoNote-win-x64.zip > "$RUNNER_TEMP/files"
           for file in Update.exe current/Flora.exe current/LICENSE current/THIRD_PARTY_NOTICES.md; do grep -Fx "$file" "$RUNNER_TEMP/files"; done
+          unzip -Z1 "$mac_zip" > "$RUNNER_TEMP/mac-files"
+          for file in Flora.app/Contents/MacOS/Flora LICENSE THIRD_PARTY_NOTICES.md; do grep -Fx "$file" "$RUNNER_TEMP/mac-files"; done
           jq -e --arg pkg "$pkg" --arg version "$version" --arg hash "$(sha256sum "$pkg" | cut -d' ' -f1)" \
             '.Assets | length == 1 and (.[0] | .FileName == $pkg and .Version == $version and .PackageId == "Flora.App" and (.SHA256|ascii_downcase) == $hash)' releases.win.json
           base="https://github.com/$GITHUB_REPOSITORY/releases"
           gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message|split("\n")[0]|sub("^[^:]+: *";"")|"- "+.' > "$RUNNER_TEMP/notes.md"
-          jq -n --arg tag "$GITHUB_REF_NAME" --arg base "$base" --arg name "$apk" --rawfile notes "$RUNNER_TEMP/notes.md" \
-            --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" \
-            '{tag_name:$tag,html_url:($base+"/tag/"+$tag),body:$notes,assets:[{name:$name,size:$size,sha256:$sha,browser_download_url:($base+"/download/"+$tag+"/"+$name)}]}' > latest.json
-          sha256sum EchoNote-Setup.exe EchoNote-win-x64.zip "$pkg" releases.win.json "$apk" latest.json > SHA256SUMS.txt
+          jq -n \
+            --arg tag "$GITHUB_REF_NAME" \
+            --arg base "$base" \
+            --rawfile notes "$RUNNER_TEMP/notes.md" \
+            --arg arm_name "$apk_arm64" \
+            --arg arm_sha "$(sha256sum "$apk_arm64" | cut -d' ' -f1)" \
+            --argjson arm_size "$(stat -c %s "$apk_arm64")" \
+            --arg x64_name "$apk_x64" \
+            --arg x64_sha "$(sha256sum "$apk_x64" | cut -d' ' -f1)" \
+            --argjson x64_size "$(stat -c %s "$apk_x64")" \
+            '{tag_name:$tag,html_url:($base+"/tag/"+$tag),body:$notes,assets:[{name:$arm_name,size:$arm_size,sha256:$arm_sha,browser_download_url:($base+"/download/"+$tag+"/"+$arm_name)},{name:$x64_name,size:$x64_size,sha256:$x64_sha,browser_download_url:($base+"/download/"+$tag+"/"+$x64_name)}]}' > latest.json
+          sha256sum EchoNote-Setup.exe EchoNote-win-x64.zip "$pkg" releases.win.json "$mac_zip" "$apk_arm64" "$apk_x64" latest.json > SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Publish verified assets together
@@ -210,7 +366,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          files=(EchoNote-Setup.exe EchoNote-win-x64.zip Flora.App-*-full.nupkg releases.win.json EchoNote-Android-arm64.apk latest.json SHA256SUMS.txt)
+          version="${tag#v}"
+          files=(EchoNote-Setup.exe EchoNote-win-x64.zip "Flora.App-$version-full.nupkg" releases.win.json EchoNote-macOS-arm64.zip EchoNote-Android-arm64.apk EchoNote-Android-x64.apk latest.json SHA256SUMS.txt)
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "EchoNote $tag" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | [.digest,.name] | @tsv' > "$RUNNER_TEMP/assets"
           for file in "${files[@]}"; do

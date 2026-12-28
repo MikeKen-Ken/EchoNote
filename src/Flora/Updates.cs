@@ -1,5 +1,6 @@
 using Flora.Localization;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Velopack;
 using Velopack.Sources;
@@ -20,6 +21,8 @@ public sealed class Updates
     private bool checking;
     private bool downloading;
 
+    public Func<bool>? PreferChinaMirror { get; set; }
+
     public event Action? Changed;
 
     public Updates()
@@ -30,9 +33,10 @@ public sealed class Updates
         {
             var feed = Environment.GetEnvironmentVariable("FLORA_UPDATE_FEED");
             if (!ReleaseCheck.OnlineUpdatesEnabled && string.IsNullOrWhiteSpace(feed)) return;
+            var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
             IUpdateSource source = !string.IsNullOrWhiteSpace(feed)
                 ? new SimpleFileSource(new System.IO.DirectoryInfo(feed))
-                : new ReleaseSource();
+                : new ReleaseSource(() => PreferChinaMirror?.Invoke() ?? true, OperatingSystem.IsMacOS(), arch);
             manager = new UpdateManager(source);
         }
         catch (Exception e) { Log.Debug($"updates: unavailable {e.GetType().Name}"); }
@@ -40,13 +44,46 @@ public sealed class Updates
 
     // "latest" can move between showing the prompt and the user approving it.
     // Download only the version shown, even if another release has since shipped.
-    private sealed class ReleaseSource() : SimpleWebSource(ReleaseCheck.DownloadFeed)
+    private sealed class ReleaseSource(
+        Func<bool> preferChinaMirror,
+        bool isMacOs,
+        string architecture) : SimpleWebSource(ReleaseCheck.DownloadFeed)
     {
-        public override Task DownloadReleaseEntry(Velopack.Logging.IVelopackLogger logger, VelopackAsset asset,
+        public override async Task DownloadReleaseEntry(Velopack.Logging.IVelopackLogger logger, VelopackAsset asset,
             string localFile, Action<int> progress, CancellationToken cancelToken)
         {
-            var source = new SimpleWebSource(ReleaseCheck.WindowsPackageFeed(asset.Version.ToString(), asset.FileName));
-            return source.DownloadReleaseEntry(logger, asset, localFile, progress, cancelToken);
+            var officialFeed = ReleaseCheck.PlatformPackageFeed(
+                asset.Version.ToString(),
+                asset.FileName,
+                isMacOs,
+                architecture);
+            var candidates = ReleaseCheck.BuildPackageFeedCandidates(officialFeed, preferChinaMirror());
+            Exception? lastError = null;
+            foreach (var feedUrl in candidates)
+            {
+                cancelToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var source = new SimpleWebSource(feedUrl);
+                    await source.DownloadReleaseEntry(logger, asset, localFile, progress, cancelToken);
+                    if (ReleaseCheck.VerifyFileSha256IfPresent(localFile, asset.SHA256))
+                        return;
+                    ReleaseCheck.TryDeleteFile(localFile);
+                    lastError = new System.IO.InvalidDataException($"Downloaded package SHA-256 mismatch from {feedUrl}.");
+                }
+                catch (OperationCanceledException) when (cancelToken.IsCancellationRequested)
+                {
+                    ReleaseCheck.TryDeleteFile(localFile);
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    ReleaseCheck.TryDeleteFile(localFile);
+                    lastError = e;
+                    Log.Debug($"updates: candidate failed {feedUrl} ({e.GetType().Name})");
+                }
+            }
+            throw lastError ?? new InvalidOperationException("All update download candidates failed.");
         }
     }
 

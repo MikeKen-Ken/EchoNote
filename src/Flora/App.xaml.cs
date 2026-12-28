@@ -83,6 +83,7 @@ public partial class App : Application
             ex.Handled = true;
         };
         Model = new AppModel(preview: e.Args.Contains("--snapshot"), separateProfile: data != null);
+        Updates.PreferChinaMirror = () => Model.Settings.ChinaMirror;
         string? Arg(string name) => Array.IndexOf(e.Args, name) is var i and >= 0 && i + 1 < e.Args.Length ? e.Args[i + 1] : null;
         var themeArg = Arg("--theme") ?? Environment.GetEnvironmentVariable("FLORA_SNAPSHOT_THEME");
         Theme.Init(themeArg != null ? AppSettings.ParseTheme(themeArg) : Model.Settings.Theme);
