@@ -151,6 +151,7 @@ public abstract partial class AppModelBase
         });
         Store.Changed += OnStoreChangedCore;
         Store.SaveFailed += OnStoreSaveFailed;
+        Store.SaveSucceeded += OnStoreSaveSucceeded;
         Store.Changed += OnStoreChangedForSaveAlert;
         Glossary.Changed += () =>
         {
@@ -175,7 +176,11 @@ public abstract partial class AppModelBase
         OnStoreChangedCoach();
     }
 
-    private void OnStoreChangedForSaveAlert()
+    private void OnStoreChangedForSaveAlert() => ClearSaveAlertIfRecovered();
+
+    private void OnStoreSaveSucceeded(string _) => ClearSaveAlertIfRecovered();
+
+    private void ClearSaveAlertIfRecovered()
     {
         if (Store.ConsecutiveSaveFailures == 0 && LatestSaveAlert != null)
             ClearSaveAlert();
@@ -655,6 +660,7 @@ public abstract partial class AppModelBase
         if (Interlocked.Exchange(ref shutDownOnce, 1) == 1) return;
         shutdownCts.Cancel();
         Store.SaveFailed -= OnStoreSaveFailed;
+        Store.SaveSucceeded -= OnStoreSaveSucceeded;
         Store.Changed -= OnStoreChangedForSaveAlert;
         FlushAndDisposeSettingsTimerOnShutdown();
         DisposeCoachTimerOnShutdown();

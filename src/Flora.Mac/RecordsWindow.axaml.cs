@@ -1217,8 +1217,8 @@ public partial class RecordsWindow : Window
         if (files.Count == 0) { model.Say(L.T("本场会议未保留本地录音，可在「设置 › 会议」开启录音回听")); return; }
         var audioPos = vm.T - currentAudioStart;
         if (audioPos < 0) { model.Say(L.T("此处没有对应录音，已保留文字定位。")); return; }
-        audioPlayer.PlayFrom(files, Math.Max(0, audioPos - 0.3));
-        RefreshAudioBar();
+        if (!model.IsListening && audioPlayer.DurationSeconds > 0 && audioPos >= audioPlayer.DurationSeconds) { model.Say(L.T("这句在录音结束之后，没有对应录音")); return; }
+        audioPlayer.PlayFrom(files, Math.Max(0, audioPos - 0.3)); RefreshAudioBar();
     }
 
     private void AudioPlay_Click(object? sender, RoutedEventArgs e)

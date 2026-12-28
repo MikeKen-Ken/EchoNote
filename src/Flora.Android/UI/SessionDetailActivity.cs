@@ -157,6 +157,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
     private int[] segmentDurationsMs = [];
     private int[] segmentStartsMs = [];
     private int activeSegmentIndex;
+    private AudioProbeCacheEntry? pendingAudioProbeEntry;
     private int probedAudioDurationMs;
     private bool audioSeeking;
     private int audioProbeGeneration;
@@ -1560,8 +1561,7 @@ public sealed class SessionDetailActivity : AppCompatActivity
                     return;
                 if (Model.Store.LiveId == sessionId)
                     return;
-                if (entry.Paths.Length > 0)
-                    SetAudioPlaylistState(entry.Paths, entry.SegmentDurationsMs, entry.TotalDurationMs);
+                pendingAudioProbeEntry = entry;
                 ApplyAudioProbeResult(entry.Path, entry.TotalDurationMs);
             });
         }, TaskScheduler.Default);
@@ -1569,47 +1569,29 @@ public sealed class SessionDetailActivity : AppCompatActivity
 
     private void SetAudioPlaylistState(string[] paths, int[] durationsMs, int totalDurationMs)
     {
-        if (!loadedAudioPaths.SequenceEqual(paths, StringComparer.Ordinal))
-        {
-            ReleaseAudioPlayer();
-            loadedAudioPaths = paths;
-            loadedAudioPath = paths.Length > 0 ? paths[0] : null;
-            activeSegmentIndex = 0;
-        }
+        if (!loadedAudioPaths.SequenceEqual(paths, StringComparer.Ordinal)) { ReleaseAudioPlayer(); loadedAudioPaths = paths; loadedAudioPath = paths.Length > 0 ? paths[0] : null; activeSegmentIndex = 0; }
         segmentDurationsMs = durationsMs;
         segmentStartsMs = new int[durationsMs.Length];
         var acc = 0;
-        for (var i = 0; i < durationsMs.Length; i++)
-        {
-            segmentStartsMs[i] = acc;
-            acc += Math.Max(0, durationsMs[i]);
-        }
-        if (totalDurationMs > 0 || probedAudioDurationMs <= 0)
-            probedAudioDurationMs = totalDurationMs;
+        for (var i = 0; i < durationsMs.Length; i++) { segmentStartsMs[i] = acc; acc += Math.Max(0, durationsMs[i]); }
+        if (totalDurationMs > 0 || probedAudioDurationMs <= 0) probedAudioDurationMs = totalDurationMs;
     }
 
     private void ApplyAudioProbeResult(string? path, int durationMs)
     {
+        var probeEntry = pendingAudioProbeEntry;
+        pendingAudioProbeEntry = null;
         if (audioBar == null || audioDivider == null) return;
         var hadAudio = !string.IsNullOrEmpty(loadedAudioPath);
         var hasAudio = !string.IsNullOrEmpty(path);
         SetAudioBarVisible(hasAudio);
 
-        if (!hasAudio)
-        {
-            ReleaseAudioPlayer();
-        }
+        if (!hasAudio) ReleaseAudioPlayer();
+        else if (probeEntry != null && probeEntry.Paths.Length > 0) SetAudioPlaylistState(probeEntry.Paths, probeEntry.SegmentDurationsMs, probeEntry.TotalDurationMs);
         else
         {
-            if (!string.Equals(loadedAudioPath, path, StringComparison.Ordinal))
-            {
-                ReleaseAudioPlayer();
-                loadedAudioPath = path;
-                if (loadedAudioPaths.Length == 0)
-                    loadedAudioPaths = [path!];
-            }
-            if (durationMs > 0 || probedAudioDurationMs <= 0)
-                probedAudioDurationMs = durationMs;
+            if (!string.Equals(loadedAudioPath, path, StringComparison.Ordinal)) { ReleaseAudioPlayer(); loadedAudioPath = path; if (loadedAudioPaths.Length == 0) loadedAudioPaths = [path!]; }
+            if (durationMs > 0 || probedAudioDurationMs <= 0) probedAudioDurationMs = durationMs;
         }
 
         if (hadAudio != hasAudio && isStarted && Model.Store.Snapshot(sessionId) is { } session)

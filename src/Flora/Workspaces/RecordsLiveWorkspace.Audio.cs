@@ -178,8 +178,10 @@ public partial class RecordsLiveWorkspace
             }
             if (active == null)
             {
-                var idx = LocalAudioPlayer.FindLineIndexAtTime(lineTimes, pos + currentAudioStart);
-                if (idx >= 0 && idx < lines.Count) active = lines[idx];
+                var timelinePos = pos + currentAudioStart;
+                var idx = LocalAudioPlayer.FindLineIndexAtTime(lineTimes, timelinePos);
+                if (idx >= 0 && idx < lines.Count && (currentAudioStart <= 0 || lines[idx].T >= currentAudioStart - 0.05))
+                    active = lines[idx];
             }
             SetPlayingLine(active, scrollIfFollowing: true);
             if (!audioTimer.IsEnabled) audioTimer.Start();
@@ -196,10 +198,22 @@ public partial class RecordsLiveWorkspace
         Detail.IsVisible && AudioReplayBar.IsVisible && AudioReplayBar.IsEnabled && currentAudioPath != null && !model.IsListening;
     internal Slider AudioSliderControl => AudioSlider;
 
+    private bool EnsureAudioLoaded()
+    {
+        if (audioPlayer.IsLoaded) return true;
+        if (selected is { } id)
+        {
+            var files = AudioArchive.FindAudioFiles(model.Store.SessionFolder(id));
+            if (files.Count > 1) return audioPlayer.LoadPlaylist(files);
+            if (files.Count == 1) return audioPlayer.Load(files[0]);
+        }
+        return currentAudioPath != null && audioPlayer.Load(currentAudioPath);
+    }
+
     internal void ToggleAudioPlayback()
     {
         if (model.IsListening || currentAudioPath == null) return;
-        if (!audioPlayer.IsLoaded && !audioPlayer.Load(currentAudioPath)) return;
+        if (!EnsureAudioLoaded()) return;
         pendingPlayLineId = null;
         audioPlayer.Toggle();
         RefreshAudioBar();
@@ -208,7 +222,7 @@ public partial class RecordsLiveWorkspace
     internal void SkipAudio(double deltaSeconds)
     {
         if (model.IsListening || currentAudioPath == null) return;
-        if (!audioPlayer.IsLoaded && !audioPlayer.Load(currentAudioPath)) return;
+        if (!EnsureAudioLoaded()) return;
         pendingPlayLineId = null;
         audioPlayer.Skip(deltaSeconds);
         RefreshAudioBar();

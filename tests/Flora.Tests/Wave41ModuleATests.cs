@@ -42,6 +42,11 @@ public sealed class Wave41ModuleATests : IDisposable
             lock (gate) return files.TryGetValue(path, out var v) ? v.Data.ToArray() : null;
         }
 
+        public IReadOnlyList<string> Keys
+        {
+            get { lock (gate) return files.Keys.ToList(); }
+        }
+
         public void SetRaw(string path, byte[] data, string? etag = null)
         {
             lock (gate) files[path] = (data.ToArray(), etag ?? Guid.NewGuid().ToString("N")[..16]);
@@ -305,6 +310,59 @@ public sealed class Wave41ModuleATests : IDisposable
         Assert.False(rFresh.Ok);
         Assert.Equal(SyncFailure.CorruptData, rFresh.Failure);
         Assert.Null(strippedRemote.GetRaw("meta/e2ee.json"));
+    }
+
+    [Fact]
+    public async Task SyncEngine_InterruptedPlaintextToE2eeMigration_RetriesAndCompletesWithoutDowngradeRejection()
+    {
+        var remote = new WeakCasRemote();
+        var dirA = SubDir("interrupted-mig-a");
+
+        string meetingId;
+        using (var plainDev = new Device(dirA, remote, encrypt: false))
+        {
+            meetingId = plainDev.AddMeeting("中断迁移会议", "先明文同步再开启加密");
+            var rPlain = await plainDev.Engine.SyncNowAsync();
+            Assert.True(rPlain.Ok, rPlain.Detail);
+            Assert.False(SyncCodec.IsEncrypted(remote.GetRaw("manifest.dat")!));
+        }
+
+        // First migration attempt uploads meta/e2ee.json, then fails before manifest.dat is re-encrypted.
+        using (var interruptedDev = new Device(dirA, remote, encrypt: true, passphrase: "mig-retry-pass-2026"))
+        {
+            remote.OnManifestGetAsync = (_, _) => throw new SyncTransportException(SyncFailure.NetworkError, "simulated interrupt");
+            var rFail = await interruptedDev.Engine.SyncNowAsync();
+            Assert.False(rFail.Ok);
+            Assert.Equal(SyncFailure.NetworkError, rFail.Failure);
+            Assert.NotNull(remote.GetRaw("meta/e2ee.json"));
+            Assert.False(SyncCodec.IsEncrypted(remote.GetRaw("manifest.dat")!));
+
+            var midState = JsonSerializer.Deserialize<LocalSyncState>(File.ReadAllText(interruptedDev.StatePath), Json.Options)!;
+            Assert.False(midState.E2eeEstablished);
+        }
+
+        // Contrast: a brand-new device with no prior plaintext sync on this target still rejects the un-migrated plaintext manifest.
+        remote.OnManifestGetAsync = null;
+        using (var freshDev = new Device(SubDir("interrupted-mig-fresh"), remote, encrypt: true, passphrase: "mig-retry-pass-2026"))
+        {
+            var rFresh = await freshDev.Engine.SyncNowAsync();
+            Assert.False(rFresh.Ok);
+            Assert.Equal(SyncFailure.CorruptData, rFresh.Failure);
+        }
+
+        // Retry after restart completes E2EE migration cleanly and locks E2eeEstablished.
+        using (var retryDev = new Device(dirA, remote, encrypt: true, passphrase: "mig-retry-pass-2026"))
+        {
+            var rRetry = await retryDev.Engine.SyncNowAsync();
+            Assert.True(rRetry.Ok, rRetry.Detail);
+            Assert.True(SyncCodec.IsEncrypted(remote.GetRaw("manifest.dat")!));
+            var sessionPath = Assert.Single(remote.Keys, k => k.StartsWith("sessions/", StringComparison.Ordinal));
+            Assert.True(SyncCodec.IsEncrypted(remote.GetRaw(sessionPath)!));
+            Assert.NotNull(retryDev.Store.Get(meetingId));
+
+            var doneState = JsonSerializer.Deserialize<LocalSyncState>(File.ReadAllText(retryDev.StatePath), Json.Options)!;
+            Assert.True(doneState.E2eeEstablished);
+        }
     }
 
     // =========================================================================
@@ -741,6 +799,35 @@ public sealed class Wave41ModuleATests : IDisposable
         Assert.Null(ConfigPairing.DecodeStrict(expiredCode, strongPin));
 
         Assert.NotNull(ConfigPairing.DecodeStrict(strongCode, strongPin));
+    }
+
+    [Fact]
+    public void ConfigPairing_Decode_TreatsUnspecifiedUtcNowAsUtcWithoutLocalTimezoneDrift()
+    {
+        var strongPin = ConfigPairing.GenerateStrongPin();
+        var exportedAt = new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc);
+        var code = ConfigPairing.Encode(new PairingPayload
+        {
+            ExportedAtUtc = exportedAt,
+            Ai = new PairingAiData
+            {
+                Preset = "deepseek",
+                Name = "DeepSeek",
+                BaseUrl = "https://api.deepseek.com/v1",
+                Model = "deepseek-chat",
+                ApiKey = "sk-tz-test",
+            },
+        }, strongPin);
+
+        var unspecifiedWithinWindow = new DateTime(2026, 12, 20, 10, 10, 0, DateTimeKind.Unspecified);
+        var unspecifiedExpired = new DateTime(2026, 12, 20, 10, 16, 0, DateTimeKind.Unspecified);
+        var unspecifiedFutureSkew = new DateTime(2026, 12, 20, 9, 54, 0, DateTimeKind.Unspecified);
+
+        Assert.NotNull(ConfigPairing.Decode(code, strongPin, ConfigPairing.DefaultMaxAge, allowMissingTimestamp: false, utcNow: unspecifiedWithinWindow));
+        Assert.NotNull(ConfigPairing.DecodeStrict(code, strongPin, utcNow: unspecifiedWithinWindow));
+        Assert.Null(ConfigPairing.Decode(code, strongPin, ConfigPairing.DefaultMaxAge, allowMissingTimestamp: false, utcNow: unspecifiedExpired));
+        Assert.Null(ConfigPairing.DecodeStrict(code, strongPin, utcNow: unspecifiedExpired));
+        Assert.Null(ConfigPairing.DecodeStrict(code, strongPin, utcNow: unspecifiedFutureSkew));
     }
 }
 

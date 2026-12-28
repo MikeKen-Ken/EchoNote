@@ -8088,4 +8088,7 @@
   <data name="默认关闭，只显示原文。开会时也可以在会议记录左下角或菜单栏菜单里随时打开。" xml:space="preserve">
     <value>預設關閉，只顯示原文。開會時也可以在會議記錄左下角或選單列選單裡隨時打開。</value>
   </data>
+  <data name="这句在录音结束之后，没有对应录音" xml:space="preserve">
+    <value>這句在錄音結束之後，沒有對應錄音</value>
+  </data>
 </root>

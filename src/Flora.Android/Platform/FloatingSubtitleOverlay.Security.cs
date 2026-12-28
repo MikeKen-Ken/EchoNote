@@ -10,7 +10,7 @@ public sealed partial class FloatingSubtitleOverlay
     private WindowManagerFlags BuildWindowLayoutFlags()
     {
         var flags = WindowManagerFlags.NotFocusable | WindowManagerFlags.LayoutInScreen;
-        if (model.BlockScreenCapture)
+        if (PrivacyUxPolicies.ShouldSecureOverlay(model.BlockScreenCapture))
             flags |= WindowManagerFlags.Secure;
         return flags;
     }

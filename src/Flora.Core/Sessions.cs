@@ -1040,6 +1040,7 @@ public sealed partial class SessionStore
     public event Action? Changed;
     public event Action<string>? SessionDeleted;
     public event Action<string, Exception>? SaveFailed;
+    public event Action<string>? SaveSucceeded;
 
     public SessionStore(string? rootFolder = null)
     {
@@ -1908,6 +1909,7 @@ public sealed partial class SessionStore
     {
         if (string.IsNullOrEmpty(id)) return false;
         Exception? walError = null;
+        var recovered = false;
         var changed = false;
         lock (saveGate)
         {
@@ -1933,7 +1935,7 @@ public sealed partial class SessionStore
 
             if (needCheckpoint)
             {
-                SaveSnapshotLocked(id);
+                walError = SaveSnapshotLocked(id, out recovered);
             }
             else
             {
@@ -1942,6 +1944,7 @@ public sealed partial class SessionStore
                     AppendWalRecordsLocked(folder, metaEntry, entry);
                     lock (gate)
                     {
+                        recovered = ConsecutiveSaveFailures > 0 || saveFailureCounts.ContainsKey(id);
                         saveFailureCounts.Remove(id);
                         ConsecutiveSaveFailures = 0;
                         LastSaveError = null;
@@ -1969,10 +1972,7 @@ public sealed partial class SessionStore
                 }
             }
         }
-        if (walError != null)
-        {
-            try { SaveFailed?.Invoke(id, walError); } catch { }
-        }
+        NotifySaveOutcome(id, walError, recovered);
         if (changed) Changed?.Invoke();
         return changed;
     }
@@ -2663,11 +2663,15 @@ public sealed partial class SessionStore
     public void SaveNow(string id)
     {
         Exception? saveError;
-        lock (saveGate) saveError = SaveSnapshotLocked(id);
-        if (saveError != null)
-        {
-            try { SaveFailed?.Invoke(id, saveError); } catch { }
-        }
+        bool recovered;
+        lock (saveGate) saveError = SaveSnapshotLocked(id, out recovered);
+        NotifySaveOutcome(id, saveError, recovered);
+    }
+
+    private void NotifySaveOutcome(string id, Exception? err, bool recovered)
+    {
+        if (err != null) { try { SaveFailed?.Invoke(id, err); } catch { } }
+        else if (recovered) { try { SaveSucceeded?.Invoke(id); } catch { } }
     }
 
     private static void SaveTagsDurable(string folder, List<LineTag> tags)
@@ -2677,42 +2681,23 @@ public sealed partial class SessionStore
         var tmp = file + ".tmp";
         try
         {
-            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 16384))
-            {
-                JsonSerializer.Serialize(fs, tags, Json.Options);
-                fs.Flush(flushToDisk: true);
-            }
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 16384)) { JsonSerializer.Serialize(fs, tags, Json.Options); fs.Flush(flushToDisk: true); }
             File.Move(tmp, file, true);
         }
-        finally
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
     }
 
     private static void SaveDeletedLinesDurable(string folder, Dictionary<string, DateTime>? deleted)
     {
         var file = Path.Combine(folder, "deleted-lines.json");
-        if (deleted == null || deleted.Count == 0)
-        {
-            if (File.Exists(file))
-                try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            return;
-        }
+        if (deleted == null || deleted.Count == 0) { if (File.Exists(file)) try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } return; }
         var tmp = file + ".tmp";
         try
         {
-            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 8192))
-            {
-                JsonSerializer.Serialize(fs, deleted, PreciseTagJsonOptions);
-                fs.Flush(flushToDisk: true);
-            }
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 8192)) { JsonSerializer.Serialize(fs, deleted, PreciseTagJsonOptions); fs.Flush(flushToDisk: true); }
             File.Move(tmp, file, true);
         }
-        finally
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
     }
 
     private static void TryDeleteWalFile(string folder)
@@ -2774,8 +2759,9 @@ public sealed partial class SessionStore
         }
     }
 
-    private Exception? SaveSnapshotLocked(string id)
+    private Exception? SaveSnapshotLocked(string id, out bool recovered)
     {
+        recovered = false;
         if (string.IsNullOrEmpty(id)) return null;
         Session? snapshot;
         string folder;
@@ -2847,6 +2833,7 @@ public sealed partial class SessionStore
             TryDeleteWalFile(folder);
             lock (gate)
             {
+                var hadPriorFailures = ConsecutiveSaveFailures > 0 || saveFailureCounts.ContainsKey(id);
                 lastSavedVersions[id] = version;
                 if (savedFileLen > 0 && savedWriteTicks > 0)
                     sessionFileStats[id] = (savedFileLen, savedWriteTicks);
@@ -2854,6 +2841,7 @@ public sealed partial class SessionStore
                 saveFailureCounts.Remove(id);
                 ConsecutiveSaveFailures = 0;
                 LastSaveError = null;
+                recovered = hadPriorFailures;
             }
             return null;
         }

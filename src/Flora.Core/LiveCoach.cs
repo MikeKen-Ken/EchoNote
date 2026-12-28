@@ -5,6 +5,7 @@ namespace Flora;
 public sealed class LiveCoach
 {
     private readonly Func<string, string, CancellationToken, Task<string>> send;
+    private readonly Func<string, string, CancellationToken, Task<string>> sendCompact;
     private readonly Func<string> language;
     private readonly Func<long> now;
     private readonly TimeSpan timeout;
@@ -33,14 +34,20 @@ public sealed class LiveCoach
     public CoachView View { get; private set; } = new(CoachState.Inactive, false, "");
 
     public LiveCoach(AiClient ai, Func<string> language)
-        : this((prompt, approved, ct) => ai.ChatStructured(prompt, "Return the requested JSON only.",
-            AiClient.Priority.Interactive, AiJsonSchemas.CoachBrief, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved),
-            language, () => Environment.TickCount64, TimeSpan.FromSeconds(15)) { }
+        : this(
+            (prompt, approved, ct) => ai.ChatStructured(prompt, "Return the requested JSON only.",
+                AiClient.Priority.Interactive, AiJsonSchemas.CoachBrief, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved),
+            language,
+            () => Environment.TickCount64,
+            TimeSpan.FromSeconds(15),
+            (prompt, approved, ct) => ai.ChatStructured(prompt, "Return the requested JSON only.",
+                AiClient.Priority.Interactive, AiJsonSchemas.CoachProgress, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved)) { }
 
     internal LiveCoach(Func<string, string, CancellationToken, Task<string>> send, Func<string> language,
-        Func<long> now, TimeSpan timeout)
+        Func<long> now, TimeSpan timeout, Func<string, string, CancellationToken, Task<string>>? sendCompact = null)
     {
         this.send = send;
+        this.sendCompact = sendCompact ?? send;
         this.language = language;
         this.now = now;
         this.timeout = timeout;
@@ -260,12 +267,12 @@ public sealed class LiveCoach
             CoachBrief? answer = null;
             try
             {
-                async Task<string> SendPart(string prompt)
+                async Task<string> SendPart(string prompt, Func<string, string, CancellationToken, Task<string>> sender)
                 {
                     RecheckContext();
                     request.Token.ThrowIfCancellationRequested();
                     request.CancelAfter(timeout);
-                    var response = await send(prompt, destination, request.Token).WaitAsync(request.Token);
+                    var response = await sender(prompt, destination, request.Token).WaitAsync(request.Token);
                     request.Token.ThrowIfCancellationRequested();
                     return response;
                 }
@@ -273,12 +280,12 @@ public sealed class LiveCoach
                 var focus = progress?.Result.Focus;
                 while (parts is { Count: > 1 })
                 {
-                    var condensed = CoachTranscript.ReadCompact(await SendPart(batch.CompactPrompt(lang, focus, parts.Pop())));
+                    var condensed = CoachTranscript.ReadCompact(await SendPart(batch.CompactPrompt(lang, focus, parts.Pop()), sendCompact));
                     if (condensed.Length > 0) focus = condensed;
                 }
                 var delta = parts?.Pop();
                 bool summarizeLocal = refresh && delta is { Length: > 0 } && delta[^1].Mine;
-                var raw = await SendPart(batch.Prompt(lang, asking, background, summarizeLocal, delta, focus));
+                var raw = await SendPart(batch.Prompt(lang, asking, background, summarizeLocal, delta, focus), send);
                 answer = batch.Parse(raw, background, summarizeLocal, delta);
                 if (answer != null && !replyOnly)
                     answer = answer with { Checkpoint = CoachCheckpoint.Of(batch.All) };

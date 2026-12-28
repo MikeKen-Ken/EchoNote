@@ -48,6 +48,9 @@ public sealed class ActionsTodosViewModel : WorkspaceViewModelBase
     }
 
     public bool IsPrivacySensitive =>
-        activeTab is ActionsTodosSubTab.Todos or ActionsTodosSubTab.Followup or ActionsTodosSubTab.Confirmed
-        || followupPrivacyActive;
+        PrivacyUxPolicies.IsWindowsTodosPrivacySensitive(
+            activeTab == ActionsTodosSubTab.Todos,
+            activeTab == ActionsTodosSubTab.Followup,
+            activeTab == ActionsTodosSubTab.Confirmed,
+            followupPrivacyActive);
 }

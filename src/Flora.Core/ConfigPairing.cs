@@ -301,7 +301,10 @@ public static class ConfigPairing
             {
                 if (maxAge is { } window)
                 {
-                    var now = (utcNow ?? DateTime.UtcNow).ToUniversalTime();
+                    var nowRaw = utcNow ?? DateTime.UtcNow;
+                    var now = nowRaw.Kind == DateTimeKind.Unspecified
+                        ? DateTime.SpecifyKind(nowRaw, DateTimeKind.Utc)
+                        : nowRaw.ToUniversalTime();
                     var expUtc = exportedAt.Kind == DateTimeKind.Unspecified
                         ? DateTime.SpecifyKind(exportedAt, DateTimeKind.Utc)
                         : exportedAt.ToUniversalTime();

@@ -329,11 +329,27 @@ public sealed class Wave41ModuleAAudioTests : IDisposable
             saveFailedMethod.Invoke(model, [s.Id, new IOException("No space left on device", 28)]);
             Assert.Equal(3, alerts.Count);
 
-            // 6. Unblock & recover via WAL/Store.Changed -> SaveAlertCleared fires and LatestSaveAlert resets.
+            // 6. Unblock & recover via direct SaveNow (without Store.Changed) -> SaveSucceeded & SaveAlertCleared fire.
             Directory.Delete(blocker, recursive: true);
-            Assert.True(store.UpsertLine(s.Id, new TranscriptLine { Id = "l2", T = 2, Src = "recovered" }));
+            var saveSucceededIds = new List<string>();
+            store.SaveSucceeded += sid => saveSucceededIds.Add(sid);
+            store.SaveNow(s.Id);
+            Assert.Equal([s.Id], saveSucceededIds);
             Assert.Equal(0, store.ConsecutiveSaveFailures);
             Assert.Equal(1, clearedCount);
+            Assert.Null(model.LatestSaveAlert);
+
+            // 7. WAL checkpoint (needCheckpoint) failure emits SaveFailed & recovery clears alert.
+            store.WalCheckpointThreshold = 1;
+            Directory.CreateDirectory(blocker);
+            Assert.True(store.UpsertLine(s.Id, new TranscriptLine { Id = "l2", T = 2, Src = "checkpoint fail" }));
+            Assert.Equal(4, alerts.Count);
+            Assert.NotNull(model.LatestSaveAlert);
+
+            Directory.Delete(blocker, recursive: true);
+            Assert.True(store.UpsertLine(s.Id, new TranscriptLine { Id = "l3", T = 3, Src = "checkpoint ok" }));
+            Assert.Equal(2, saveSucceededIds.Count);
+            Assert.Equal(2, clearedCount);
             Assert.Null(model.LatestSaveAlert);
         }
         finally

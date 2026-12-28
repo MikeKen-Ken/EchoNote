@@ -540,7 +540,7 @@ public sealed partial class SyncEngine : IDisposable
             throw new SyncTransportException(SyncFailure.PassphraseRequired, "E2EE was previously established for this remote target; plaintext downgrade is prohibited.");
 
         // 1. Resolve optional E2EE key and check remote encryption header.
-        var (key, createdE2eeHeaderThisSync) = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, state.E2eeEstablished, hadPriorPlaintextSyncOnTarget, transport, ct).ConfigureAwait(false);
+        var (key, _) = await ResolveEncryptionKeyAsync(cfg, passphrase, fingerprint, state.E2eeEstablished, hadPriorPlaintextSyncOnTarget, transport, ct).ConfigureAwait(false);
         var tentativeUploads = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -565,7 +565,7 @@ public sealed partial class SyncEngine : IDisposable
                         return new(true, Summary: new(0, 0, 0, false, true));
                     }
 
-                    var requireEncryptedManifest = state.E2eeEstablished || (key != null && !(createdE2eeHeaderThisSync && hadPriorPlaintextSyncOnTarget));
+                    var requireEncryptedManifest = state.E2eeEstablished || (key != null && !hadPriorPlaintextSyncOnTarget);
                     var fetch = await ResolveRemoteManifestAsync(
                         manifestBlob, etagToCheck, key, now, fingerprint, requireEncryptedManifest, transport, ct).ConfigureAwait(false);
                     var remoteManifest = fetch.Manifest;
@@ -2537,8 +2537,6 @@ public sealed partial class SyncEngine : IDisposable
                 newlyDiscoveredDeletions = true;
             lock (localChangeGate) pendingLocalDeletions.Remove(activeId);
         }
-        if (newlyDiscoveredDeletions)
-            SaveState(state);
 
         var metadataCacheEntries = new Dictionary<string, PersistedMetadataHash>(StringComparer.Ordinal);
 
@@ -2547,7 +2545,7 @@ public sealed partial class SyncEngine : IDisposable
         var org = CaptureOrganizationSnapshot(state, now, metadataCacheEntries);
         var vox = CaptureVoicesSnapshot(state, now, metadataCacheEntries, out var voicesDiscovered);
 
-        if (!newlyDiscoveredDeletions && (glDiscovered || tplDiscovered || voicesDiscovered))
+        if (newlyDiscoveredDeletions || glDiscovered || tplDiscovered || voicesDiscovered)
             SaveState(state);
 
         return new LocalSnapshot

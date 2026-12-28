@@ -56,9 +56,11 @@ public abstract class CardWindow<T> : Window
 
     public Task<T?> Ask(Window? owner)
     {
-        var appModel = (Application.Current as App)?.Model;
-        if (appModel != null && IsOwnerPrivacyProtected(owner))
-            appModel.FollowCaptureSetting(this, () => IsOwnerPrivacyProtected(owner));
+        if ((Application.Current as App)?.Model is { } appModel && IsOwnerPrivacyProtected(owner))
+        {
+            appModel.FollowCaptureSetting(this, () =>
+                PrivacyUxPolicies.ShouldInheritCaptureProtection(appModel.Settings.HideFromCaptures, IsOwnerPrivacyProtected(owner)));
+        }
         if (owner is { IsVisible: true } and not FloatingWindow) return ShowDialog<T?>(owner);
         // No normal window to sit over (menu bar actions or non-activating FloatingWindow): centred on screen, in front.
         WindowStartupLocation = WindowStartupLocation.CenterScreen;

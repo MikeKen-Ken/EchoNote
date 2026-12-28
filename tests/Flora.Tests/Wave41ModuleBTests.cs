@@ -496,4 +496,79 @@ public sealed class Wave41ModuleBTests : IDisposable
             model.ShutdownBase();
         }
     }
+
+    [Fact]
+    public async Task AppModelBase_LiveCoach_LongTranscriptUsesCoachProgressThenCoachBriefSchema()
+    {
+        var keyStore = new MemoryKeyStore();
+        AIKey.Backend = keyStore;
+
+        var provider = new AiProvider
+        {
+            Id = "openai-b3-compact",
+            Preset = "openai",
+            Name = "OpenAI",
+            BaseUrl = "https://api.openai.com/v1",
+            Model = ProviderPreset.DefaultOpenAiModel,
+        };
+        keyStore.Save(provider.Id, "sk-openai-b3-compact");
+
+        var settings = new AppSettings
+        {
+            Providers = [provider],
+            ActiveProviderId = provider.Id,
+        };
+
+        var capturedJsonBodies = new List<JsonObject>();
+        using var handler = new CapturingHttpHandler((_, body) =>
+        {
+            var node = JsonNode.Parse(body!)!.AsObject();
+            capturedJsonBodies.Add(node);
+            var schemaName = node["response_format"]?["json_schema"]?["name"]?.GetValue<string>();
+            var replyContent = schemaName == "coach_progress"
+                ? """{"ledger":[{"type":"fact","line":"L1","text":"前期讨论了性能压测要求"}],"focus":"前期讨论了性能压测要求"}"""
+                : """{"evidence":1,"focus":"最新排期已确认","need":"","risk":"","reply":"我确认一下周五交付范围。","question":"是否包含压测脚本？"}""";
+            var payload = JsonSerializer.Serialize(new
+            {
+                choices = new[] { new { message = new { content = replyContent }, finish_reason = "stop" } },
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+            };
+        });
+        using var http = AiClient.CreateDefaultHttpClient(handler);
+        var ai = new AiClient(http);
+        var model = CreateModel("b3-coach-compact", settings, ai);
+        try
+        {
+            var targetId = AiClient.TargetId(provider)!;
+            model.LiveCoach.Context("m-b3-long", false, targetId, "OpenAI · " + provider.Model, false);
+            model.LiveCoach.Enable();
+
+            var longEarlier = new TranscriptLine { Id = "l-old", T = 1, Speaker = "them", Src = "前期需求：" + new string('甲', 8400) };
+            var latest = new TranscriptLine { Id = "l-new", T = 200, Speaker = "them", Src = "请确认周五最终交付范围。" };
+            model.LiveCoach.Observe(CoachTranscript.Capture([longEarlier, latest], new HashSet<string> { longEarlier.Id }));
+
+            await model.LiveCoach.TickAsync(manual: true, prioritizeReply: false);
+            Assert.Equal(CoachState.Ready, model.LiveCoach.View.State);
+            Assert.Equal("最新排期已确认", model.LiveCoach.View.Brief?.Focus);
+
+            Assert.Equal(2, capturedJsonBodies.Count);
+
+            var compactReq = capturedJsonBodies[0];
+            Assert.Equal("json_schema", compactReq["response_format"]?["type"]?.GetValue<string>());
+            Assert.Equal("coach_progress", compactReq["response_format"]?["json_schema"]?["name"]?.GetValue<string>());
+            Assert.True(compactReq["response_format"]?["json_schema"]?["strict"]?.GetValue<bool>());
+
+            var briefReq = capturedJsonBodies[1];
+            Assert.Equal("json_schema", briefReq["response_format"]?["type"]?.GetValue<string>());
+            Assert.Equal("coach_brief", briefReq["response_format"]?["json_schema"]?["name"]?.GetValue<string>());
+            Assert.True(briefReq["response_format"]?["json_schema"]?["strict"]?.GetValue<bool>());
+        }
+        finally
+        {
+            model.ShutdownBase();
+        }
+    }
 }

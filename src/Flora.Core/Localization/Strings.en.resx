@@ -8088,4 +8088,7 @@ Bob: I will handle integration testing</value>
   <data name="默认关闭，只显示原文。开会时也可以在会议记录左下角或菜单栏菜单里随时打开。" xml:space="preserve">
     <value>Off by default to show original text only. You can also toggle it anytime during a meeting from the bottom-left of Records or the menu bar.</value>
   </data>
+  <data name="这句在录音结束之后，没有对应录音" xml:space="preserve">
+    <value>This line occurred after the recording ended and has no corresponding audio.</value>
+  </data>
 </root>

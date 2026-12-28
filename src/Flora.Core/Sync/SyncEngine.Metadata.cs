@@ -118,7 +118,12 @@ public sealed partial class SyncEngine
             var clamped = Math.Min(maxTicks, now.Ticks);
             return new DateTime(clamped, DateTimeKind.Utc);
         }
-        return lastSyncAt ?? now;
+        if (lastSyncAt is { } last)
+        {
+            var utc = last.Kind == DateTimeKind.Utc ? last : last.ToUniversalTime();
+            return utc > now ? now : utc;
+        }
+        return now;
     }
 
     private MetadataCapture<SyncGlossaryPayload> CaptureGlossarySnapshot(
