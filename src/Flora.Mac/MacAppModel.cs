@@ -46,7 +46,7 @@ public sealed class MacAppModel : AppModelBase
             if (Ai.State == AiClient.KeyState.Unchecked) _ = Ai.Check();
             if (ModelsReady) _ = RunModelLoadingAsync(Load);
             ApplySpeakKey();
-            _ = Task.Run(() => AudioArchive.PruneExpired(Store, Settings.AudioRetentionDays));
+            ScheduleAudioPrune();
             Sync.RequestAutoSync(2500);
         }
     }

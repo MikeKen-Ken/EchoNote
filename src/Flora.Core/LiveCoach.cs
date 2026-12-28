@@ -33,8 +33,8 @@ public sealed class LiveCoach
     public CoachView View { get; private set; } = new(CoachState.Inactive, false, "");
 
     public LiveCoach(AiClient ai, Func<string> language)
-        : this((prompt, approved, ct) => ai.Chat(prompt, "Return the requested JSON only.",
-            AiClient.Priority.Interactive, json: true, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved),
+        : this((prompt, approved, ct) => ai.ChatStructured(prompt, "Return the requested JSON only.",
+            AiClient.Priority.Interactive, AiJsonSchemas.CoachBrief, timeout: TimeSpan.FromSeconds(12), ct: ct, approvedTarget: approved),
             language, () => Environment.TickCount64, TimeSpan.FromSeconds(15)) { }
 
     internal LiveCoach(Func<string, string, CancellationToken, Task<string>> send, Func<string> language,

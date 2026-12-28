@@ -125,7 +125,7 @@ public sealed class AppModel : AppModelBase
             if (Ai.State == AiClient.KeyState.Unchecked) _ = Ai.Check();
             if (ModelsReady) _ = RunModelLoadingAsync(_ => { Load(); return Meeting != null; });
             ApplySpeakKey();
-            _ = Task.Run(() => AudioArchive.PruneExpired(Store, Settings.AudioRetentionDays));
+            ScheduleAudioPrune();
             Sync.RequestAutoSync(2500);
         }
     }

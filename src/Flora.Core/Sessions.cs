@@ -1015,30 +1015,6 @@ public sealed partial class SessionStore
         long EditVersion,
         Session.CachedNoteEvidenceItem[]? NoteEvidences = null);
 
-    private sealed class StoreIndexFile
-    {
-        public int Version { get; set; } = 1;
-        public List<StoreIndexEntry> Entries { get; set; } = [];
-    }
-
-    private sealed class StoreIndexEntry
-    {
-        public string Id { get; set; } = "";
-        public long FileLength { get; set; }
-        public long FileWriteTicksUtc { get; set; }
-        public string Title { get; set; } = "";
-        public string DisplayTitle { get; set; } = "";
-        public bool Renamed { get; set; }
-        public DateTime StartedAt { get; set; }
-        public DateTime? EndedAt { get; set; }
-        public int LineCount { get; set; }
-        public int SpeakerCount { get; set; }
-        public bool HasAudio { get; set; }
-        public bool HasNotes { get; set; }
-        public bool HasUserNotes { get; set; }
-        public string? Preview { get; set; }
-    }
-
     private const string WalFileName = "lines.wal.jsonl";
     private const string IndexFileName = "index.json";
     private const string PendingDeletesFileName = ".pending-deletes.json";
@@ -1303,125 +1279,6 @@ public sealed partial class SessionStore
         lock (gate) return byId.TryGetValue(id, out var s) ? s.Lines.ToList() : [];
     }
 
-    /// Reads the lightweight summary index (`index.json`) directly from disk in O(summaries) without
-    /// loading transcript lines, returning null when absent or unreadable.
-    public static IReadOnlyList<SessionSummary>? TryReadIndex(string rootFolder)
-    {
-        if (string.IsNullOrWhiteSpace(rootFolder)) return null;
-        var indexPath = Path.Combine(rootFolder, IndexFileName);
-        if (!File.Exists(indexPath)) return null;
-        try
-        {
-            using var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, FileOptions.SequentialScan);
-            var idx = JsonSerializer.Deserialize<StoreIndexFile>(fs, Json.Options);
-            if (idx == null || idx.Version != 1 || idx.Entries == null) return null;
-            var result = new List<SessionSummary>(idx.Entries.Count);
-            foreach (var e in idx.Entries)
-            {
-                if (e == null || !MeetingAccess.Valid(e.Id)) continue;
-                var duration = (e.EndedAt ?? DateTime.UtcNow).ToUniversalTime() - e.StartedAt.ToUniversalTime();
-                result.Add(new SessionSummary(
-                    e.Id, e.Title, e.DisplayTitle, e.Renamed, e.StartedAt, e.EndedAt, duration,
-                    e.LineCount, e.SpeakerCount, e.HasAudio, e.HasNotes, e.HasUserNotes, e.Preview, 0, 1));
-            }
-            return result;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            Log.Debug($"store: index read skipped ({ex.GetType().Name})");
-            return null;
-        }
-    }
-
-    /// Persists the lightweight summary index (`index.json`) atomically with `Flush(true)`.
-    public void SaveIndex()
-    {
-        List<StoreIndexEntry> entries;
-        lock (gate)
-        {
-            entries = new List<StoreIndexEntry>(sessions.Count);
-            for (var i = 0; i < sessions.Count; i++)
-            {
-                var s = sessions[i];
-                var summary = ToSummaryLocked(s);
-                long fileLen = 0;
-                long writeTicks = 0;
-                try
-                {
-                    var info = new FileInfo(Path.Combine(Folder(s.Id), "session.json"));
-                    if (info.Exists)
-                    {
-                        fileLen = info.Length;
-                        writeTicks = info.LastWriteTimeUtc.Ticks;
-                    }
-                }
-                catch { }
-                entries.Add(new StoreIndexEntry
-                {
-                    Id = summary.Id,
-                    FileLength = fileLen,
-                    FileWriteTicksUtc = writeTicks,
-                    Title = summary.Title,
-                    DisplayTitle = summary.DisplayTitle,
-                    Renamed = summary.Renamed,
-                    StartedAt = summary.StartedAt,
-                    EndedAt = summary.EndedAt,
-                    LineCount = summary.LineCount,
-                    SpeakerCount = summary.SpeakerCount,
-                    HasAudio = summary.HasAudio,
-                    HasNotes = summary.HasNotes,
-                    HasUserNotes = summary.HasUserNotes,
-                    Preview = summary.Preview,
-                });
-            }
-        }
-
-        try
-        {
-            if (!Directory.Exists(root)) return;
-            var indexPath = Path.Combine(root, IndexFileName);
-            var tmp = indexPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
-                {
-                    JsonSerializer.Serialize(fs, new StoreIndexFile { Version = 1, Entries = entries }, Json.Options);
-                    fs.Flush(flushToDisk: true);
-                }
-                File.Move(tmp, indexPath, overwrite: true);
-            }
-            finally
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Log.Debug($"store: index save failed ({ex.GetType().Name})");
-        }
-    }
-
-    private Dictionary<string, StoreIndexEntry>? ReadIndexMap()
-    {
-        var indexPath = Path.Combine(root, IndexFileName);
-        if (!File.Exists(indexPath)) return null;
-        try
-        {
-            using var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, FileOptions.SequentialScan);
-            var idx = JsonSerializer.Deserialize<StoreIndexFile>(fs, Json.Options);
-            if (idx == null || idx.Version != 1 || idx.Entries == null) return null;
-            var map = new Dictionary<string, StoreIndexEntry>(idx.Entries.Count, StringComparer.Ordinal);
-            foreach (var e in idx.Entries)
-                if (e != null && MeetingAccess.Valid(e.Id)) map[e.Id] = e;
-            return map;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            Log.Debug($"store: index unavailable ({ex.GetType().Name})");
-            return null;
-        }
-    }
-
     private HashSet<string> LoadAndPrunePendingDeletes()
     {
         var path = Path.Combine(root, PendingDeletesFileName);
@@ -1520,7 +1377,7 @@ public sealed partial class SessionStore
         Log.Debug($"store: {sessions.Count} meetings, {sessions.Sum(s => s.Lines.Count)} lines loaded in {watch.ElapsedMilliseconds} ms");
     }
 
-    private static (Session Session, bool ReplayedWal)? LoadSessionFromDirectory(
+    private static (Session Session, bool ReplayedWal, bool IndexMatched, long FileLength, long FileWriteTicksUtc)? LoadSessionFromDirectory(
         string dir,
         Dictionary<string, StoreIndexEntry>? indexMap,
         HashSet<string> pendingDeletes)
@@ -1549,7 +1406,7 @@ public sealed partial class SessionStore
                 using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
                 fileLen = fs.Length;
                 s = JsonSerializer.Deserialize<Session>(fs, Json.Options);
-                if (indexMap != null && !hasWal)
+                if (!hasWal)
                     fileWriteTicks = File.GetLastWriteTimeUtc(file).Ticks;
             }
             catch (Exception e)
@@ -1582,20 +1439,23 @@ public sealed partial class SessionStore
 
         s.EndedAt ??= s.Lines.Count > 0 ? s.StartedAt.AddSeconds(s.Lines[^1].T + 5) : s.StartedAt;
 
+        var indexMatched = false;
         if (!replayedWal && indexMap != null && indexMap.TryGetValue(s.Id, out var idx)
             && idx.FileLength == fileLen
             && idx.FileWriteTicksUtc == fileWriteTicks
             && idx.LineCount == s.Lines.Count
-            && idx.EndedAt == s.EndedAt)
+            && idx.EndedAt == s.EndedAt
+            && string.Equals(idx.Title, s.Title, StringComparison.Ordinal))
         {
             var seeded = new SessionSummary(
                 s.Id, idx.Title, idx.DisplayTitle, idx.Renamed, idx.StartedAt, idx.EndedAt,
                 s.Duration, idx.LineCount, idx.SpeakerCount, idx.HasAudio, idx.HasNotes, idx.HasUserNotes,
                 idx.Preview, s.EditVersion, s.NotesVersion);
             s.SeedSummaryCache(seeded);
+            indexMatched = true;
         }
 
-        return (s, replayedWal);
+        return (s, replayedWal, indexMatched, fileLen, fileWriteTicks);
     }
 
     private static void LoadTagsFast(string folder, Session session)
@@ -1794,9 +1654,11 @@ public sealed partial class SessionStore
     private void LoadAll()
     {
         var pendingDeletes = LoadAndPrunePendingDeletes();
-        var indexMap = ReadIndexMap();
+        var indexPayload = ReadIndexPayload();
+        var indexMap = indexPayload?.Map;
+        InitialIndexSummaries = indexPayload?.Summaries.AsReadOnly();
         var dirs = Directory.GetDirectories(root);
-        var loaded = new ConcurrentBag<(Session Session, bool ReplayedWal)>();
+        var loaded = new ConcurrentBag<(Session Session, bool ReplayedWal, bool IndexMatched, long FileLength, long FileWriteTicksUtc)>();
 
         if (dirs.Length >= 4)
         {
@@ -1831,12 +1693,23 @@ public sealed partial class SessionStore
         }
 
         List<string>? walIdsToCompact = null;
-        foreach (var (s, replayedWal) in loaded)
+        var indexNeedsSave = indexPayload == null || indexPayload.Value.HadInvalidEntries;
+        var matchedIndexCount = 0;
+        foreach (var (s, replayedWal, indexMatched, fileLen, fileWriteTicks) in loaded)
         {
             sessions.Add(s);
+            if (fileLen > 0 && fileWriteTicks > 0)
+                sessionFileStats[s.Id] = (fileLen, fileWriteTicks);
             if (replayedWal)
                 (walIdsToCompact ??= []).Add(s.Id);
+            if (!indexMatched)
+                indexNeedsSave = true;
+            else
+                matchedIndexCount++;
         }
+        if (indexMap != null && matchedIndexCount != indexMap.Count)
+            indexNeedsSave = true;
+
         sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
         byId.Clear();
         for (var i = sessions.Count - 1; i >= 0; i--)
@@ -1847,7 +1720,13 @@ public sealed partial class SessionStore
         {
             foreach (var id in walIdsToCompact)
                 SaveNow(id);
+            indexNeedsSave = true;
         }
+
+        if (indexNeedsSave)
+            SaveIndex();
+        else
+            Volatile.Write(ref lastIndexedMutationVersion, Volatile.Read(ref storeMutationVersion));
     }
 
     public Session Begin() => Begin(automaticNotes: true);
@@ -1882,6 +1761,7 @@ public sealed partial class SessionStore
         string? id;
         var deletedEmpty = false;
         string? deletedEmptyId = null;
+        var ended = false;
         lock (saveGate)
         lock (gate)
         {
@@ -1889,6 +1769,7 @@ public sealed partial class SessionStore
             LiveId = null;
             var s = string.IsNullOrEmpty(id) ? null : byId.GetValueOrDefault(id);
             if (s == null) return;
+            ended = true;
             var now = DateTime.UtcNow;
             s.EndedAt = at is { } a ? new DateTime(Math.Min(now.Ticks, Math.Max(s.StartedAt.Ticks, a.ToUniversalTime().Ticks)), DateTimeKind.Utc) : now;
             s.EditVersion++;
@@ -1903,6 +1784,7 @@ public sealed partial class SessionStore
                 sessions.Remove(s);
                 dirty.Remove(s.Id);
                 lastSavedVersions.Remove(s.Id);
+                sessionFileStats.Remove(s.Id);
                 walCounts.Remove(s.Id);
                 saveFailureCounts.Remove(s.Id);
                 lock (coachIoGate)
@@ -1920,6 +1802,7 @@ public sealed partial class SessionStore
             }
         }
         if (id != null) SaveNow(id);
+        if (ended) SaveIndex();
         if (deletedEmpty && deletedEmptyId != null) SessionDeleted?.Invoke(deletedEmptyId);
         Changed?.Invoke();
     }
@@ -2593,6 +2476,7 @@ public sealed partial class SessionStore
                 sessions.RemoveAll(s => s.Id == id);
                 dirty.Remove(id);
                 lastSavedVersions.Remove(id);
+                sessionFileStats.Remove(id);
                 walCounts.Remove(id);
                 saveFailureCounts.Remove(id);
                 Interlocked.Increment(ref storeMutationVersion);
@@ -2604,6 +2488,7 @@ public sealed partial class SessionStore
         {
             if (removed)
             {
+                SaveIndex();
                 SessionDeleted?.Invoke(id);
                 Changed?.Invoke();
             }
@@ -2656,6 +2541,8 @@ public sealed partial class SessionStore
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, "session.json");
             var tmp = file + ".tmp";
+            long savedFileLen = 0;
+            long savedWriteTicks = 0;
             try
             {
                 using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
@@ -2664,6 +2551,12 @@ public sealed partial class SessionStore
                     fs.Flush(flushToDisk: true);
                 }
                 File.Move(tmp, file, true);
+                var info = new FileInfo(file);
+                if (info.Exists)
+                {
+                    savedFileLen = info.Length;
+                    savedWriteTicks = info.LastWriteTimeUtc.Ticks;
+                }
             }
             finally
             {
@@ -2691,12 +2584,15 @@ public sealed partial class SessionStore
             walCounts.Remove(copy.Id);
             copy.TagsUnreadable = false;
             lastSavedVersions[copy.Id] = copy.EditVersion;
+            if (savedFileLen > 0 && savedWriteTicks > 0)
+                sessionFileStats[copy.Id] = (savedFileLen, savedWriteTicks);
             sessions.RemoveAll(s => s.Id == copy.Id);
             sessions.Add(copy);
             sessions.Sort((a, b) => b.StartedAt.CompareTo(a.StartedAt));
             dirty.Remove(copy.Id);
             Interlocked.Increment(ref storeMutationVersion);
         }
+        SaveIndex();
         Changed?.Invoke();
         return true;
     }
@@ -2723,6 +2619,7 @@ public sealed partial class SessionStore
             sessions.RemoveAll(s => s.Id == id);
             dirty.Remove(id);
             lastSavedVersions.Remove(id);
+            sessionFileStats.Remove(id);
             walCounts.Remove(id);
             saveFailureCounts.Remove(id);
             Interlocked.Increment(ref storeMutationVersion);
@@ -2731,6 +2628,7 @@ public sealed partial class SessionStore
         }
         if (removed)
         {
+            SaveIndex();
             SessionDeleted?.Invoke(id);
             Changed?.Invoke();
         }
@@ -2755,6 +2653,8 @@ public sealed partial class SessionStore
             dirty.Clear();
         }
         foreach (var id in ids) SaveNow(id);
+        if (ids.Length > 0 || IsIndexStale())
+            SaveIndex();
     }
 
     // Do not let an older buffered save replace the newly committed inbox notes.
@@ -2930,12 +2830,26 @@ public sealed partial class SessionStore
                 fs.Flush(flushToDisk: true);
             }
             File.Move(tmp, file, true);
+            long savedFileLen = 0;
+            long savedWriteTicks = 0;
+            try
+            {
+                var info = new FileInfo(file);
+                if (info.Exists)
+                {
+                    savedFileLen = info.Length;
+                    savedWriteTicks = info.LastWriteTimeUtc.Ticks;
+                }
+            }
+            catch { }
             if (tags != null) SaveTagsDurable(folder, tags);
             SaveDeletedLinesDurable(folder, snapshot.DeletedLines);
             TryDeleteWalFile(folder);
             lock (gate)
             {
                 lastSavedVersions[id] = version;
+                if (savedFileLen > 0 && savedWriteTicks > 0)
+                    sessionFileStats[id] = (savedFileLen, savedWriteTicks);
                 walCounts.Remove(id);
                 saveFailureCounts.Remove(id);
                 ConsecutiveSaveFailures = 0;

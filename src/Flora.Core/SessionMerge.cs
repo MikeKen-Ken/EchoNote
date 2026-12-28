@@ -523,7 +523,7 @@ public sealed partial class SessionStore
             throw;
         }
 
-        Changed?.Invoke();
+        NotifyMergeCommitted();
         return merged;
     }
 

@@ -19,6 +19,7 @@ public sealed class AppModelOptions
     public Action<AppSettings>? ConfigureSettings { get; init; }
     public string? ProfileDir { get; init; }
     public Func<long>? NowTicksMs { get; init; }
+    public TimeSpan? AudioPruneDelay { get; init; }
 }
 
 /// Shared application state and Core engine orchestration across Windows, macOS, and Android.
@@ -59,6 +60,8 @@ public abstract partial class AppModelBase
 
     public (string Message, bool IsDiskFull)? LatestSaveAlert { get; private set; }
     internal TimeSpan SaveAlertCooldown { get; set; } = TimeSpan.FromSeconds(15);
+    internal TimeSpan? AudioPruneDelay { get; set; }
+    internal Task? AudioPruneTask => Volatile.Read(ref audioPruneTask);
 
     protected readonly SemaphoreSlim engineGate = new(1, 1);
     protected readonly CancellationTokenSource shutdownCts = new();
@@ -67,6 +70,7 @@ public abstract partial class AppModelBase
     private readonly object saveAlertGate = new();
     private long lastSaveAlertMs = long.MinValue;
     private bool lastSaveAlertWasDiskFull;
+    private Task? audioPruneTask;
     private int shutDownOnce;
 
     protected string ProfileDirectory => profileDir;
@@ -75,6 +79,7 @@ public abstract partial class AppModelBase
     {
         profileDir = string.IsNullOrWhiteSpace(options?.ProfileDir) ? Paths.Roaming : options.ProfileDir;
         nowTicksMs = options?.NowTicksMs ?? (() => Environment.TickCount64);
+        AudioPruneDelay = options?.AudioPruneDelay;
         Settings = options?.Settings ?? AppSettings.Load();
         options?.ConfigureSettings?.Invoke(Settings);
 
@@ -539,6 +544,7 @@ public abstract partial class AppModelBase
                 onRemoteFailure: Say)
             {
                 Fix = text => Settings.GlossaryOn ? Glossary.FixWithDetails(text) : (text, []),
+                PromptTerms = () => Settings.GlossaryOn ? Glossary.ActivePromptTerms() : [],
             };
         }
 
@@ -556,9 +562,7 @@ public abstract partial class AppModelBase
         var suspects = Glossary.Suspects(text, template);
         if (suspects.Count == 0) return null;
         var terms = Glossary.ActiveTerms(template);
-        var reply = await Ai.Chat(GlossaryAiCheck.Prompt(text, suspects, terms), "Judge each word.", AiClient.Priority.Notes,
-            json: true, maxTokens: null, timeout: TimeSpan.FromSeconds(20), temperature: 0);
-        var fixes = GlossaryAiCheck.Corrections(reply, suspects);
+        var fixes = await GlossaryAiCheck.CheckAsync(Ai, text, suspects, terms).ConfigureAwait(false);
         Log.Debug($"glossary: AI check on {suspects.Count} suspect(s), {(fixes == null ? "no change taken" : $"{fixes.Count} correction(s)")}");
         return fixes;
     }
@@ -570,7 +574,32 @@ public abstract partial class AppModelBase
         Func<string, (string Text, IReadOnlyList<TermFix>? Fixes)>? fix = Settings.GlossaryOn
             ? text => Glossary.FixWithDetails(text)
             : null;
-        return RemoteAsrRecognizer.TranscribeOnceAsync(Settings.RemoteAsr, samples, fix, ct: ct);
+        var promptTerms = Settings.GlossaryOn ? Glossary.ActivePromptTerms() : null;
+        return RemoteAsrRecognizer.TranscribeOnceAsync(Settings.RemoteAsr, samples, fix, ct: ct, promptTerms: promptTerms);
+    }
+
+    /// Schedules expired local audio pruning after a startup delay linked to <see cref="shutdownCts"/>.
+    protected void ScheduleAudioPrune(int delaySeconds = 10)
+    {
+        if (Volatile.Read(ref shutDownOnce) != 0 || shutdownCts.IsCancellationRequested) return;
+        var delay = AudioPruneDelay ?? TimeSpan.FromSeconds(Math.Max(0, delaySeconds));
+        var token = shutdownCts.Token;
+        var task = Task.Run(async () =>
+        {
+            try
+            {
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested) return;
+                AudioArchive.PruneExpired(Store, Settings.AudioRetentionDays);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Log.Debug($"audio: prune failed ({ex.GetType().Name})");
+            }
+        });
+        Volatile.Write(ref audioPruneTask, task);
     }
 
     public void SetPaused(bool paused) => Meeting?.SetPaused(paused);
@@ -634,5 +663,6 @@ public abstract partial class AppModelBase
         Sync.Dispose();
         if (IsListening) Meeting?.Stop();
         Store.Flush();
+        Store.SaveIndex();
     }
 }
