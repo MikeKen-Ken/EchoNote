@@ -7,7 +7,8 @@
 ## 下载与应用内更新
 
 - **Windows x64**　首次使用请运行 [EchoNote-Setup.exe](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-Setup.exe)，或将[可更新的便携版](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-win-x64.zip)完整解压到可写目录并从顶层程序启动。请先退出正在运行的旧版，原有 Flora 资料目录继续使用。不要只复制 `current` 目录。
-- **Android ARM64**　首次安装或从 3.6.0 及更早的云端个人版升级，请用 [EchoNote-Android-arm64.apk](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-Android-arm64.apk) 覆盖安装。不要先卸载。其他包名的试用版独立保存数据。
+- **macOS Apple Silicon**　请下载 [EchoNote-macOS-arm64.zip](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-macOS-arm64.zip) 解压获取 `Flora.app`。当前为 ad-hoc 签名，首次打开请按系统提示放行；暂未开放在线更新。
+- **Android**　手机推荐使用 [EchoNote-Android-arm64.apk](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-Android-arm64.apk)（首次安装或从 3.6.0 及更早的云端个人版升级请直接覆盖安装，不要先卸载；其他包名的试用版独立保存数据）。模拟器或 x86_64 设备可使用 [EchoNote-Android-x64.apk](https://github.com/MikeKen-Ken/EchoNote/releases/latest/download/EchoNote-Android-x64.apk)。
 - 从 3.7.0 起，Windows 启动约 30 秒后检查一次，此后每 6 小时检查。Android 进入主界面后检查。也可以在 Windows「设置 → 通用」或 Android「设置 → 通用与关于」里点「检查更新」。发现新版本后由你决定何时下载。Windows 会重启应用，Android 需要确认系统安装，首次可能要允许本应用安装更新。
 - 检查会连接 GitHub 获取版本信息，不附带会议、录音或密钥。Android 下载可能通过镜像，安装前校验官方清单中的 SHA-256。Windows 使用 Velopack 校验更新包。Windows 安装程序暂无代码签名。macOS 暂未开放在线更新。
 
@@ -25,6 +26,13 @@
 - **多端同步与导出**：支持 WebDAV / S3 云同步及本地加密配对，支持导出 `.docx`、Markdown、纯文本与 `.srt` / `.vtt` 字幕。
 - **同声传译**：桌面端支持快捷键发言实时译成目标语言并通过虚拟声卡播报进会议。
 - **浅色与深色主题**：Windows、macOS 与 Android 三端全窗口（含主界面、实时面板与悬浮字幕）均支持「跟随系统 / 浅色 / 深色」即时切换，默认跟随系统外观。
+
+## V4.1.0 数据安全补口、微信冷扫提速与多平台发布闭环
+
+- **数据安全与同步护栏**：桌面续录与合并优先安全拼接为单一 `audio.m4a`（受限时自动保底保留有序分段并支持多段累计时间轴回放，绝不覆写或静默销毁原件）；三端接入 `SaveFailed` / `SaveSucceeded` 节流告警与恢复清理；收紧全新设备 E2EE 首次迁移防降级窗口，`MergeTemplates` 双端冲突保留副本，补齐阿里云 OSS / 腾讯云 COS / 坚果云弱 CAS 写前写后护栏；升级 12 位高熵 Base32 配对码（兼容历史 6 位旧码）；`MeetingMcp` 对正文/来源内客户名脱敏并收口生产日志异常消息。
+- **性能跃迁与零阻塞 UI**：`WeChatFolder.Scan(100k)` 重构为零 DOM 并行分块扫描与平衡归并，冷扫由 `411ms` / `794ms` 提速至约 `163ms`（并纳入 `PerfGate` 9/9 预算门禁）；`Sessions` `index.json` 接入生产启动与落盘流，音频过期清理延后 10 秒执行；`TurnSplitter` 记忆化窗口声纹向量，`MeetingRedo` 单人无切点免重跑 ASR，`TodoCenter` 增量缓存并安全迁移多来源旧引文；Windows 首搜移除主线程同步回退，macOS 侧边栏升级虚拟化扁平分组列表，Android 详情页接入 180ms 合并节流。
+- **AI 接线闭环与三端隐私防误触**：`RemoteAsr` 透传活跃词库 `prompt`，`LiveCoach` 切至 `ChatStructured` 双 Schema，`CheckLine` 切至低推理档；补齐 Windows 剩余 4 个弹窗与待办默认页、Android 全部 11 个 Activity 与悬浮字幕 `FLAG_SECURE`、macOS 主窗及弹窗共享隐藏；macOS 补齐 `LivePanel` >30s 结束防误触、消除双翻译开关并升级 `SetupWindow` 沙盒试听/镜像/取消/内联配置，Win/Mac 引导页补充默认关闭的 `KeepAudio` 选项。
+- **多平台发布与自更新加固**：Windows CI 启用 ReadyToRun、条件化 Authenticode 签名钩子、安装器继承单一版本真源及受官方 SHA-256 保护的国内镜像回退；macOS CI 标签发版产出 `EchoNote-macOS-arm64.zip`；Android CI 同步产出 `arm64` / `x64` 双 APK 与 ELF 16KB / zipalign 检查报告。
 
 ## V4.0.0 全端安全、性能、视觉与智能闭环升级
 
