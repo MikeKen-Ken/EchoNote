@@ -350,6 +350,8 @@
                                 <TextBlock Text="{local:Loc Key='纪要用的语言'}" VerticalAlignment="Center"/>
                             </DockPanel>
                             <Button x:Name="ForgetCoach" Content="{local:Loc Key='取消新会议自动开启 AI 参谋'}" Click="ForgetCoach_Click" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                            <CheckBox x:Name="LiveFocusOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='开会时默认开启实时重点'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
+                            <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。'}"/>
                             <CheckBox x:Name="LiveNotesOn" Style="{StaticResource SwitchRow}" Content="{local:Loc Key='开会时实时整理纪要'}" Margin="0,10,0,0" Checked="Changed" Unchecked="Changed"/>
                             <TextBlock Style="{StaticResource Helper}" Text="{local:Loc Key='打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。'}"/>
                         </StackPanel>

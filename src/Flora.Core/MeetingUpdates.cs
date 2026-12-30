@@ -1,6 +1,6 @@
 namespace Flora;
 
-/// In-memory choices for one recording. Null inherits the device setting. Zero disables automatic notes. AfterMeeting skips live updates only.
+/// In-memory choices for one recording. Null inherits the device setting. Zero disables automatic notes or live focus. AfterMeeting skips live updates only.
 public sealed record MeetingUpdates
 {
     public static MeetingUpdates Defaults { get; } = new();
@@ -14,18 +14,21 @@ public sealed record MeetingUpdates
 
     public bool AutomaticNotes(AppSettings settings) => NotesSeconds is int n ? n != 0 : settings.LiveNotes;
     public bool LiveNotes(AppSettings settings) => NotesSeconds is int n ? n > 0 : settings.LiveNotes;
+    public bool LiveFocus(AppSettings settings) => FocusSeconds is int f ? f > 0 : settings.LiveFocus;
     public int NotesInterval(AppSettings settings) => NotesSeconds is > 0 ? NotesSeconds.Value : settings.NotesIntervalSeconds;
-    public int FocusInterval(AppSettings settings) => FocusSeconds ?? settings.FocusIntervalSeconds;
+    public int FocusInterval(AppSettings settings) => FocusSeconds is > 0 ? FocusSeconds.Value : settings.FocusIntervalSeconds;
 
     public MeetingUpdates WithNotes(int? seconds) =>
         this with { NotesSeconds = seconds is 0 or AfterMeeting || (seconds.HasValue && NotesIntervals.Contains(seconds.Value)) ? seconds : null };
 
     public MeetingUpdates WithFocus(string? target, int seconds)
     {
+        if (seconds == 0)
+            return this with { ApprovedTarget = null, FocusSeconds = 0 };
         var enable = !string.IsNullOrEmpty(target) && FocusIntervals.Contains(seconds);
         return this with { ApprovedTarget = enable ? target : null, FocusSeconds = enable ? seconds : null };
     }
 
     public MeetingUpdates ForTarget(string? current) =>
-        ApprovedTarget == current ? this : WithFocus(null, 0);
+        ApprovedTarget == current ? this : FocusSeconds == 0 ? this with { ApprovedTarget = null } : this with { ApprovedTarget = null, FocusSeconds = null };
 }

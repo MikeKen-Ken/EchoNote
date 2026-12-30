@@ -1165,8 +1165,7 @@ public sealed partial class SettingsWindow : Window
                 Children = { openTemplates, new TextBlock { Classes = { "helper" }, Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, Text = L.T("15 个内置模板：项目周会、站会、需求评审、复盘、客户拜访、面试……也可以自己做。") } },
             },
             Row(L.T("纪要用的语言"), Combo([("auto", L.T("跟字幕一致")), .. Languages.Target.Select(l => (l.Code, l.Name))], s.NotesLanguage, tag => { s.NotesLanguage = tag; Save(); })),
-            Switch(L.T("开会时实时整理纪要"), s.LiveNotes, on => { s.LiveNotes = on; Save(); }, 10),
-            Helper(L.T("打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。")));
+            BuildLiveMeetingSwitches(s));
         var minutes = Combo(new[] { 5, 10, 15, 30 }.Select(m => (m.ToString(), L.F("{0} 分钟", m))), s.SilenceMinutes.ToString(),
             tag => { s.SilenceMinutes = int.TryParse(tag, out var m) ? m : 10; Save(); }, 90);
         var action = Combo([("Prompt", L.T("先提醒再结束")), ("End", L.T("直接结束")), ("Off", L.T("不处理"))], s.SilenceEnd.ToString(),

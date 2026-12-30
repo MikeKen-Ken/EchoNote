@@ -111,7 +111,7 @@ public abstract partial class AppModelBase
     {
         coach.Disable();
         endingCoach = false;
-        checkAutoCoach = allowAutoCoach && string.IsNullOrEmpty(resumeId);
+        checkAutoCoach = allowAutoCoach;
         priorCoachLines = string.IsNullOrEmpty(resumeId) ? null : Store.LinesOf(resumeId).Select(l => l.Id).ToHashSet();
         BeginProactiveForMeeting(resumeId);
     }
@@ -153,10 +153,10 @@ public abstract partial class AppModelBase
             checkAutoCoach = false;
             var bg = pendingCoachBackground;
             pendingCoachBackground = null;
-            if (CoachTarget != null && Settings.AutoCoachCumulative && Settings.AutoCoachTarget == CoachTarget &&
-                coach.View.State == CoachState.Off)
+            bool auto = Settings.LiveFocus || (Settings.AutoCoachCumulative && Settings.AutoCoachTarget == CoachTarget);
+            if (CoachTarget != null && auto && coach.View.State == CoachState.Off)
             {
-                coachRoomMic = Settings.AutoCoachRoom;
+                coachRoomMic = Settings.AutoCoachTarget == CoachTarget && Settings.AutoCoachRoom;
                 coachContextGroup = bg?.FirstOrDefault()?.GroupId;
                 coach.Enable(bg);
                 UpdateLiveRadarScope(coachContextGroup ?? Store.GroupOf(id), bg);

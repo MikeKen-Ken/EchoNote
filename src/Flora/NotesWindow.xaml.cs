@@ -574,8 +574,8 @@ public partial class LiveMeetingPanel : UserControl
         bool newRun = !clock.IsEnabled || model.LiveSessionId != sessionId;
         if (newRun)
         {
-            // Collapsible AI Coach Drawer starts collapsed by default to preserve full transcript/notes reading width.
-            coachDrawerOpen = false;
+            // Open AI Coach Drawer automatically when live focus is already enabled; otherwise start collapsed.
+            coachDrawerOpen = model.CoachView.Enabled;
             lastNotesKey = null;
             NotesScroll.ScrollToTop();
             FollowLatest.Visibility = Visibility.Collapsed;

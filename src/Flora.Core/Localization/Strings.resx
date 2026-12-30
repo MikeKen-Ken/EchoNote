@@ -8091,4 +8091,10 @@
   <data name="这句在录音结束之后，没有对应录音" xml:space="preserve">
     <value>这句在录音结束之后，没有对应录音</value>
   </data>
+  <data name="开会时默认开启实时重点" xml:space="preserve">
+    <value>开会时默认开启实时重点</value>
+  </data>
+  <data name="打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。" xml:space="preserve">
+    <value>打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。</value>
+  </data>
 </root>

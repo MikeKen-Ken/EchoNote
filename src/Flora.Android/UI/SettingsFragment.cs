@@ -20,7 +20,7 @@ namespace Flora.App.UI;
 
 /// Settings tab: AI providers, templates, glossary entry, languages/translators, meeting behavior, and system tools.
 [Register("app.echonote.mobile.UI.SettingsFragment")]
-public sealed class SettingsFragment : Fragment
+public sealed partial class SettingsFragment : Fragment
 {
     private int ColorInk => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_ink);
     private int ColorMuted => AndroidTheme.ColorOf(RequireContext(), Resource.Color.flora_muted);
@@ -96,9 +96,6 @@ public sealed class SettingsFragment : Fragment
     private TextView? floatingOpacitySub;
     private TextView? floatingOpacityValue;
 
-    private TextView? liveNotesTitle;
-    private TextView? liveNotesSub;
-    private MaterialSwitch? liveNotesSwitch;
     private TextView? speakerVoicesTitle;
     private TextView? speakerVoicesSub;
     private TextView? redoSpeakersTitle;
@@ -241,9 +238,7 @@ public sealed class SettingsFragment : Fragment
         floatingOpacitySub = null;
         floatingOpacityValue = null;
 
-        liveNotesTitle = null;
-        liveNotesSub = null;
-        liveNotesSwitch = null;
+        ClearLiveUpdatesViews();
         speakerVoicesTitle = null;
         speakerVoicesSub = null;
         redoSpeakersTitle = null;
@@ -436,11 +431,7 @@ public sealed class SettingsFragment : Fragment
         floatingOpacitySub = root.FindViewById<TextView>(Resource.Id.settingsFloatingOpacitySub);
         floatingOpacityValue = root.FindViewById<TextView>(Resource.Id.settingsFloatingOpacityValue);
 
-        liveNotesTitle = root.FindViewById<TextView>(Resource.Id.settingsLiveNotesTitle);
-        liveNotesSub = root.FindViewById<TextView>(Resource.Id.settingsLiveNotesSub);
-        liveNotesSwitch = root.FindViewById<MaterialSwitch>(Resource.Id.settingsLiveNotesSwitch);
-        root.FindViewById<TextView>(Resource.Id.settingsNotesInterval)!.Click += (_, _) => PickInterval(false);
-        root.FindViewById<TextView>(Resource.Id.settingsFocusInterval)!.Click += (_, _) => PickInterval(true);
+        BindLiveUpdatesViews(root);
         speakerVoicesTitle = root.FindViewById<TextView>(Resource.Id.settingsSpeakerVoicesTitle);
         speakerVoicesSub = root.FindViewById<TextView>(Resource.Id.settingsSpeakerVoicesSub);
         redoSpeakersTitle = root.FindViewById<TextView>(Resource.Id.settingsRedoSpeakersTitle);
@@ -511,15 +502,7 @@ public sealed class SettingsFragment : Fragment
         if (rowNotesLang != null) rowNotesLang.Click += (_, _) => ShowNotesLanguagePicker();
         if (rowTranslator != null) rowTranslator.Click += (_, _) => ShowTranslatorPicker();
 
-        if (liveNotesSwitch != null)
-        {
-            liveNotesSwitch.CheckedChange += (_, args) =>
-            {
-                if (suppressEvents) return;
-                var s = Model.Settings;
-                SaveIntervals(args.IsChecked, s.FocusIntervalSeconds, s.NotesIntervalSeconds);
-            };
-        }
+        WireLiveUpdatesEvents();
         if (redoSpeakersSwitch != null)
         {
             redoSpeakersSwitch.CheckedChange += (_, args) =>
@@ -696,17 +679,7 @@ public sealed class SettingsFragment : Fragment
         if (floatingOpacityValue != null)
             floatingOpacityValue.Text = $"{Math.Round(AppSettings.ClampOpacity(s.OverlayOpacity) * 100):0}%";
 
-        if (liveNotesTitle != null) liveNotesTitle.Text = L.T("自动纪要");
-        if (liveNotesSub != null)
-            liveNotesSub.Text = L.T("关闭后，会议中和结束时都不会自动生成纪要。可在会前单独选择「仅会后」。");
-        if (View?.FindViewById<TextView>(Resource.Id.settingsNotesInterval) is { } notesRow)
-        {
-            notesRow.Text = L.T("纪要更新间隔") + "  ·  " + L.F("{0} 秒", s.NotesIntervalSeconds) + "  ▾";
-            notesRow.Enabled = s.LiveNotes;
-            notesRow.SetTextColor(new Color(s.LiveNotes ? ColorPrimary : ColorMuted));
-        }
-        if (View?.FindViewById<TextView>(Resource.Id.settingsFocusInterval) is { } focusRow)
-            focusRow.Text = L.T("实时重点更新间隔") + "  ·  " + L.F("{0} 秒", s.FocusIntervalSeconds) + "  ▾";
+        RefreshLiveUpdatesText(s);
         if (speakerVoicesTitle != null) speakerVoicesTitle.Text = L.T("按声音区分不同发言人（发言人 1、发言人 2…）");
         if (speakerVoicesSub != null)
             speakerVoicesSub.Text = L.T("同一个声音说过两句后开始编号（之前的句子会一起补上）；太短的话（如“嗯”“好的”）不计入。");
@@ -736,7 +709,7 @@ public sealed class SettingsFragment : Fragment
 
         suppressEvents = true;
         if (screenPrivacySwitch != null) screenPrivacySwitch.Checked = Model.BlockScreenCapture;
-        if (liveNotesSwitch != null) liveNotesSwitch.Checked = s.LiveNotes;
+        RefreshLiveUpdatesSwitches(s);
         if (redoSpeakersSwitch != null) redoSpeakersSwitch.Checked = s.RedoSpeakers;
         if (floatingSubSwitch != null) floatingSubSwitch.Checked = s.AndroidFloatingSubtitles && FloatingSubtitleOverlay.HasOverlayPermission(ctx);
         if (mirrorSwitch != null) mirrorSwitch.Checked = s.ChinaMirror;
@@ -1094,27 +1067,6 @@ public sealed class SettingsFragment : Fragment
             Model.Settings.Target = code;
             Model.SaveSettings();
         });
-    }
-
-    private void PickInterval(bool focus)
-    {
-        var s = Model.Settings;
-        var options = focus ? MeetingUpdates.FocusIntervals : MeetingUpdates.NotesIntervals;
-        ShowChoiceDialog(focus ? L.T("实时重点更新间隔") : L.T("纪要更新间隔"),
-            options.Select(n => (n.ToString(), L.F("{0} 秒", n))).ToArray(),
-            (focus ? s.FocusIntervalSeconds : s.NotesIntervalSeconds).ToString(), value =>
-            {
-                var seconds = int.Parse(value);
-                SaveIntervals(s.LiveNotes, focus ? seconds : s.FocusIntervalSeconds,
-                    focus ? s.NotesIntervalSeconds : seconds);
-            });
-    }
-
-    private void SaveIntervals(bool live, int focus, int notes)
-    {
-        if (!Model.Settings.TrySaveLiveUpdates(live, focus, notes))
-            ShowToast(L.T("无法保存设置，请检查磁盘空间和权限。"));
-        RefreshAll();
     }
 
     private void ShowNotesLanguagePicker()

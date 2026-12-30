@@ -23,6 +23,13 @@ public sealed partial class AndroidAppModel
         ObserveCoach();
     }
 
+    internal void EnableFocusAfterStart(string? sessionId, MeetingUpdates started, bool samePreparation)
+    {
+        var approved = samePreparation ? started.ApprovedTarget : null;
+        var target = started.LiveFocus(Settings) ? (approved ?? (Ai.Usable ? AiClient.TargetId(Ai.Current) : null)) : null;
+        if (target != null && sessionId != null) EnableFocus(sessionId, target);
+    }
+
     public void DisableFocus() => coach.Disable();
 
     public override void RefreshFocus()

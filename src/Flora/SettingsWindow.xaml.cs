@@ -72,8 +72,7 @@ public partial class SettingsWindow : Window
         FillAsrLanguages();
         FillAsrThreads();
         RenderModels();
-        ForgetCoach.Visibility = s.AutoCoachTarget == null || !s.AutoCoachCumulative ? Visibility.Collapsed : Visibility.Visible;
-        LiveNotesOn.IsChecked = s.LiveNotes;
+        LoadMeetingLiveDefaults(s);
         GlossaryOn.IsChecked = s.GlossaryOn;
         GlossaryAiOn.IsChecked = s.GlossaryAiCheck;
         UiText.Set(GlossaryHelp, "Text", () => L.F("词库里有 {0} 个词条。人名、产品名、术语被认错时会自动改对，翻译和纪要也按词库的写法和译法来。", model.Glossary.Terms.Count));
@@ -347,7 +346,7 @@ public partial class SettingsWindow : Window
         s.SpeakerVoices = VoicesOn.IsChecked == true;
         s.RedoSpeakers = RedoOn.IsChecked == true;
         if (Enum.TryParse<SpeakerDisplayMode>(TagOf(SpeakerDisplayBox), out var spMode)) s.SpeakerDisplay = spMode;
-        s.LiveNotes = LiveNotesOn.IsChecked == true;
+        SaveMeetingLiveDefaults(s);
         s.GlossaryOn = GlossaryOn.IsChecked == true;
         s.GlossaryAiCheck = GlossaryAiOn.IsChecked == true;
         s.HideFromCaptures = Capturable.IsChecked == true;
@@ -2521,10 +2520,6 @@ public partial class SettingsWindow : Window
     {
         var url = SyncPresets.Find(TagOf(SyncPresetBox)).HelpUrl;
         if (!string.IsNullOrEmpty(url)) Native.Open(url);
-    }
-    private void ForgetCoach_Click(object sender, RoutedEventArgs e)
-    {
-        if (model.SaveAutoCoach(null, false)) ForgetCoach.Visibility = Visibility.Collapsed;
     }
 
     private static DependencyObject? ParentOf(DependencyObject node) =>

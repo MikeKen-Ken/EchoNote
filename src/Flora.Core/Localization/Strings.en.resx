@@ -8091,4 +8091,10 @@ Bob: I will handle integration testing</value>
   <data name="这句在录音结束之后，没有对应录音" xml:space="preserve">
     <value>This line occurred after the recording ended and has no corresponding audio.</value>
   </data>
+  <data name="开会时默认开启实时重点" xml:space="preserve">
+    <value>Turn on live highlights by default</value>
+  </data>
+  <data name="打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。" xml:space="preserve">
+    <value>When on, live highlights, suggested replies, and follow-up questions start automatically with each meeting. Turn off to enable manually when needed.</value>
+  </data>
 </root>

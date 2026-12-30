@@ -483,8 +483,7 @@ public sealed partial class LiveFragment : Fragment
         liveTabLines = root.FindViewById<TextView>(Resource.Id.liveTabLines);
         liveTabFocus = root.FindViewById<TextView>(Resource.Id.liveTabFocus);
         liveFocusPane = root.FindViewById<View>(Resource.Id.liveFocusPane);
-        root.FindViewById<MaterialButton>(Resource.Id.liveFocusAction)!.Click += (_, _) => OnFocusAction();
-        root.FindViewById<MaterialButton>(Resource.Id.liveFocusOff)!.Click += (_, _) => Model.DisableFocus();
+        WireFocusActions(root);
         liveTabNotes = root.FindViewById<TextView>(Resource.Id.liveTabNotes);
         liveBottomDock = root.FindViewById<LinearLayout>(Resource.Id.liveBottomDock);
         if (liveBottomDock != null)

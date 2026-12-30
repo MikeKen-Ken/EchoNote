@@ -8,6 +8,13 @@ namespace Flora.App.UI;
 
 public sealed partial class LiveFragment
 {
+    private void WireFocusActions(View root)
+    {
+        root.FindViewById<MaterialButton>(Resource.Id.liveFocusAction)!.Click += (_, _) => OnFocusAction();
+        root.FindViewById<MaterialButton>(Resource.Id.liveFocusAsk)!.Click += (_, _) => Model.AskCoach();
+        root.FindViewById<MaterialButton>(Resource.Id.liveFocusOff)!.Click += (_, _) => Model.DisableFocus();
+    }
+
     private void OnFocusAction()
     {
         if (!isStarted || Model.LiveSessionId is not { } id) return;
@@ -36,9 +43,16 @@ public sealed partial class LiveFragment
         if (!isStarted || selectedTab != LiveTab.Focus || liveFocusPane is not { } pane) return;
         var view = Model.Focus;
         var action = pane.FindViewById<MaterialButton>(Resource.Id.liveFocusAction)!;
+        var ask = pane.FindViewById<MaterialButton>(Resource.Id.liveFocusAsk);
         var off = pane.FindViewById<MaterialButton>(Resource.Id.liveFocusOff)!;
         action.Text = view.Enabled ? L.T("立即更新") : L.T("本场开启 AI 参谋");
         action.Enabled = view.CanRefresh || (view.State == CoachState.Off && view.Service.Length > 0);
+        if (ask != null)
+        {
+            ask.Text = L.T("怎么回答？");
+            ask.Visibility = view.Enabled ? ViewStates.Visible : ViewStates.Gone;
+            ask.Enabled = view.CanAsk;
+        }
         off.Text = L.T("关闭");
         off.Visibility = view.Enabled ? ViewStates.Visible : ViewStates.Gone;
         var status = FocusStatus(view);
@@ -57,10 +71,10 @@ public sealed partial class LiveFragment
         }
         if (brief != null)
         {
+            Add(brief.FromMe ? L.T("下一步建议") : L.T("建议这样说"), brief.Reply);
+            Add(L.T("可以追问"), brief.Question);
             Add(L.T("待确认"), brief.Need);
             Add(L.T("风险"), brief.Risk);
-            Add(brief.FromMe ? L.T("下一步建议") : L.T("建议这样说"), brief.Reply);
-            Add(L.T("建议追问"), brief.Question);
             Add(L.T("会议原话"), brief.Quote);
         }
         pane.FindViewById<TextView>(Resource.Id.liveFocusDetails)!.Text = string.Join("\n\n", details);

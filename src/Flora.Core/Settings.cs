@@ -70,6 +70,8 @@ public sealed class AppSettings
     public bool AutoCoachRoom { get; set; }
     /// Notes updated every ~45 s while the meeting runs; off, written once when it ends (issue #3: tokens).
     public bool LiveNotes { get; set; } = true;
+    /// Live focus / AI coach ("实时重点") starts automatically on meetings when an AI service is configured.
+    public bool LiveFocus { get; set; } = true;
     // Device preferences, never authorization to start a coach or send speech.
     private int focusSeconds = 10, notesSeconds = 45;
     public int FocusIntervalSeconds
@@ -83,12 +85,15 @@ public sealed class AppSettings
         set => notesSeconds = MeetingUpdates.NotesIntervals.Contains(value) ? value : 45;
     }
 
-    public bool TrySaveLiveUpdates(bool live, int focus, int notes)
+    public bool TrySaveLiveUpdates(bool live, int focus, int notes) =>
+        TrySaveLiveUpdates(live, focus, notes, LiveFocus);
+
+    public bool TrySaveLiveUpdates(bool live, int focus, int notes, bool liveFocus)
     {
-        var previous = (LiveNotes, FocusIntervalSeconds, NotesIntervalSeconds);
-        (LiveNotes, FocusIntervalSeconds, NotesIntervalSeconds) = (live, focus, notes);
+        var previous = (LiveNotes, LiveFocus, FocusIntervalSeconds, NotesIntervalSeconds);
+        (LiveNotes, LiveFocus, FocusIntervalSeconds, NotesIntervalSeconds) = (live, liveFocus, focus, notes);
         if (TrySave()) return true;
-        (LiveNotes, FocusIntervalSeconds, NotesIntervalSeconds) = previous;
+        (LiveNotes, LiveFocus, FocusIntervalSeconds, NotesIntervalSeconds) = previous;
         return false;
     }
     /// Correct recognized text against the glossary (its misheard spellings and sound-alikes). On by default.

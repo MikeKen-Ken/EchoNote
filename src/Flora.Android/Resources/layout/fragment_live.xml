@@ -1148,62 +1148,19 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-      <ScrollView
-          android:id="@+id/liveFocusPane"
-          android:layout_width="match_parent"
-          android:layout_height="match_parent"
-          android:visibility="gone">
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="18dp"
-            android:paddingBottom="24dp">
+      <ScrollView android:id="@+id/liveFocusPane" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="18dp" android:paddingBottom="24dp">
 
-          <TextView
-              android:id="@+id/liveFocusStatus"
-              android:layout_width="match_parent"
-              android:layout_height="wrap_content"
-              android:paddingVertical="8dp"
-              android:textColor="@color/flora_night_muted"
-              android:textSize="13sp" />
+          <TextView android:id="@+id/liveFocusStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="8dp" android:textColor="@color/flora_night_muted" android:textSize="13sp" />
 
-          <LinearLayout
-              android:layout_width="match_parent"
-              android:layout_height="wrap_content"
-              android:gravity="center_vertical"
-              android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/liveFocusAction"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="wrap_content" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/liveFocusOff"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@color/flora_night_muted" />
+          <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <com.google.android.material.button.MaterialButton android:id="@+id/liveFocusAction" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/liveFocusAsk" style="@style/Widget.Material3.Button.TonalButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/flora_primary" android:visibility="gone" app:backgroundTint="@color/flora_primary_soft" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/liveFocusOff" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/flora_night_muted" />
           </LinearLayout>
 
-          <TextView
-              android:id="@+id/liveFocusSummary"
-              android:layout_width="match_parent"
-              android:layout_height="wrap_content"
-              android:paddingVertical="12dp"
-              android:lineSpacingExtra="4dp"
-              android:textColor="@color/flora_night_text_strong"
-              android:textSize="17sp"
-              android:textStyle="bold" />
-          <TextView
-              android:id="@+id/liveFocusDetails"
-              android:layout_width="match_parent"
-              android:layout_height="wrap_content"
-              android:lineSpacingExtra="4dp"
-              android:textColor="@color/flora_night_text"
-              android:textSize="15sp" />
+          <TextView android:id="@+id/liveFocusSummary" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="12dp" android:lineSpacingExtra="4dp" android:textColor="@color/flora_night_text_strong" android:textSize="17sp" android:textStyle="bold" />
+          <TextView android:id="@+id/liveFocusDetails" android:layout_width="match_parent" android:layout_height="wrap_content" android:lineSpacingExtra="4dp" android:textColor="@color/flora_night_text" android:textSize="15sp" />
         </LinearLayout>
       </ScrollView>
 

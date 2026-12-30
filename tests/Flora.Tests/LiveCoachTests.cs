@@ -892,4 +892,22 @@ public sealed class LiveCoachTests
         Assert.InRange(longText.Lines.Sum(x => x.Text.Length), 1, 3200);
         Assert.Equal(16, Tail(Enumerable.Range(1, 30).Select(i => Other(i, "内容")).ToArray()).Lines.Length);
     }
+
+    [Fact]
+    public void PromptPrioritizesFocusSpokenReplyAndProactiveQuestion()
+    {
+        var tail = Tail(Other(1, "这个需求能不能这周五上线？"));
+        var rolling = tail.Prompt("Simplified Chinese", manual: false, delta: tail.All, previousFocus: "先前讨论过核心功能");
+        Assert.Contains("提炼本场实时重点（focus）", rolling);
+        Assert.Contains("回答/发言话术（reply）", rolling);
+        Assert.Contains("高价值提问（question）", rolling);
+        Assert.Contains("question 非常重要", rolling);
+        Assert.Contains("可直接开口说的建议回答/话术", rolling);
+        Assert.Contains("可直接开口问的关键提问", rolling);
+        Assert.DoesNotContain("need、risk、question 可用空字符串", rolling);
+
+        var local = tail.Prompt("Simplified Chinese", manual: false, summarizeLocal: true, delta: tail.All);
+        Assert.Contains("下一步接话/收口话术", local);
+        Assert.DoesNotContain("不能选 me", local);
+    }
 }

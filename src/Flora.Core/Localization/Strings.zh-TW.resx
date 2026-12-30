@@ -8091,4 +8091,10 @@
   <data name="这句在录音结束之后，没有对应录音" xml:space="preserve">
     <value>這句在錄音結束之後，沒有對應錄音</value>
   </data>
+  <data name="开会时默认开启实时重点" xml:space="preserve">
+    <value>開會時預設開啟即時重點</value>
+  </data>
+  <data name="打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。" xml:space="preserve">
+    <value>開啟時，開始會議後自動開啟即時重點、建議回答與追問提示。關閉可在會前或會議中按需手動開啟。</value>
+  </data>
 </root>

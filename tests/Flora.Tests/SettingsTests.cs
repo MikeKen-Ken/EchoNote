@@ -69,4 +69,16 @@ public class SettingsTests
         Assert.Equal(ThemeMode.System, AppSettings.ParseTheme("system"));
         Assert.Equal(ThemeMode.System, AppSettings.ParseTheme(null));
     }
+
+    [Fact]
+    public void LiveFocusDefaultsToOnAndSurvivesRestart()
+    {
+        var defaults = JsonSerializer.Deserialize<AppSettings>("{}", Json.Options)!;
+        Assert.True(defaults.LiveFocus);
+
+        var off = new AppSettings { LiveFocus = false };
+        var json = JsonSerializer.Serialize(off, Json.Options);
+        var back = JsonSerializer.Deserialize<AppSettings>(json, Json.Options)!;
+        Assert.False(back.LiveFocus);
+    }
 }

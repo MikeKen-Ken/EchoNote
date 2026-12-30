@@ -21,6 +21,13 @@ public sealed class LiveUpdateSettingsTests
         Assert.Equal(30, initial.FocusInterval(defaults));
         Assert.Equal(60, initial.NotesInterval(defaults));
         Assert.Null(initial.ApprovedTarget);
+        Assert.True(initial.LiveFocus(defaults));
+        Assert.False(draft.WithFocus("A", 0).LiveFocus(defaults));
+        Assert.False(draft.WithFocus("A", 0).ForTarget("B").LiveFocus(defaults));
+        defaults.LiveFocus = false;
+        Assert.False(initial.LiveFocus(defaults));
+        Assert.True(draft.LiveFocus(defaults));
+        defaults.LiveFocus = true;
         defaults.LiveNotes = true;
         Assert.False(draft.WithNotes(0).LiveNotes(defaults));
         Assert.True(initial.LiveNotes(defaults));

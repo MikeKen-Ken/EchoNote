@@ -77,7 +77,7 @@ public class AndroidSettingsTests
         {
             ["recognition"] = ["ModelsTitle", "MirrorTitle", "GlossaryTitle"],
             ["subtitles"] = ["TargetLangTitle", "TranslatorTitle", "FloatingSubTitle", "FloatingOpacityTitle", "ScreenPrivacyTitle"],
-            ["meeting"] = ["LiveNotesTitle", "NotesInterval", "FocusInterval", "NotesLangTitle", "TemplatesTitle", "KeepAudioTitle", "SilenceEndTitle", "SilenceMinutesTitle"],
+            ["meeting"] = ["LiveNotesTitle", "NotesInterval", "LiveFocusTitle", "FocusInterval", "NotesLangTitle", "TemplatesTitle", "KeepAudioTitle", "SilenceEndTitle", "SilenceMinutesTitle"],
             ["speakers"] = ["SpeakerVoicesTitle", "RedoSpeakersTitle", "SpeakerDisplayTitle", "SpeakerKeywordsTitle", "VoiceLibraryTitle"],
             ["integration"] = ["AiTitle", "SyncTitle"],
             ["general"] = ["UiLangTitle", "ThemeTitle", "BatteryTitle", "UpdateTitle", "ExportLogTitle", "GitHubTitle"],

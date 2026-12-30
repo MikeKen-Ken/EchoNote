@@ -20,13 +20,14 @@ public sealed partial class LiveFragment
             L.T("以下两项仅对本场生效。更新越频繁，AI 用量越多。");
         root.FindViewById<TextView>(Resource.Id.readyFocusLabel)!.Text = L.T("实时重点");
         root.FindViewById<TextView>(Resource.Id.readyLiveNotesLabel)!.Text = L.T("自动纪要");
+        var focusOn = draft.LiveFocus(settings);
         void Value(int id, string label)
         {
             var text = root.FindViewById<TextView>(id)!;
-            text.Text = setup && (id == Resource.Id.readyFocusValue || draft.AutomaticNotes(settings))
-                ? L.T("去配置") : label;
+            var needsAi = id == Resource.Id.readyFocusValue ? focusOn : draft.AutomaticNotes(settings);
+            text.Text = setup && needsAi ? L.T("去配置") : label;
         }
-        Value(Resource.Id.readyFocusValue, draft.ApprovedTarget == null
+        Value(Resource.Id.readyFocusValue, !focusOn
             ? L.T("关闭") : L.F("{0} 秒", draft.FocusInterval(settings)));
         Value(Resource.Id.readyLiveNotesValue, draft.LiveNotes(settings)
             ? L.F("{0} 秒", draft.NotesInterval(settings)) : draft.AutomaticNotes(settings) ? L.T("仅会后") : L.T("关闭"));
@@ -48,8 +49,12 @@ public sealed partial class LiveFragment
         var draft = Model.Preparation;
         var settings = Model.Settings;
         var options = focus ? MeetingUpdates.FocusIntervals : MeetingUpdates.NotesIntervals;
-        int current = focus ? draft.FocusSeconds ?? 0 : draft.NotesSeconds ?? (settings.LiveNotes ? settings.NotesIntervalSeconds : 0);
-        int preferred = focus ? settings.FocusIntervalSeconds : settings.LiveNotes ? settings.NotesIntervalSeconds : 0;
+        int current = focus
+            ? (draft.FocusSeconds ?? (settings.LiveFocus ? settings.FocusIntervalSeconds : 0))
+            : (draft.NotesSeconds ?? (settings.LiveNotes ? settings.NotesIntervalSeconds : 0));
+        int preferred = focus
+            ? (settings.LiveFocus ? settings.FocusIntervalSeconds : 0)
+            : (settings.LiveNotes ? settings.NotesIntervalSeconds : 0);
         var values = focus ? options.Prepend(0).ToArray() : [0, MeetingUpdates.AfterMeeting, .. options];
         var labels = values.Select(n =>
         {
@@ -73,9 +78,7 @@ public sealed partial class LiveFragment
                 (sender as AndroidX.AppCompat.App.AlertDialog)?.Dismiss();
                 if (!isStarted || !IsAdded || args.Which < 0 || args.Which >= values.Length) return;
                 var seconds = values[args.Which];
-                if (focus && seconds > 0 && draft.ApprovedTarget != target)
-                    ConfirmFocus($"{uri.Host} · {provider.Model}", () => Apply(seconds));
-                else Apply(seconds);
+                Apply(seconds);
             })!
             .SetNegativeButton(L.T("取消"), (_, _) => { })!
             .Show();

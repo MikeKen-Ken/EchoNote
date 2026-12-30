@@ -8091,4 +8091,10 @@
   <data name="这句在录音结束之后，没有对应录音" xml:space="preserve">
     <value>이 발화는 녹음이 끝난 이후여서 해당하는 오디오가 없습니다</value>
   </data>
+  <data name="开会时默认开启实时重点" xml:space="preserve">
+    <value>회의 시작 시 실시간 요점 기본 켜기</value>
+  </data>
+  <data name="打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。" xml:space="preserve">
+    <value>켜면 회의를 시작할 때 실시간 요점, 추천 답변, 추가 질문 제안이 자동으로 켜집니다. 끄면 필요할 때 수동으로 켤 수 있습니다.</value>
+  </data>
 </root>

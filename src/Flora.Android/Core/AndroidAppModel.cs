@@ -470,10 +470,10 @@ public sealed partial class AndroidAppModel : AppModelBase
             var startedId = meeting.SessionId;
             Ui(() =>
             {
-                var approved = ReferenceEquals(Preparation, request.Updates) ? request.Updates.ApprovedTarget : null;
+                var same = ReferenceEquals(Preparation, request.Updates);
                 Preparation = MeetingUpdates.Defaults;
                 RaiseStateChanged();
-                if (approved != null && startedId != null) EnableFocus(startedId, approved);
+                EnableFocusAfterStart(startedId, request.Updates, same);
             });
             return true;
         }

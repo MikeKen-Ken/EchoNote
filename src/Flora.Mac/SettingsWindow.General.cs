@@ -98,6 +98,17 @@ public sealed partial class SettingsWindow
 
     private void OnUpdates() => Dispatcher.UIThread.Post(RenderUpdates);
 
+    private Control BuildLiveMeetingSwitches(AppSettings s) => new StackPanel
+    {
+        Children =
+        {
+            Switch(L.T("开会时默认开启实时重点"), s.LiveFocus, on => { s.LiveFocus = on; Save(); }, 10),
+            Helper(L.T("打开时，开始会议后自动开启实时重点、建议回答与追问提示。关掉可在会前或会议中按需手动开启。")),
+            Switch(L.T("开会时实时整理纪要"), s.LiveNotes, on => { s.LiveNotes = on; Save(); }, 10),
+            Helper(L.T("打开时，开会期间大约每 45 秒请 AI 更新一次纪要。关掉可以省下大部分 token：会议结束后整理一次，也可以随时点「生成纪要」。")),
+        },
+    };
+
     private void RenderModelState()
     {
         if (modelState == null) return;
