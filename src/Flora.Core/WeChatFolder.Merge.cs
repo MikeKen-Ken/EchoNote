@@ -113,7 +113,7 @@ public sealed partial class WeChatFolder
         token.ThrowIfCancellationRequested();
         try
         {
-            var messages = WeChatSnapshot.ReadExport(slot.Path, slot.Length, slot.Modified, allowParallelFileParse, token);
+            var messages = WeChatSnapshot.ReadExport(slot.Path, slot.Length, slot.Modified, allowParallelFileParse, token, slot.Scope);
             slot.Entry = new Entry(slot.Length, slot.Modified, messages);
             var convName = messages.ChatName.Length != 0 ? messages.ChatName : Path.GetFileName(slot.Scope);
             slot.ConvId = ConversationShelf.Chat(slot.Scope, messages.ChatId, convName);
@@ -199,6 +199,7 @@ public sealed partial class WeChatFolder
         Dictionary<(string Scope, string ChatKey, string Key), int>? multiUnique = null;
         string? firstScope = null, firstChatKey = null;
         var result = new List<WeChatMessage>(estimated);
+        var sliceEnds = fileList.Count > 1 ? new int[fileList.Count] : null;
         for (var f = 0; f < fileList.Count; f++)
         {
             var (_, scope, entry) = fileList[f];
@@ -212,7 +213,8 @@ public sealed partial class WeChatFolder
                 if ((r & 255) == 0) token.ThrowIfCancellationRequested();
                 var row = rows[r];
                 var name = row.Chat.Length != 0 ? row.Chat : (fallbackName ??= Path.GetFileName(scope));
-                var message = row.Chat == name && row.ConversationId == convId ? row : row with { Chat = name, ConversationId = convId };
+                var message = (ReferenceEquals(row.Chat, name) || row.Chat == name) && (ReferenceEquals(row.ConversationId, convId) || row.ConversationId == convId)
+                    ? row : row with { Chat = name, ConversationId = convId };
                 if (row.Key != null)
                 {
                     if (!string.Equals(row.ChatId, lastChatId, StringComparison.Ordinal)
@@ -264,26 +266,15 @@ public sealed partial class WeChatFolder
                 }
                 result.Add(message);
             }
+            if (sliceEnds != null) sliceEnds[f] = result.Count;
         }
 
         var count = result.Count;
         DateTime? first = null, last = null;
         int undated = 0;
-        bool weaklyDesc = true, weaklyAsc = true, strictlyAsc = true;
-        string? prevTime = null;
-
         for (var i = 0; i < count; i++)
         {
-            var msg = result[i];
-            if (i > 0)
-            {
-                var cmp = string.CompareOrdinal(prevTime, msg.Time);
-                if (cmp < 0) weaklyDesc = false;
-                if (cmp > 0) { weaklyAsc = false; strictlyAsc = false; }
-                else if (cmp == 0) strictlyAsc = false;
-            }
-            prevTime = msg.Time;
-            var when = WeChatCoverage.Parse(msg.Time);
+            var when = WeChatCoverage.Parse(result[i].Time);
             if (when is { } dt)
             {
                 if (first == null || first > dt) first = dt;
@@ -292,46 +283,68 @@ public sealed partial class WeChatFolder
             else undated++;
         }
 
-        var desc = BuildBucketDesc(result, count, weaklyDesc, weaklyAsc, strictlyAsc);
+        var desc = BuildBucketDesc(result, count, sliceEnds);
         return new ConversationBucket(convId, desc, first, last, undated, sourceMap);
     }
 
-    private static WeChatMessage[] BuildBucketDesc(
-        List<WeChatMessage> result,
-        int count,
-        bool weaklyDesc,
-        bool weaklyAsc,
-        bool strictlyAsc)
+    private static bool TryNormalizeSliceDesc(List<WeChatMessage> result, int start, int length, WeChatMessage[] dst, int dstOffset)
+    {
+        if (length == 0) return true;
+        bool weaklyDesc = true, weaklyAsc = true, strictlyAsc = true;
+        var prev = result[start].Time;
+        for (var i = start + 1; i < start + length; i++)
+        {
+            var cur = result[i].Time;
+            var cmp = string.CompareOrdinal(prev, cur);
+            if (cmp < 0) weaklyDesc = false;
+            if (cmp > 0) { weaklyAsc = false; strictlyAsc = false; }
+            else if (cmp == 0) strictlyAsc = false;
+            if (!weaklyDesc && !weaklyAsc) return false;
+            prev = cur;
+        }
+        if (weaklyDesc)
+        {
+            result.CopyTo(start, dst, dstOffset, length);
+            return true;
+        }
+        for (var i = 0; i < length; i++)
+            dst[dstOffset + i] = result[start + length - 1 - i];
+        if (!strictlyAsc)
+        {
+            var end = dstOffset + length;
+            var runStart = dstOffset;
+            while (runStart < end)
+            {
+                var runEnd = runStart + 1;
+                var runTime = dst[runStart].Time;
+                while (runEnd < end && string.Equals(dst[runEnd].Time, runTime, StringComparison.Ordinal))
+                    runEnd++;
+                if (runEnd - runStart > 1)
+                    Array.Reverse(dst, runStart, runEnd - runStart);
+                runStart = runEnd;
+            }
+        }
+        return true;
+    }
+
+    private static WeChatMessage[] BuildBucketDesc(List<WeChatMessage> result, int count, int[]? sliceEnds)
     {
         if (count == 0) return [];
         var desc = new WeChatMessage[count];
-        if (weaklyDesc)
-        {
-            result.CopyTo(desc);
+        if (TryNormalizeSliceDesc(result, 0, count, desc, 0))
             return desc;
-        }
-        if (strictlyAsc)
+        if (sliceEnds is { Length: 2 } && sliceEnds[0] > 0 && sliceEnds[0] < count)
         {
-            for (var i = 0; i < count; i++)
-                desc[i] = result[count - 1 - i];
-            return desc;
-        }
-        if (weaklyAsc)
-        {
-            for (var i = 0; i < count; i++)
-                desc[i] = result[count - 1 - i];
-            var runStart = 0;
-            while (runStart < count)
+            var len0 = sliceEnds[0];
+            var len1 = count - len0;
+            if (TryNormalizeSliceDesc(result, 0, len0, desc, 0) && TryNormalizeSliceDesc(result, len0, len1, desc, len0))
             {
-                var runEnd = runStart + 1;
-                var runTime = desc[runStart].Time;
-                while (runEnd < count && string.Equals(desc[runEnd].Time, runTime, StringComparison.Ordinal))
-                    runEnd++;
-                if (runEnd - runStart > 1)
-                    Array.Reverse(desc, runStart, runEnd - runStart);
-                runStart = runEnd;
+                if (string.CompareOrdinal(desc[len0 - 1].Time, desc[len0].Time) >= 0)
+                    return desc;
+                var merged = new WeChatMessage[count];
+                MergeTwoDesc(desc, 0, len0, desc, len0, len1, merged, 0);
+                return merged;
             }
-            return desc;
         }
         var indexed = new (WeChatMessage Msg, int Order)[count];
         for (var i = 0; i < count; i++)
@@ -557,11 +570,11 @@ public static partial class WeChatSnapshot
 
     private static bool TryParseMessagesArrayParallel(
         byte[] buffer, int arrayBodyStart, int jsonEnd, string parent, string chat, string chatId,
-        string conversation, bool sawChatName, bool isFullExport, out List<WeChatMessage> rows,
-        out HashSet<string>? anchors, out List<(string Author, string Key)>? deferredAnchors,
+        string conversation, bool isFullExport, out List<WeChatMessage> rows,
+        out List<(string Author, string Key)>? anchorCandidates,
         out int arrayEndAbsolute, CancellationToken token)
     {
-        rows = null!; anchors = null; deferredAnchors = null; arrayEndAbsolute = 0;
+        rows = null!; anchorCandidates = null; arrayEndAbsolute = 0;
         var arraySpan = buffer.AsSpan(arrayBodyStart, jsonEnd - arrayBodyStart);
         var chunks = new List<(int Start, int End)>(4);
         if (!FindMessageArrayChunks(arraySpan, 4, chunks, out var relativeArrayEnd) || chunks.Count <= 1)
@@ -570,11 +583,9 @@ public static partial class WeChatSnapshot
         arrayEndAbsolute = arrayBodyStart + relativeArrayEnd;
         var tail = buffer.AsSpan(arrayEndAbsolute, jsonEnd - arrayEndAbsolute);
         if (tail.IndexOf("\"messages\""u8) >= 0) return false;
-        var finalChatName = sawChatName && tail.IndexOf("\"chat_name\""u8) < 0;
 
         var chunkRows = new List<WeChatMessage>[chunks.Count];
-        var chunkAnchors = isFullExport ? new HashSet<string>?[chunks.Count] : null;
-        var chunkDeferred = isFullExport ? new List<(string Author, string Key)>?[chunks.Count] : null;
+        var chunkCandidates = isFullExport ? new List<(string Author, string Key)>?[chunks.Count] : null;
         var chunkMsgCounts = new int[chunks.Count];
 
         try
@@ -592,14 +603,12 @@ public static partial class WeChatSnapshot
                     var r = new Utf8JsonReader(buf.AsSpan(0, chunkLen + 2));
                     if (!r.Read() || r.TokenType != JsonTokenType.StartArray) throw new JsonException();
                     var localRows = new List<WeChatMessage>(Math.Clamp(chunkLen / 180, 32, MaxRows));
-                    var localAnchors = isFullExport && finalChatName ? new HashSet<string>(StringComparer.Ordinal) : null;
-                    var localBuf = isFullExport && finalChatName ? new ArrayBufferWriter<byte>(256) : null;
-                    List<(string Author, string Key)>? localDef = null;
-                    ParseMessagesArray(ref r, parent, chat, chatId, conversation, finalChatName, isFullExport,
-                        localRows, localAnchors, localBuf, ref localDef, out var count, token);
+                    var localCandidates = isFullExport ? new List<(string Author, string Key)>() : null;
+                    ParseMessagesArray(ref r, parent, chat, chatId, conversation, isFullExport,
+                        localRows, localCandidates, out var count, token);
                     chunkRows[i] = localRows;
                     chunkMsgCounts[i] = count;
-                    if (isFullExport) { chunkAnchors![i] = localAnchors; chunkDeferred![i] = localDef; }
+                    if (isFullExport) chunkCandidates![i] = localCandidates;
                 }
                 finally { ArrayPool<byte>.Shared.Return(buf); }
             });
@@ -625,12 +634,9 @@ public static partial class WeChatSnapshot
         for (var i = 0; i < chunks.Count; i++) rows.AddRange(chunkRows[i]);
         if (isFullExport)
         {
-            anchors = new HashSet<string>(StringComparer.Ordinal);
+            anchorCandidates = [];
             for (var i = 0; i < chunks.Count; i++)
-            {
-                if (chunkAnchors![i] is { Count: > 0 } ca) anchors.UnionWith(ca);
-                if (chunkDeferred![i] is { Count: > 0 } cd) (deferredAnchors ??= []).AddRange(cd);
-            }
+                if (chunkCandidates![i] is { Count: > 0 } cc) anchorCandidates.AddRange(cc);
         }
         return true;
     }
@@ -682,7 +688,7 @@ public static partial class WeChatSnapshot
 
     private static void ParseRootTail(
         ReadOnlySpan<byte> tail, ref string chat, ref string chatId,
-        ref string anchor, ref DateTime? updated, ref bool sawChatName)
+        ref string anchor, ref DateTime? updated)
     {
         int p = 0;
         while (p < tail.Length && tail[p] <= 0x20) p++;
@@ -713,8 +719,7 @@ public static partial class WeChatSnapshot
                 if (r.ValueTextEquals("chat_name"u8))
                 {
                     if (!r.Read()) throw new JsonException();
-                    if (r.TokenType == JsonTokenType.String) { chat = ReadTrimmedString(ref r); sawChatName = true; }
-                    else { chat = ""; r.Skip(); }
+                    chat = r.TokenType == JsonTokenType.String ? ReadTrimmedString(ref r) : SkipReturnEmpty(ref r);
                 }
                 else if (r.ValueTextEquals("chat_id"u8))
                 {

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text;
 using System.Security.Cryptography;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Flora;
 
@@ -29,9 +30,32 @@ public sealed record WeChatMessage(string Time, string Sender, string Text)
 public sealed record WeChatExport(IReadOnlyList<WeChatMessage> Rows, DateTime ModifiedUtc, DateTime? Watermark)
 {
     internal string Anchor { get; init; } = "";
-    internal HashSet<string>? SelfAnchors { get; init; }
+    internal List<(string Author, string Key)>? SelfAnchorCandidates { get; init; }
     internal string ChatName { get; init; } = "";
     internal string ChatId { get; init; } = "";
+    private HashSet<string>? selfAnchorsCache;
+    private int selfAnchorQueries;
+
+    internal bool HasSelfAnchors => SelfAnchorCandidates != null;
+
+    internal bool HasSelfAnchor(string anchor)
+    {
+        if (SelfAnchorCandidates == null || string.IsNullOrEmpty(anchor)) return false;
+        var cached = Volatile.Read(ref selfAnchorsCache);
+        if (cached != null) return cached.Contains(anchor);
+        var candidates = SelfAnchorCandidates;
+        if (candidates.Count == 0) return false;
+        if (Interlocked.Increment(ref selfAnchorQueries) > 1)
+        {
+            var built = new HashSet<string>(candidates.Count, StringComparer.Ordinal);
+            var buf = new ArrayBufferWriter<byte>(256);
+            for (var i = 0; i < candidates.Count; i++)
+                built.Add(WeChatSnapshot.ComputeAnchorHash(buf, candidates[i].Author, ChatName, candidates[i].Key));
+            Volatile.Write(ref selfAnchorsCache, built);
+            return built.Contains(anchor);
+        }
+        return WeChatSnapshot.MatchesAnySelfAnchor(candidates, ChatName, anchor);
+    }
 }
 
 public sealed record WeChatCoverage(DateTime? ModifiedUtc, DateTime? Watermark,
@@ -49,7 +73,7 @@ public sealed record WeChatCoverage(DateTime? ModifiedUtc, DateTime? Watermark,
             if (TryParse4(text, 0, out var year)
                 && TryParse2(text, 5, out var month)
                 && TryParse2(text, 8, out var day)
-                && year >= 1 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month))
+                && year >= 1 && month is >= 1 and <= 12 && day >= 1 && day <= DaysInMonthFast(year, month))
             {
                 if (len == 10)
                     return new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Unspecified);
@@ -68,6 +92,14 @@ public sealed record WeChatCoverage(DateTime? ModifiedUtc, DateTime? Watermark,
         }
         return DateTime.TryParseExact(text, DateFormats,
             CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int DaysInMonthFast(int year, int month)
+    {
+        if (month == 2) return (year & 3) == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28;
+        ReadOnlySpan<byte> days = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        return days[month];
     }
 
     private static bool TryParse2(string s, int offset, out int value)
@@ -135,12 +167,12 @@ public static partial class WeChatSnapshot
         ReadExport(path, token).Rows;
 
     public static WeChatExport ReadExport(string path, CancellationToken token = default) =>
-        ReadExportCore(path, expectedLength: null, expectedModifiedUtc: null, allowParallel: false, token);
+        ReadExportCore(path, expectedLength: null, expectedModifiedUtc: null, scopeOverride: null, allowParallel: false, token);
 
-    internal static WeChatExport ReadExport(string path, long expectedLength, DateTime expectedModifiedUtc, bool allowParallel = false, CancellationToken token = default) =>
-        ReadExportCore(path, expectedLength, expectedModifiedUtc, allowParallel, token);
+    internal static WeChatExport ReadExport(string path, long expectedLength, DateTime expectedModifiedUtc, bool allowParallel = false, CancellationToken token = default, string? scopeOverride = null) =>
+        ReadExportCore(path, expectedLength, expectedModifiedUtc, scopeOverride, allowParallel, token);
 
-    private static WeChatExport ReadExportCore(string path, long? expectedLength, DateTime? expectedModifiedUtc, bool allowParallel, CancellationToken token)
+    private static WeChatExport ReadExportCore(string path, long? expectedLength, DateTime? expectedModifiedUtc, string? scopeOverride, bool allowParallel, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read,
@@ -160,7 +192,7 @@ public static partial class WeChatSnapshot
             if (file.Length != length || File.GetLastWriteTimeUtc(path) != stamp) throw new IOException();
             token.ThrowIfCancellationRequested();
             int offset = bytes.AsSpan(0, length).StartsWith("\uFEFF"u8) ? 3 : 0;
-            return ParseExportUtf8(bytes, offset, length - offset, path, stamp, allowParallel, token);
+            return ParseExportUtf8(bytes, offset, length - offset, path, scopeOverride, stamp, allowParallel, token);
         }
         finally
         {
@@ -168,21 +200,21 @@ public static partial class WeChatSnapshot
         }
     }
 
-    private static WeChatExport ParseExportUtf8(byte[] buffer, int jsonOffset, int jsonLength, string path, DateTime stamp, bool allowParallel, CancellationToken token)
+    private static WeChatExport ParseExportUtf8(byte[] buffer, int jsonOffset, int jsonLength, string path, string? scopeOverride, DateTime stamp, bool allowParallel, CancellationToken token)
     {
         var reader = new Utf8JsonReader(buffer.AsSpan(jsonOffset, jsonLength));
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             throw new JsonException();
 
         var parent = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        var folderName = Path.GetFileName(parent);
+        var scope = scopeOverride ?? parent;
+        var folderName = Path.GetFileName(scope);
         var isFullExport = Path.GetFileName(path).Equals("chat_full_parsed.json", StringComparison.OrdinalIgnoreCase);
 
         string chat = "";
         string chatId = "";
         string anchor = "";
         DateTime? updated = null;
-        bool sawChatName = false;
         bool sawMessages = false;
         bool rootClosed = false;
         string? chatAtMessages = null;
@@ -190,9 +222,7 @@ public static partial class WeChatSnapshot
         string? conversationAtMessages = null;
 
         List<WeChatMessage>? rows = null;
-        HashSet<string>? anchors = isFullExport ? new HashSet<string>(StringComparer.Ordinal) : null;
-        ArrayBufferWriter<byte>? anchorBuffer = isFullExport ? new ArrayBufferWriter<byte>(256) : null;
-        List<(string Author, string Key)>? deferredAnchors = null;
+        List<(string Author, string Key)>? anchorCandidates = isFullExport ? [] : null;
         var initialCapacity = Math.Clamp(jsonLength / 180, 64, MaxRows);
 
         while (reader.Read())
@@ -209,32 +239,30 @@ public static partial class WeChatSnapshot
                 var validCurChatId = ValidChatId(chatId) ? chatId : "";
                 chatAtMessages = chat;
                 chatIdAtMessages = validCurChatId;
-                conversationAtMessages = ConversationShelf.Chat(parent, validCurChatId, chat.Length > 0 ? chat : folderName);
+                conversationAtMessages = ConversationShelf.Chat(scope, validCurChatId, chat.Length > 0 ? chat : folderName);
 
                 if (canParallel && TryParseMessagesArrayParallel(
                     buffer, jsonOffset + (int)reader.BytesConsumed, jsonOffset + jsonLength,
-                    parent, chat, validCurChatId, conversationAtMessages, sawChatName, isFullExport,
-                    out rows, out var pAnchors, out deferredAnchors, out var arrayEndAbs, token))
+                    parent, chat, validCurChatId, conversationAtMessages, isFullExport,
+                    out rows, out var pCandidates, out var arrayEndAbs, token))
                 {
-                    if (pAnchors != null) anchors = pAnchors;
+                    if (pCandidates != null) anchorCandidates = pCandidates;
                     ParseRootTail(buffer.AsSpan(arrayEndAbs, jsonOffset + jsonLength - arrayEndAbs),
-                        ref chat, ref chatId, ref anchor, ref updated, ref sawChatName);
+                        ref chat, ref chatId, ref anchor, ref updated);
                     rootClosed = true;
                     break;
                 }
 
                 rows = new List<WeChatMessage>(initialCapacity);
-                anchors?.Clear();
-                deferredAnchors?.Clear();
+                anchorCandidates?.Clear();
                 ParseMessagesArray(
                     ref reader, parent, chat, validCurChatId, conversationAtMessages,
-                    sawChatName, isFullExport, rows, anchors, anchorBuffer, ref deferredAnchors, out _, token);
+                    isFullExport, rows, anchorCandidates, out _, token);
             }
             else if (reader.ValueTextEquals("chat_name"u8))
             {
                 if (!reader.Read()) throw new JsonException();
-                if (reader.TokenType == JsonTokenType.String) { chat = ReadTrimmedString(ref reader); sawChatName = true; }
-                else { chat = ""; reader.Skip(); }
+                chat = reader.TokenType == JsonTokenType.String ? ReadTrimmedString(ref reader) : SkipReturnEmpty(ref reader);
             }
             else if (reader.ValueTextEquals("chat_id"u8))
             {
@@ -261,7 +289,7 @@ public static partial class WeChatSnapshot
         if (!ValidChatId(chatId)) chatId = "";
         var conversation = (chat == chatAtMessages && chatId == chatIdAtMessages && conversationAtMessages != null)
             ? conversationAtMessages
-            : ConversationShelf.Chat(parent, chatId, chat.Length > 0 ? chat : folderName);
+            : ConversationShelf.Chat(scope, chatId, chat.Length > 0 ? chat : folderName);
 
         if (!string.Equals(conversation, conversationAtMessages, StringComparison.Ordinal)
             || !string.Equals(chat, chatAtMessages, StringComparison.Ordinal)
@@ -271,16 +299,7 @@ public static partial class WeChatSnapshot
                 rows[i] = rows[i] with { Chat = chat, ChatId = chatId, ConversationId = conversation };
         }
 
-        if (deferredAnchors != null && anchors != null)
-        {
-            for (var i = 0; i < deferredAnchors.Count; i++)
-            {
-                var (author, key) = deferredAnchors[i];
-                anchors.Add(ComputeAnchorHash(anchorBuffer!, author, chat, key));
-            }
-        }
-
-        return new(rows, stamp, updated) { Anchor = anchor, SelfAnchors = anchors, ChatName = chat, ChatId = chatId };
+        return new(rows, stamp, updated) { Anchor = anchor, SelfAnchorCandidates = anchorCandidates, ChatName = chat, ChatId = chatId };
     }
 
     private static DateTime? ParseWatermark(ref Utf8JsonReader reader)
@@ -313,12 +332,9 @@ public static partial class WeChatSnapshot
         string chat,
         string chatId,
         string conversation,
-        bool sawChatName,
         bool isFullExport,
         List<WeChatMessage> rows,
-        HashSet<string>? anchors,
-        ArrayBufferWriter<byte>? anchorBuffer,
-        ref List<(string Author, string Key)>? deferredAnchors,
+        List<(string Author, string Key)>? anchorCandidates,
         out int msgCount,
         CancellationToken token)
     {
@@ -393,10 +409,7 @@ public static partial class WeChatSnapshot
                 key = $"l:{sortSeq}:{localId}:{(sourceDb.Length != 0 ? sourceDb : dbRel)}";
 
             if (isFullExport && isSelf && senderUsername.Length > 0 && key != null)
-            {
-                if (sawChatName) anchors!.Add(ComputeAnchorHash(anchorBuffer!, senderUsername, chat, key));
-                else (deferredAnchors ??= []).Add((senderUsername, key));
-            }
+                anchorCandidates!.Add((senderUsername, key));
 
             var attachment = mediaAvailable ? WeChatMedia.Create(parent, mediaKind, mediaPath) : null;
             if (transcript.Length == 0) transcript = mediaTranscript;
@@ -566,7 +579,25 @@ public static partial class WeChatSnapshot
         {
             var span = reader.ValueSpan;
             if (span.Length == 0) return "";
-            if (reader.ValueIsEscaped && span.Length <= 1024 && TryUnescapeAsciiTrimmed(span, out var unescaped))
+            if (!reader.ValueIsEscaped)
+            {
+                int s0 = 0, s1 = span.Length;
+                while (s0 < s1 && span[s0] == (byte)' ') s0++;
+                while (s1 > s0 && span[s1 - 1] == (byte)' ') s1--;
+                if (s0 == s1) return "";
+                var trimmed = span.Slice(s0, s1 - s0);
+                if (Ascii.IsValid(trimmed))
+                {
+                    if (trimmed.Length <= 64)
+                    {
+                        Span<char> chars = stackalloc char[trimmed.Length];
+                        for (var i = 0; i < trimmed.Length; i++) chars[i] = (char)trimmed[i];
+                        return new string(chars);
+                    }
+                    return Encoding.ASCII.GetString(trimmed);
+                }
+            }
+            else if (span.Length <= 1024 && TryUnescapeAsciiTrimmed(span, out var unescaped))
                 return unescaped;
         }
         string s;
@@ -576,11 +607,24 @@ public static partial class WeChatSnapshot
         return (char.IsWhiteSpace(s[0]) || char.IsWhiteSpace(s[^1])) ? s.Trim() : s;
     }
 
+    private static ReadOnlySpan<sbyte> HexLut =>
+    [
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+         0, 1, 2, 3, 4, 5, 6, 7, 8, 9,-1,-1,-1,-1,-1,-1,
+        -1,10,11,12,13,14,15,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,10,11,12,13,14,15,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    ];
+
     private static bool TryUnescapeAsciiTrimmed(ReadOnlySpan<byte> span, out string result)
     {
-        Span<char> buf = stackalloc char[1024];
-        int i = 0, o = 0;
-        while (i < span.Length)
+        Span<char> buf = span.Length <= 256 ? stackalloc char[256] : stackalloc char[1024];
+        var hex = HexLut;
+        int i = 0, o = 0, len = span.Length;
+        while (i < len)
         {
             byte b = span[i++];
             if (b >= 0x80) { result = ""; return false; }
@@ -589,8 +633,21 @@ public static partial class WeChatSnapshot
                 buf[o++] = (char)b;
                 continue;
             }
-            if (i >= span.Length) { result = ""; return false; }
+            if (i >= len) { result = ""; return false; }
             byte esc = span[i++];
+            if (esc == (byte)'u')
+            {
+                if (i + 4 > len) { result = ""; return false; }
+                byte b0 = span[i], b1 = span[i + 1], b2 = span[i + 2], b3 = span[i + 3];
+                if (((b0 | b1 | b2 | b3) & 0x80) != 0) { result = ""; return false; }
+                int d0 = hex[b0], d1 = hex[b1], d2 = hex[b2], d3 = hex[b3];
+                if ((d0 | d1 | d2 | d3) < 0) { result = ""; return false; }
+                int code = (d0 << 12) | (d1 << 8) | (d2 << 4) | d3;
+                if (code is >= 0xD800 and <= 0xDFFF) { result = ""; return false; }
+                i += 4;
+                buf[o++] = (char)code;
+                continue;
+            }
             switch (esc)
             {
                 case (byte)'"': buf[o++] = '"'; break;
@@ -601,19 +658,7 @@ public static partial class WeChatSnapshot
                 case (byte)'n': buf[o++] = '\n'; break;
                 case (byte)'r': buf[o++] = '\r'; break;
                 case (byte)'t': buf[o++] = '\t'; break;
-                case (byte)'u':
-                    if (i + 4 > span.Length) { result = ""; return false; }
-                    if (!TryParseHex4(span.Slice(i, 4), out int code) || (code is >= 0xD800 and <= 0xDFFF))
-                    {
-                        result = "";
-                        return false;
-                    }
-                    i += 4;
-                    buf[o++] = (char)code;
-                    break;
-                default:
-                    result = "";
-                    return false;
+                default: result = ""; return false;
             }
         }
         var trimmed = buf[..o].Trim();
@@ -621,36 +666,20 @@ public static partial class WeChatSnapshot
         return true;
     }
 
-    private static bool TryParseHex4(ReadOnlySpan<byte> hex, out int code)
-    {
-        code = 0;
-        for (var i = 0; i < 4; i++)
-        {
-            byte c = hex[i];
-            int digit;
-            if (c is >= (byte)'0' and <= (byte)'9') digit = c - '0';
-            else if (c is >= (byte)'a' and <= (byte)'f') digit = c - 'a' + 10;
-            else if (c is >= (byte)'A' and <= (byte)'F') digit = c - 'A' + 10;
-            else return false;
-            code = (code << 4) | digit;
-        }
-        return true;
-    }
-
     private sealed class Utf8StringPool
     {
-        private const int Size = 64;
+        private const int Size = 128;
         private const int Mask = Size - 1;
         private readonly (int Hash, byte[] Bytes, int Length, string Value)[] slots = new (int, byte[], int, string)[Size];
 
         public string GetOrAddTrimmed(ref Utf8JsonReader reader)
         {
-            if (reader.ValueIsEscaped || reader.HasValueSequence)
+            if (reader.HasValueSequence)
                 return ReadTrimmedString(ref reader);
 
             var span = reader.ValueSpan;
             if (span.Length == 0) return "";
-            if (span.Length > 64 || span[0] <= 0x20 || span[^1] <= 0x20)
+            if (span.Length > 128)
                 return ReadTrimmedString(ref reader);
 
             var hash = ComputeFnv1a(span);
@@ -659,12 +688,7 @@ public static partial class WeChatSnapshot
                 && slot.Bytes.AsSpan(0, slot.Length).SequenceEqual(span))
                 return slot.Value;
 
-            string s;
-            try { s = reader.GetString() ?? ""; }
-            catch (InvalidOperationException e) { throw new JsonException("Invalid message encoding.", e); }
-            if (s.Length > 0 && (char.IsWhiteSpace(s[0]) || char.IsWhiteSpace(s[^1])))
-                return s.Trim();
-
+            var s = ReadTrimmedString(ref reader);
             var buf = slot.Bytes;
             if (buf == null || buf.Length < span.Length)
                 buf = new byte[Math.Max(span.Length, 32)];
@@ -685,7 +709,44 @@ public static partial class WeChatSnapshot
         }
     }
 
-    private static string ComputeAnchorHash(ArrayBufferWriter<byte> buf, string author, string chat, string key)
+    internal static bool MatchesAnySelfAnchor(List<(string Author, string Key)> candidates, string chat, string anchor)
+    {
+        if (anchor.Length != 64) return false;
+        for (var i = 0; i < anchor.Length; i++)
+        {
+            var c = anchor[i];
+            if (c is not ((>= '0' and <= '9') or (>= 'A' and <= 'F'))) return false;
+        }
+        Span<byte> target = stackalloc byte[SHA256.HashSizeInBytes];
+        Convert.FromHexString(anchor).CopyTo(target);
+
+        var buf = new ArrayBufferWriter<byte>(256);
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        static bool Check(int idx, List<(string Author, string Key)> list, string chatName, ArrayBufferWriter<byte> writer, Span<byte> dig, ReadOnlySpan<byte> expected)
+        {
+            var (author, key) = list[idx];
+            WriteAnchorPayload(writer, author, chatName, key);
+            SHA256.HashData(writer.WrittenSpan, dig);
+            return dig.SequenceEqual(expected);
+        }
+
+        int n = candidates.Count;
+        if (Check(0, candidates, chat, buf, digest, target)) return true;
+        if (n > 1 && Check(n - 1, candidates, chat, buf, digest, target)) return true;
+        for (var i = 1; i < n - 1; i++)
+            if (Check(i, candidates, chat, buf, digest, target)) return true;
+        return false;
+    }
+
+    internal static string ComputeAnchorHash(ArrayBufferWriter<byte> buf, string author, string chat, string key)
+    {
+        WriteAnchorPayload(buf, author, chat, key);
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(buf.WrittenSpan, digest);
+        return Convert.ToHexString(digest);
+    }
+
+    private static void WriteAnchorPayload(ArrayBufferWriter<byte> buf, string author, string chat, string key)
     {
         buf.Clear();
         WriteUtf8(buf, author);
@@ -695,9 +756,6 @@ public static partial class WeChatSnapshot
         buf.GetSpan(1)[0] = (byte)'\n';
         buf.Advance(1);
         WriteUtf8(buf, key);
-        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(buf.WrittenSpan, digest);
-        return Convert.ToHexString(digest);
     }
 
     private static void WriteUtf8(ArrayBufferWriter<byte> buf, string text)

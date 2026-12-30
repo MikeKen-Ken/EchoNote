@@ -409,8 +409,8 @@ public sealed partial class WeChatFolder
 
         // A new full export may have reused a previous account's or contact's directory.
         // Hide orphaned worker results even during a normal read-only refresh.
-        var bases = next.files.Where(p => p.Value.Export.SelfAnchors != null)
-            .ToDictionary(p => Path.GetDirectoryName(p.Key)!, p => p.Value.Export.SelfAnchors!, StringComparer.Ordinal);
+        var bases = next.files.Where(p => p.Value.Export.HasSelfAnchors)
+            .ToDictionary(p => Path.GetDirectoryName(p.Key)!, p => p.Value.Export, StringComparer.Ordinal);
         foreach (var (path, entry) in next.files.ToArray())
         {
             var dir = Path.GetDirectoryName(path)!;
@@ -425,12 +425,12 @@ public sealed partial class WeChatFolder
                     var baseExport = WeChatSnapshot.ReadExport(baseFile.FullName, token);
                     var current = new FileInfo(baseFile.FullName);
                     if (current.Length == baseFile.Length && current.LastWriteTimeUtc == baseFile.LastWriteTimeUtc
-                        && baseExport.SelfAnchors != null)
-                        bases[parent] = baseExport.SelfAnchors;
+                        && baseExport.HasSelfAnchors)
+                        bases[parent] = baseExport;
                 }
                 catch (Exception e) when (ReadError(e)) { }
             }
-            if (parent == null || !bases.TryGetValue(parent, out var anchors) || !anchors.Contains(entry.Export.Anchor))
+            if (parent == null || !bases.TryGetValue(parent, out var baseExp) || !baseExp.HasSelfAnchor(entry.Export.Anchor))
             {
                 next.files.Remove(path);
                 next.Skipped++;

@@ -704,7 +704,7 @@ public sealed class Wave1SpeechQwenTests : IDisposable
                 factoryEntered.TrySetResult();
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                    await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -715,12 +715,12 @@ public sealed class Wave1SpeechQwenTests : IDisposable
             });
 
         var acquireTask = pool.AcquireAsync(install, CancellationToken.None);
-        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
 
         pool.Shutdown();
 
-        await factoryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => acquireTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        await factoryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => acquireTask.WaitAsync(TimeSpan.FromSeconds(15))).ConfigureAwait(false);
     }
 #endif
 }

@@ -57,6 +57,12 @@ internal static class NotesBatch
         return Math.Max(1, count);
     }
 
+    private static async Task DelayRetryAsync(CancellationToken token, Func<Exception?> rootFailure)
+    {
+        try { await Task.Delay(250, token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw rootFailure() ?? new AiException(AiFailure.Parse); }
+    }
+
     internal static async Task<MeetingNotes> Generate(IReadOnlyList<TranscriptLine> lines, string language,
         IReadOnlyDictionary<int, string>? names, NoteTemplate template, DateTime start, Func<string, Task<string>> chat, Func<string, Task<string>>? finalChat = null,
         int from = 0, MeetingNotes? previous = null, IReadOnlyList<int>? changed = null)
@@ -164,7 +170,8 @@ internal static class NotesBatch
         }
         if (buffer.Length > 0) FlushBuffer();
         var times = lines.Select(l => l.T).ToList();
-        var failed = 0;
+        Exception? rootFailure = null;
+        using var batchCts = new CancellationTokenSource();
         async Task<(string Raw, MeetingNotes Notes)> Request(string prompt, bool root, bool merge)
         {
             // A merge holds two parts' notes, bounded by MaxMergeInputChars/MaxMergeInputTokens.
@@ -172,22 +179,19 @@ internal static class NotesBatch
             for (var attempt = 0; attempt < Attempts; attempt++)
             {
                 // Another part failed for good: the notes cannot be made, stop asking.
-                if (Volatile.Read(ref failed) != 0) throw new AiException(AiFailure.Parse);
+                if (Volatile.Read(ref rootFailure) is { } prior) throw prior;
                 var last = attempt == Attempts - 1;
                 try
                 {
                     var raw = await (root ? finalChat ?? chat : chat)(prompt);
                     var parsed = NotesPrompt.Parse(raw, times, lines[0].T, template);
-                    if (parsed != null && NotesPrompt.Written(parsed, language))
-                    {
-                        return (raw, parsed);
-                    }
+                    if (parsed != null && NotesPrompt.Written(parsed, language)) return (raw, parsed);
                     // Why, without the content: not notes JSON, or in another language.
                     Log.Debug($"notes: {(root ? "final" : "part")} reply not used ({raw.Length} chars, " +
                               $"{(parsed == null ? "not notes JSON" : "not in " + language)}, attempt {attempt + 1})");
                 }
                 catch (AiException e) when (!last && e.Failure is AiFailure.Timeout or AiFailure.Network or AiFailure.Parse) { }
-                if (!last) await Task.Delay(250);
+                if (!last) await DelayRetryAsync(batchCts.Token, () => Volatile.Read(ref rootFailure));
             }
             throw new AiException(AiFailure.Parse);
         }
@@ -199,16 +203,12 @@ internal static class NotesBatch
             await Task.WhenAll(Enumerable.Range(0, Math.Min(2, inputs.Count)).Select(async _ =>
             {
                 int i;
-                while (Volatile.Read(ref failed) == 0 && (i = Interlocked.Increment(ref index)) < inputs.Count)
+                while (Volatile.Read(ref rootFailure) == null && (i = Interlocked.Increment(ref index)) < inputs.Count)
                 {
                     var prompt = NotesPrompt.Build(new MeetingNotes(), lines, from, language, true, names, template, start,
                         merge ? Merge + inputs[i] : inputs[i]);
                     try { results[i] = await Request(prompt, root, merge); }
-                    catch
-                    {
-                        Volatile.Write(ref failed, 1);
-                        throw;
-                    }
+                    catch (Exception ex) { Interlocked.CompareExchange(ref rootFailure, ex, null); batchCts.Cancel(); throw; }
                 }
             }));
             return results.ToList();
