@@ -690,6 +690,22 @@ public sealed class Wave1SpeechQwenTests : IDisposable
         Assert.False(pool.HasIdleWorker);
     }
 
+    private static async Task<IQwenWorker> DelayedCancelableFactoryAsync(
+        TaskCompletionSource entered, TaskCompletionSource cancelled, CancellationToken ct)
+    {
+        entered.TrySetResult();
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled.TrySetResult();
+            throw;
+        }
+        return new FakeQwenWorker();
+    }
+
     [Fact]
     public async Task QwenWorkerPool_ShutdownImmediatelyCancelsColdStartingFactory()
     {
@@ -699,28 +715,15 @@ public sealed class Wave1SpeechQwenTests : IDisposable
 
         var pool = new QwenWorkerPool(
             TimeSpan.FromMinutes(3),
-            async (_, ct) =>
-            {
-                factoryEntered.TrySetResult();
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    factoryCancelled.TrySetResult();
-                    throw;
-                }
-                return new FakeQwenWorker();
-            });
+            (_, ct) => DelayedCancelableFactoryAsync(factoryEntered, factoryCancelled, ct));
 
         var acquireTask = pool.AcquireAsync(install, CancellationToken.None);
-        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
         pool.Shutdown();
 
-        await factoryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => acquireTask.WaitAsync(TimeSpan.FromSeconds(15))).ConfigureAwait(false);
+        await factoryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => acquireTask.WaitAsync(TimeSpan.FromSeconds(15)));
     }
 #endif
 }

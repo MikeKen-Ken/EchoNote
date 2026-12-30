@@ -198,6 +198,24 @@ public class NotesBatchTests
         Assert.All(attempts.Values, count => Assert.Equal(1, count));
     }
 
+    private static async Task<string> FailWithHandshakeAsync(
+        int call, Func<int> nextFirstCall,
+        TaskCompletionSource releaseSecond, TaskCompletionSource secondReturning)
+    {
+        if (call == 2)
+        {
+            await releaseSecond.Task.ConfigureAwait(false);
+            secondReturning.TrySetResult();
+            return "invalid";
+        }
+        if (nextFirstCall() == 3)
+        {
+            releaseSecond.TrySetResult();
+            await secondReturning.Task.ConfigureAwait(false);
+        }
+        return "invalid";
+    }
+
     [Fact]
     public async Task FailedLeafStopsOtherWorkerIncludingPendingRetries()
     {
@@ -206,22 +224,12 @@ public class NotesBatchTests
         var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondReturning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await Assert.ThrowsAsync<AiException>(() => NotesBatch.Generate([new() { Src = new string('x', 300000) }],
-            "English", null, NoteTemplates.BuiltIn[0], DateTime.UtcNow, async _ =>
-            {
-                var call = Interlocked.Increment(ref calls);
-                if (call == 2)
-                {
-                    await releaseSecond.Task.ConfigureAwait(false);
-                    secondReturning.TrySetResult();
-                    return "invalid";
-                }
-                if (Interlocked.Increment(ref firstCalls) == 3)
-                {
-                    releaseSecond.TrySetResult();
-                    await secondReturning.Task.ConfigureAwait(false);
-                }
-                return "invalid";
-            }));
+            "English", null, NoteTemplates.BuiltIn[0], DateTime.UtcNow, _ =>
+                FailWithHandshakeAsync(
+                    Interlocked.Increment(ref calls),
+                    () => Interlocked.Increment(ref firstCalls),
+                    releaseSecond,
+                    secondReturning)));
         // The failing part's three tries and the other part's one: its retry is never sent.
         Assert.Equal(4, calls);
     }

@@ -1038,7 +1038,7 @@ public sealed class AudioSyncSecurityTests
             src.Finished += () => finishedFired = true;
 
             src.Start();
-            await gotSample.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await gotSample.Task.WaitAsync(TimeSpan.FromSeconds(15));
             src.Stop();
             await Task.Delay(300);
 

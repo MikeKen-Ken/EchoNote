@@ -27,6 +27,9 @@ static (double MeanMs, double P50Ms, double P95Ms, double MaxMs, double AvgAlloc
     int iterations, Action action, int warmup = 1)
 {
     for (var w = 0; w < warmup; w++) action();
+    GC.Collect();
+    GC.WaitForPendingFinalizers();
+    GC.Collect();
 
     var times = new List<double>(iterations);
     long allocStart = GC.GetTotalAllocatedBytes(true);
