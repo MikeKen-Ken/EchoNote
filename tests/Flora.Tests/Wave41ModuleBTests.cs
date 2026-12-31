@@ -424,7 +424,7 @@ public sealed class Wave41ModuleBTests : IDisposable
             Preset = "openai",
             Name = "OpenAI",
             BaseUrl = "https://api.openai.com/v1",
-            Model = ProviderPreset.DefaultOpenAiModel,
+            Model = "gpt-6.3-astra",
         };
         keyStore.Save(provider.Id, "sk-openai-b3-test");
 

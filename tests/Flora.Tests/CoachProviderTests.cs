@@ -40,16 +40,17 @@ public sealed class CoachProviderTests : IDisposable
     }
 
     [Fact]
-    public void OpenAiPresetDefaultsToAstra63()
+    public void OpenAiPresetDefaultsToLuna6()
     {
         var preset = ProviderPreset.Find("openai");
-        Assert.Equal("gpt-6.3-astra", preset.Create().Model);
-        Assert.Equal("gpt-6.3-astra", preset.Models[0]);
-        Assert.Equal("gpt-6.3-astra", preset.SuggestedModels[0]);
+        Assert.Equal("gpt-6-luna", preset.Create().Model);
+        Assert.Equal("gpt-6-luna", preset.Models[0]);
+        Assert.Equal("gpt-6-luna", preset.SuggestedModels[0]);
+        Assert.Contains("gpt-6.3-astra", preset.SuggestedModels);
         Assert.Contains("gpt-6.2-sol", preset.SuggestedModels);
         Assert.Contains("gpt-6.2-astra", preset.SuggestedModels);
         Assert.Contains("gpt-6.1-terra", preset.SuggestedModels);
-        Assert.Contains("gpt-6-luna", preset.SuggestedModels);
+        Assert.Equal(preset.SuggestedModels.Count, preset.SuggestedModels.Distinct().Count());
     }
 
     [Theory]

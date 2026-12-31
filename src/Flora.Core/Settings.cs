@@ -70,8 +70,8 @@ public sealed class AppSettings
     public bool AutoCoachRoom { get; set; }
     /// Notes updated every ~45 s while the meeting runs; off, written once when it ends (issue #3: tokens).
     public bool LiveNotes { get; set; } = true;
-    /// Live focus / AI coach ("实时重点") starts automatically on meetings when an AI service is configured.
-    public bool LiveFocus { get; set; } = true;
+    /// Live focus / AI coach ("实时重点") starts automatically on meetings when enabled and an AI service is configured. Off by default.
+    public bool LiveFocus { get; set; } = false;
     // Device preferences, never authorization to start a coach or send speech.
     private int focusSeconds = 10, notesSeconds = 45;
     public int FocusIntervalSeconds

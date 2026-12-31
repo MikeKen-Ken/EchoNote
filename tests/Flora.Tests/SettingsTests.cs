@@ -71,14 +71,14 @@ public class SettingsTests
     }
 
     [Fact]
-    public void LiveFocusDefaultsToOnAndSurvivesRestart()
+    public void LiveFocusDefaultsToOffAndSurvivesRestart()
     {
         var defaults = JsonSerializer.Deserialize<AppSettings>("{}", Json.Options)!;
-        Assert.True(defaults.LiveFocus);
+        Assert.False(defaults.LiveFocus);
 
-        var off = new AppSettings { LiveFocus = false };
-        var json = JsonSerializer.Serialize(off, Json.Options);
+        var on = new AppSettings { LiveFocus = true };
+        var json = JsonSerializer.Serialize(on, Json.Options);
         var back = JsonSerializer.Deserialize<AppSettings>(json, Json.Options)!;
-        Assert.False(back.LiveFocus);
+        Assert.True(back.LiveFocus);
     }
 }

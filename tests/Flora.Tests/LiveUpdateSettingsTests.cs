@@ -21,13 +21,15 @@ public sealed class LiveUpdateSettingsTests
         Assert.Equal(30, initial.FocusInterval(defaults));
         Assert.Equal(60, initial.NotesInterval(defaults));
         Assert.Null(initial.ApprovedTarget);
+        Assert.False(initial.LiveFocus(defaults));
+        Assert.True(draft.LiveFocus(defaults));
+        Assert.False(draft.WithFocus("A", 0).LiveFocus(defaults));
+        Assert.False(draft.WithFocus("A", 0).ForTarget("B").LiveFocus(defaults));
+        defaults.LiveFocus = true;
         Assert.True(initial.LiveFocus(defaults));
         Assert.False(draft.WithFocus("A", 0).LiveFocus(defaults));
         Assert.False(draft.WithFocus("A", 0).ForTarget("B").LiveFocus(defaults));
         defaults.LiveFocus = false;
-        Assert.False(initial.LiveFocus(defaults));
-        Assert.True(draft.LiveFocus(defaults));
-        defaults.LiveFocus = true;
         defaults.LiveNotes = true;
         Assert.False(draft.WithNotes(0).LiveNotes(defaults));
         Assert.True(initial.LiveNotes(defaults));
@@ -65,6 +67,7 @@ public sealed class LiveUpdateSettingsTests
         {
             Paths.Roaming = folder.FullName;
             var s = AppSettings.Load();
+            Assert.False(s.LiveFocus);
             Assert.Equal((true, 10, 45), (s.LiveNotes, s.FocusIntervalSeconds, s.NotesIntervalSeconds));
             Assert.True(s.TrySaveLiveUpdates(true, 5, 15));
             Assert.True(s.TrySaveLiveUpdates(false, 30, 15));

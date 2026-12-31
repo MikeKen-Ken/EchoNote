@@ -313,7 +313,7 @@ public sealed class AppModelBaseTests : IDisposable
             model.SyncCoach();
             Assert.Equal(CoachState.Inactive, model.CoachView.State);
 
-            // Live session starts -> enabled by default when LiveFocus is on (default true)
+            // Live session starts -> Off by default when LiveFocus is false (ready for manual opt-in)
             var session = model.Store.Begin();
             model.Store.Mutate(session.Id, s =>
             {
@@ -321,15 +321,23 @@ public sealed class AppModelBaseTests : IDisposable
             });
             model.MockLiveSessionId = session.Id;
             model.MockIsListening = true;
-            Assert.True(model.Settings.LiveFocus);
+            Assert.False(model.Settings.LiveFocus);
             model.BeginCoach(resumeId: null);
             model.SyncCoach();
 
+            Assert.False(model.CoachView.Enabled);
+            Assert.Equal(CoachState.Off, model.CoachView.State);
+            Assert.NotNull(model.CoachTarget);
+
+            // When LiveFocus is turned on, a new meeting enables coach automatically
+            model.Settings.LiveFocus = true;
+            model.BeginCoach(resumeId: null);
+            model.SyncCoach();
             Assert.True(model.CoachView.Enabled);
             Assert.Equal(CoachState.Pending, model.CoachView.State);
             Assert.NotNull(model.CoachTarget);
 
-            // When LiveFocus is turned off, a new meeting starts in Off state for manual opt-in
+            // When LiveFocus is turned back off, a new meeting starts in Off state for manual opt-in
             model.Settings.LiveFocus = false;
             model.BeginCoach(resumeId: null);
             model.SyncCoach();

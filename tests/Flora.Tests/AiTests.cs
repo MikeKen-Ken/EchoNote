@@ -349,9 +349,9 @@ public sealed class AiTests : IDisposable
         Assert.Equal("custom", ProviderPreset.Find("nope").Id);
         Assert.Equal("https://api.modelverse.cn/v1", ProviderPreset.Find("ucloud").BaseUrl);
         Assert.Equal("openai", ProviderPreset.DefaultPresetId);
-        Assert.Equal("gpt-6.3-astra", ProviderPreset.DefaultOpenAiModel);
-        Assert.Equal("gpt-6.3-astra", ProviderPreset.Find(ProviderPreset.DefaultPresetId).Create().Model);
-        Assert.Equal("gpt-6.3-astra", ProviderPreset.Find("openai").SuggestedModels[0]);
+        Assert.Equal("gpt-6-luna", ProviderPreset.DefaultOpenAiModel);
+        Assert.Equal("gpt-6-luna", ProviderPreset.Find(ProviderPreset.DefaultPresetId).Create().Model);
+        Assert.Equal("gpt-6-luna", ProviderPreset.Find("openai").SuggestedModels[0]);
     }
 
     [Fact]

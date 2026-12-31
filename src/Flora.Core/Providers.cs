@@ -40,14 +40,14 @@ public sealed record ProviderPreset(
     public bool HasMingVoices => Id == "ling";
 
     public const string DefaultPresetId = "openai";
-    public const string DefaultOpenAiModel = "gpt-6.3-astra";
+    public const string DefaultOpenAiModel = "gpt-6-luna";
 
     internal enum ReasoningProfile { None, SupportNone, LowOnly, MediumDefault }
 
-    private static readonly string[] MediumReasoning = [DefaultOpenAiModel];
+    private static readonly string[] MediumReasoning = ["gpt-6.3-astra"];
     private static readonly string[] LowOnly = ["gpt-6.2-sol", "gpt-6.2-astra"];
-    private static readonly string[] NoReasoning = ["gpt-6.1-terra", "gpt-6-luna"];
-    private static readonly string[] LiveModels = [.. MediumReasoning, .. LowOnly, .. NoReasoning];
+    private static readonly string[] NoReasoning = ["gpt-6.1-terra", DefaultOpenAiModel];
+    private static readonly string[] LiveModels = [DefaultOpenAiModel, .. MediumReasoning, .. LowOnly, "gpt-6.1-terra"];
     public IReadOnlyList<string> SuggestedModels => Id == "openai" ? LiveModels : Models;
 
     private static bool SupportsOpenAiReasoningProfile(string presetId) =>
